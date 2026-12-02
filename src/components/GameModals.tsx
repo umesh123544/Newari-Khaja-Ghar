@@ -1,0 +1,167 @@
+interface DaySummaryModalProps {
+  day: number;
+  daySales: number;
+  dayTarget: number;
+  dayTips: number;
+  customersServed: number;
+  customersLost: number;
+  shopLevelTitle: string;
+  shopLevel: number;
+  totalMoney: number;
+  onOpenBazaar: () => void;
+  onNextDay: () => void;
+}
+
+export function DaySummaryModal({
+  day,
+  daySales,
+  dayTarget,
+  dayTips,
+  customersServed,
+  customersLost,
+  shopLevelTitle,
+  shopLevel,
+  totalMoney,
+  onOpenBazaar,
+  onNextDay,
+}: DaySummaryModalProps) {
+  const goalMet = daySales >= dayTarget;
+
+  return (
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="day-summary-title"
+    >
+      <div className="w-full max-w-lg rounded-xl bg-[#1f1612] border border-amber-900/50 text-[#fbf6ee] p-6 sm:p-8 shadow-2xl">
+        <div className="flex items-start gap-4 mb-6">
+          <img
+            src="/src/assets/images/shop_owner_dai_1796187021777.jpg"
+            alt="Newari Khaja Ghar owner portrait"
+            referrerPolicy="no-referrer"
+            className="w-16 h-16 rounded-lg object-cover border border-amber-700/50 shrink-0"
+          />
+          <div>
+            <p className="text-xs font-medium text-amber-300">
+              Day {day} Closed · दिन {day} समाप्त
+            </p>
+            <h2 id="day-summary-title" className="font-display text-2xl font-bold text-amber-50 mt-0.5">
+              {goalMet ? 'Ramro Byapar! · राम्रो व्यापार!' : 'Good Effort Today!'}
+            </h2>
+            <p className="text-xs text-stone-300 mt-1">
+              Level {shopLevel}: {shopLevelTitle}
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 mb-6">
+          <div className="p-3.5 rounded-lg bg-[#16100d] border border-amber-900/30">
+            <p className="text-xs text-stone-400">Today&apos;s Sales</p>
+            <p className="text-xl font-bold font-mono-tabular text-amber-300 mt-0.5">
+              Rs. {daySales.toLocaleString()}
+            </p>
+            <p className="text-xs text-stone-400 mt-0.5 font-mono-tabular">
+              Goal: Rs. {dayTarget.toLocaleString()}
+            </p>
+          </div>
+          <div className="p-3.5 rounded-lg bg-[#16100d] border border-amber-900/30">
+            <p className="text-xs text-stone-400">Total Cash</p>
+            <p className="text-xl font-bold font-mono-tabular text-emerald-400 mt-0.5">
+              Rs. {totalMoney.toLocaleString()}
+            </p>
+            <p className="text-xs text-stone-400 mt-0.5 font-mono-tabular">
+              Tips: Rs. {dayTips.toLocaleString()}
+            </p>
+          </div>
+          <div className="p-3.5 rounded-lg bg-[#16100d] border border-amber-900/30">
+            <p className="text-xs text-stone-400">Customers Served</p>
+            <p className="text-lg font-semibold font-mono-tabular text-stone-100 mt-0.5">
+              {customersServed} Happy
+            </p>
+          </div>
+          <div className="p-3.5 rounded-lg bg-[#16100d] border border-amber-900/30">
+            <p className="text-xs text-stone-400">Walked Away</p>
+            <p className="text-lg font-semibold font-mono-tabular text-stone-100 mt-0.5">
+              {customersLost} Left
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          <button
+            onClick={onOpenBazaar}
+            className="px-5 py-2.5 rounded-lg bg-[#2d201a] hover:bg-[#3a2921] border border-amber-800/50 text-amber-100 text-sm font-medium transition-colors cursor-pointer whitespace-nowrap"
+          >
+            Buy Food &amp; Decor
+          </button>
+          <button
+            onClick={onNextDay}
+            className="px-6 py-2.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-[#140e0b] text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
+          >
+            Start Day {day + 1} · भोलि खोलौँ
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface PauseModalProps {
+  onResume: () => void;
+  onOpenBazaar: () => void;
+  onExitToTitle: () => void;
+  onResetProgress: () => void;
+}
+
+export function PauseModal({
+  onResume,
+  onOpenBazaar,
+  onExitToTitle,
+  onResetProgress,
+}: PauseModalProps) {
+  return (
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="pause-title"
+    >
+      <div className="w-full max-w-sm rounded-xl bg-[#1f1612] border border-amber-900/50 text-[#fbf6ee] p-6 shadow-2xl">
+        <h2 id="pause-title" className="font-display text-2xl font-bold text-amber-100">
+          Shop Paused · पसल रोकियो
+        </h2>
+        <p className="text-sm text-stone-300 mt-1 mb-6">
+          Take a sip of chiya or visit Ason Bazaar to upgrade your Khaja Ghar.
+        </p>
+
+        <div className="flex flex-col gap-2.5">
+          <button
+            onClick={onResume}
+            className="w-full py-2.5 px-4 rounded-lg bg-amber-600 hover:bg-amber-500 text-[#140e0b] font-semibold text-sm transition-colors cursor-pointer"
+          >
+            Resume Shop
+          </button>
+          <button
+            onClick={onOpenBazaar}
+            className="w-full py-2.5 px-4 rounded-lg bg-[#2c1f19] hover:bg-[#3b2a22] border border-amber-900/40 text-amber-100 font-medium text-sm transition-colors cursor-pointer"
+          >
+            Open Bazaar Shop
+          </button>
+          <button
+            onClick={onExitToTitle}
+            className="w-full py-2.5 px-4 rounded-lg bg-[#241914] hover:bg-[#31221b] text-stone-200 font-medium text-sm transition-colors cursor-pointer"
+          >
+            Back to Title Screen
+          </button>
+          <button
+            onClick={onResetProgress}
+            className="w-full py-2 px-4 rounded-lg text-red-300/90 hover:text-red-200 hover:bg-red-950/30 text-xs font-medium transition-colors cursor-pointer mt-2"
+          >
+            Reset All Shop Progress
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

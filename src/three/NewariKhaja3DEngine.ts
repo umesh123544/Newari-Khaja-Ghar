@@ -1,0 +1,1323 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import {
+  INGREDIENTS,
+  type CustomerArchetypeId,
+  type DecorId,
+  type DishId,
+  type EquipmentId,
+  type IngredientId,
+} from '../game/data';
+import type { RupeeDenomination } from '../components/NepaliNote';
+import {
+  createBanknoteMesh,
+  createCustomerMesh,
+  createDishMesh,
+  createDustbin,
+  createGallaBox,
+  createIngredientProp,
+  createKhataBook,
+  createMarigoldGarlandMesh,
+  createQRStandee,
+  createServingTray,
+  createStoveAndTawa,
+  createStreetDog,
+  createSukundaLampMesh,
+  createVehicleMesh,
+  createVintageRadio,
+  createWashingBucket,
+  type CustomerRig,
+  type StoveRig,
+} from './models';
+import {
+  makeCalendarTexture,
+  makeMenuBoardTexture,
+  makeRoadTexture,
+  makeSignTexture,
+  makeWoodTexture,
+} from './textures';
+
+export type ClickAction =
+  | { type: 'toggle_flame' }
+  | { type: 'place_pan' }
+  | { type: 'ingredient'; id: IngredientId }
+  | { type: 'station'; index: number }
+  | { type: 'ready_plate'; plateId: string }
+  | { type: 'tray_serve' }
+  | { type: 'customer'; customerId: string }
+  | { type: 'galla' }
+  | { type: 'khata' }
+  | { type: 'radio' }
+  | { type: 'dustbin' }
+  | { type: 'bucket' };
+
+export interface ProjectedPoint {
+  id: string;
+  x: number;
+  y: number;
+  visible: boolean;
+}
+
+export interface EngineSceneSync {
+  flameOn: boolean;
+  panOnStove: boolean;
+  unlockedDishes: DishId[];
+  ownedDecor: DecorId[];
+  ownedEquipment: EquipmentId[];
+  priceMultiplier: number;
+  drinkBonusRs: number;
+  stations: {
+    slotIndex: number;
+    targetDishId: DishId | null;
+    addedIngredients: IngredientId[];
+    cooking: boolean;
+    cookProgress: number;
+    ready: boolean;
+  }[];
+  readyTray: { id: string; dishId: DishId }[];
+  customers: {
+    instanceId: string;
+    slotIndex: number;
+    archetypeId: CustomerArchetypeId;
+    phase: 'walking_in' | 'ordering' | 'paying' | 'walking_out';
+    walkX: number; // -1..1 normalized street x
+    approach: number; // 0..1
+    stridePhase: number;
+    paidNotes: RupeeDenomination[];
+    orders: { dishId: DishId; served: boolean }[];
+  }[];
+  maxCustomers: number;
+}
+
+const _vec3 = new THREE.Vector3();
+
+export class NewariKhaja3DEngine {
+  private container: HTMLElement;
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private isSoftwareGl: boolean;
+  private maxAniso: number;
+
+  private raycaster = new THREE.Raycaster();
+  private pointer = new THREE.Vector2();
+  private clickables: THREE.Object3D[] = [];
+
+  private frameId = 0;
+  private disposed = false;
+  private lastTime = performance.now();
+  private elapsed = 0;
+
+  // Callbacks
+  private onAction: (action: ClickAction) => void;
+  private onFrameUpdate: (dt: number, projected: Record<string, ProjectedPoint>) => void;
+
+  // Dynamic Scene Rigs
+  private stoveRig!: StoveRig;
+  private extraStoves: StoveRig[] = [];
+  private boardStackGroup!: THREE.Group;
+  private boardContentsGroup!: THREE.Group;
+  private panOnStove = false;
+  private panMoveProgress = 0;
+  private gallaRig!: { group: THREE.Group; drawer: THREE.Mesh };
+  private menuBoardMesh!: THREE.Mesh;
+  private menuBoardTex: THREE.CanvasTexture | null = null;
+  private trayGroup!: THREE.Group;
+  private readyPlateMeshes = new Map<string, THREE.Group>();
+  private customerRigs = new Map<
+    string,
+    {
+      rig: CustomerRig;
+      counterDishGroup: THREE.Group;
+      cashGroup: THREE.Group;
+      counterAnchor: THREE.Object3D;
+      cashAnchor: THREE.Object3D;
+      lastPaidCount: number;
+      lastServedCount: number;
+    }
+  >();
+  private ingredientProps = new Map<IngredientId, THREE.Group>();
+
+  // Decor groups
+  private decorGroups: Partial<Record<DecorId, THREE.Group>> = {};
+  private dogRig!: { group: THREE.Group; tail: THREE.Mesh };
+  private trafficPool: {
+    group: THREE.Group;
+    x: number;
+    z: number;
+    speed: number;
+  }[] = [];
+
+  // Static label anchors
+  private labelAnchors = new Map<string, THREE.Object3D>();
+  private pointerParallaxX = 0;
+  private pointerParallaxY = 0;
+
+  private latestSync: EngineSceneSync | null = null;
+  private lastMenuKey = '';
+  private lastDecorKey = '';
+
+  constructor(
+    container: HTMLElement,
+    onAction: (action: ClickAction) => void,
+    onFrameUpdate: (dt: number, projected: Record<string, ProjectedPoint>) => void
+  ) {
+    this.container = container;
+    this.onAction = onAction;
+    this.onFrameUpdate = onFrameUpdate;
+
+    // Software WebGL guard
+    this.isSoftwareGl = (() => {
+      const gl = document.createElement('canvas').getContext('webgl2');
+      if (!gl) return true;
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+      const gpu = String(gl.getParameter(param));
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    })();
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2)
+    );
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.setSize(container.clientWidth, container.clientHeight);
+    this.maxAniso = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+
+    container.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x9fb8cc);
+    this.scene.fog = new THREE.Fog(0x9fb8cc, 14, 34);
+
+    // Studio environment reflection
+    const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmremGenerator.fromScene(
+      new RoomEnvironment(),
+      0.04
+    ).texture;
+    pmremGenerator.dispose();
+
+    // First-person shopkeeper camera behind counter looking out to street
+    this.camera = new THREE.PerspectiveCamera(
+      54,
+      Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
+      0.1,
+      60
+    );
+    this.applyResponsiveCamera(container.clientWidth, container.clientHeight);
+
+    this.setupLighting();
+    this.buildShopAndStreet();
+    this.buildWorkbenchProps();
+    this.buildDecorGroups();
+    this.buildStreetTraffic();
+
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+
+    this.bindEvents();
+    this.startLoop();
+  }
+
+  private baseCamY = 2.30;
+  private baseCamZ = 3.35;
+
+  private applyResponsiveCamera(width: number, height: number) {
+    const w = Math.max(1, width);
+    const h = Math.max(1, height);
+    const aspect = w / h;
+
+    // Guarantee full horizontal span of workbench ([-1.7, +1.7]) fits on narrow or wide screens
+    const targetTanHalfH = 0.96;
+    const minTanHalfV = Math.tan(THREE.MathUtils.degToRad(55 / 2));
+    const neededTanHalfV = Math.max(minTanHalfV, targetTanHalfH / Math.max(0.65, aspect));
+    const fov = THREE.MathUtils.clamp(
+      THREE.MathUtils.radToDeg(2 * Math.atan(neededTanHalfV)),
+      55,
+      78
+    );
+
+    const extraBack = Math.max(0, 1.45 - aspect) * 0.95;
+    this.baseCamY = 2.30 + extraBack * 0.25;
+    this.baseCamZ = 3.35 + extraBack;
+
+    this.camera.fov = fov;
+    this.camera.aspect = aspect;
+    this.camera.position.set(0, this.baseCamY, this.baseCamZ);
+    this.camera.lookAt(0, 0.96, -0.15);
+    this.camera.updateProjectionMatrix();
+  }
+
+  private setupLighting() {
+    const hemi = new THREE.HemisphereLight(0xfff7ed, 0x573b29, 0.95);
+    this.scene.add(hemi);
+
+    const sun = new THREE.DirectionalLight(0xfff1d6, 1.65);
+    sun.position.set(4.5, 8.5, 4.0);
+    sun.castShadow = !this.isSoftwareGl;
+    if (sun.castShadow) {
+      sun.shadow.mapSize.set(1024, 1024);
+      sun.shadow.camera.left = -5;
+      sun.shadow.camera.right = 5;
+      sun.shadow.camera.top = 5;
+      sun.shadow.camera.bottom = -5;
+      sun.shadow.bias = -0.0005;
+      sun.shadow.normalBias = 0.02;
+    }
+    this.scene.add(sun);
+
+    // Warm indoor shop bulb over the wooden workbench
+    const shopFill = new THREE.PointLight(0xffd29d, 1.35, 6);
+    shopFill.position.set(0, 2.35, 1.2);
+    this.scene.add(shopFill);
+  }
+
+  private registerClickable(obj: THREE.Object3D, action: ClickAction) {
+    obj.userData.clickAction = action;
+    obj.traverse((child) => {
+      child.userData.clickAction = action;
+    });
+    this.clickables.push(obj);
+  }
+
+  private registerAnchor(id: string, x: number, y: number, z: number) {
+    const obj = new THREE.Object3D();
+    obj.position.set(x, y, z);
+    this.scene.add(obj);
+    this.labelAnchors.set(id, obj);
+  }
+
+  private buildShopAndStreet() {
+    const woodTex = makeWoodTexture('#a87344', '#7e5028', this.maxAniso);
+    woodTex.repeat.set(3, 1);
+    const woodMat = new THREE.MeshStandardMaterial({
+      map: woodTex,
+      roughness: 0.72,
+      metalness: 0.04,
+    });
+
+    const darkWoodMat = new THREE.MeshStandardMaterial({
+      color: 0x4a2917,
+      roughness: 0.75,
+    });
+
+    // 1. Lower Workbench Counter (where stove, ingredients, Galla, Khata, Radio sit)
+    const lowerCounter = new THREE.Mesh(
+      new THREE.BoxGeometry(4.8, 0.88, 1.06),
+      woodMat
+    );
+    lowerCounter.position.set(0, 0.44, 1.36);
+    lowerCounter.receiveShadow = !this.isSoftwareGl;
+    this.scene.add(lowerCounter);
+
+    // 2. Upper Customer Serving Counter (raised bar separating shopkeeper & street)
+    const upperCounterTop = new THREE.Mesh(
+      new THREE.BoxGeometry(5.1, 0.09, 0.62),
+      woodMat
+    );
+    upperCounterTop.position.set(0, 1.12, 0.62);
+    upperCounterTop.castShadow = !this.isSoftwareGl;
+    upperCounterTop.receiveShadow = !this.isSoftwareGl;
+    this.scene.add(upperCounterTop);
+
+    const upperCounterFront = new THREE.Mesh(
+      new THREE.BoxGeometry(4.9, 1.08, 0.48),
+      darkWoodMat
+    );
+    upperCounterFront.position.set(0, 0.54, 0.62);
+    this.scene.add(upperCounterFront);
+
+    // 3. Left & Right Shop Pillars + Header Beam
+    [-2.35, 2.35].forEach((px) => {
+      const pillar = new THREE.Mesh(
+        new THREE.BoxGeometry(0.45, 3.25, 0.6),
+        darkWoodMat
+      );
+      pillar.position.set(px, 1.62, 0.55);
+      this.scene.add(pillar);
+    });
+
+    const headerBeam = new THREE.Mesh(
+      new THREE.BoxGeometry(5.3, 0.35, 0.65),
+      darkWoodMat
+    );
+    headerBeam.position.set(0, 2.95, 0.55);
+    this.scene.add(headerBeam);
+
+    // 4. Left Pillar Calendar (मंसिर २०८३)
+    const calTex = makeCalendarTexture(this.maxAniso);
+    const calendar = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.42, 0.54),
+      new THREE.MeshBasicMaterial({ map: calTex })
+    );
+    calendar.position.set(-2.02, 1.98, 0.88);
+    calendar.rotation.y = 0.25;
+    this.scene.add(calendar);
+
+    // 5. Right Pillar Hanging Price Chalkboard (मूल्य सूची)
+    this.menuBoardTex = makeMenuBoardTexture(
+      ['chiura_choila', 'bara', 'aalu_tama'],
+      1,
+      0,
+      this.maxAniso
+    );
+    this.menuBoardMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.82, 0.82),
+      new THREE.MeshBasicMaterial({ map: this.menuBoardTex })
+    );
+    this.menuBoardMesh.position.set(1.75, 1.92, 0.78);
+    this.menuBoardMesh.rotation.y = -0.22;
+    this.scene.add(this.menuBoardMesh);
+
+    // 6. Upper Counter Side Jars & QR Standee
+    const leftJar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.11, 0.1, 0.22, 16),
+      new THREE.MeshStandardMaterial({
+        color: 0xfef3c7,
+        roughness: 0.35,
+        transparent: true,
+        opacity: 0.88,
+      })
+    );
+    leftJar.position.set(-1.95, 1.28, 0.66);
+    this.scene.add(leftJar);
+    const leftLid = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.115, 0.115, 0.04, 16),
+      new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.4 })
+    );
+    leftLid.position.set(-1.95, 1.4, 0.66);
+    this.scene.add(leftLid);
+
+    const rightJar = leftJar.clone();
+    rightJar.material = new THREE.MeshStandardMaterial({
+      color: 0xfdba74,
+      roughness: 0.35,
+      transparent: true,
+      opacity: 0.88,
+    });
+    rightJar.position.set(1.98, 1.28, 0.66);
+    this.scene.add(rightJar);
+    const rightLid = leftLid.clone();
+    rightLid.position.set(1.98, 1.4, 0.66);
+    this.scene.add(rightLid);
+
+    const qr = createQRStandee(this.maxAniso);
+    qr.position.set(1.52, 1.165, 0.65);
+    qr.rotation.y = -0.25;
+    this.scene.add(qr);
+
+    // 7. Street Pavement & Asphalt Road Outside
+    const nearSidewalk = new THREE.Mesh(
+      new THREE.BoxGeometry(28, 0.1, 2.1),
+      new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.88 })
+    );
+    nearSidewalk.position.set(0, -0.05, -0.45);
+    nearSidewalk.receiveShadow = !this.isSoftwareGl;
+    this.scene.add(nearSidewalk);
+
+    const roadTex = makeRoadTexture(this.maxAniso);
+    const road = new THREE.Mesh(
+      new THREE.PlaneGeometry(34, 4.6),
+      new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.9 })
+    );
+    road.rotation.x = -Math.PI / 2;
+    road.position.set(0, -0.02, -3.7);
+    road.receiveShadow = !this.isSoftwareGl;
+    this.scene.add(road);
+
+    const farSidewalk = new THREE.Mesh(
+      new THREE.BoxGeometry(34, 0.14, 2.2),
+      new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.85 })
+    );
+    farSidewalk.position.set(0, 0.04, -6.9);
+    this.scene.add(farSidewalk);
+
+    // 8. Opposite Kathmandu Street Shops (मम पसल, किराना स्टोर, डेरी)
+    const buildings: {
+      x: number;
+      w: number;
+      h: number;
+      color: number;
+      sign: string;
+      signBg: string;
+      signFg: string;
+    }[] = [
+      {
+        x: -7.0,
+        w: 4.4,
+        h: 4.2,
+        color: 0xb45309,
+        sign: 'नेपाल डेरी',
+        signBg: '#1d4ed8',
+        signFg: '#ffffff',
+      },
+      {
+        x: -2.2,
+        w: 4.8,
+        h: 4.5,
+        color: 0xc2410c,
+        sign: 'मम पसल',
+        signBg: '#f59e0b',
+        signFg: '#1c1512',
+      },
+      {
+        x: 2.8,
+        w: 4.8,
+        h: 4.3,
+        color: 0x9a3412,
+        sign: 'किराना स्टोर',
+        signBg: '#15803d',
+        signFg: '#fef08a',
+      },
+      {
+        x: 7.8,
+        w: 4.6,
+        h: 4.4,
+        color: 0x78350f,
+        sign: 'मिठाई भण्डार',
+        signBg: '#b91c1c',
+        signFg: '#ffffff',
+      },
+    ];
+
+    buildings.forEach((b) => {
+      const bldg = new THREE.Mesh(
+        new THREE.BoxGeometry(b.w, b.h, 2.5),
+        new THREE.MeshStandardMaterial({ color: b.color, roughness: 0.85 })
+      );
+      bldg.position.set(b.x, b.h / 2, -9.1);
+      this.scene.add(bldg);
+
+      // Shutter door
+      const shutter = new THREE.Mesh(
+        new THREE.BoxGeometry(b.w * 0.55, 1.75, 0.08),
+        new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.55, metalness: 0.4 })
+      );
+      shutter.position.set(b.x, 0.92, -7.82);
+      this.scene.add(shutter);
+
+      // Colorful windows
+      [-1.1, 1.1].forEach((wx, idx) => {
+        const win = new THREE.Mesh(
+          new THREE.BoxGeometry(0.82, 0.64, 0.08),
+          new THREE.MeshStandardMaterial({
+            color: idx === 0 ? 0x60a5fa : 0xfbbf24,
+            roughness: 0.4,
+          })
+        );
+        win.position.set(b.x + wx, 2.75, -7.82);
+        this.scene.add(win);
+      });
+
+      // Signboard
+      const signTex = makeSignTexture(b.sign, b.signBg, b.signFg, this.maxAniso);
+      const sign = new THREE.Mesh(
+        new THREE.PlaneGeometry(b.w * 0.72, 0.52),
+        new THREE.MeshBasicMaterial({ map: signTex })
+      );
+      sign.position.set(b.x, 2.15, -7.8);
+      this.scene.add(sign);
+    });
+
+    // 9. Iconic Kathmandu Roadside Electric Utility Poles & Sagging Wires
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x57534e, roughness: 0.75, metalness: 0.35 });
+    [-4.6, 4.6].forEach((px) => {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 5.2, 10), poleMat);
+      pole.position.set(px, 2.5, -6.2);
+      this.scene.add(pole);
+
+      const crossArm = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.08, 0.08), poleMat);
+      crossArm.position.set(px, 4.65, -6.2);
+      this.scene.add(crossArm);
+    });
+
+    const wireMat = new THREE.MeshBasicMaterial({ color: 0x18181b });
+    [4.6, 4.45].forEach((wy, idx) => {
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-10, wy, -6.2 + idx * 0.12),
+        new THREE.Vector3(-4.6, wy, -6.2 + idx * 0.12),
+        new THREE.Vector3(0, wy - 0.38, -6.2 + idx * 0.12),
+        new THREE.Vector3(4.6, wy, -6.2 + idx * 0.12),
+        new THREE.Vector3(10, wy, -6.2 + idx * 0.12),
+      ]);
+      const wire = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.012, 4, false), wireMat);
+      this.scene.add(wire);
+    });
+  }
+
+  private buildWorkbenchProps() {
+    const benchY = 0.88;
+
+    // 1. Primary 3D Gas Stove + Resting Bhadha Stand beside it
+    this.stoveRig = createStoveAndTawa(this.isSoftwareGl);
+    this.stoveRig.group.position.set(-1.05, benchY, 1.24);
+    // Start Bhadha resting beside the gas stove until clicked
+    this.stoveRig.panGroup.position.set(0.51, 0.014, 0.02);
+    this.scene.add(this.stoveRig.group);
+
+    // Heat-resistant wooden/brass Bhadha resting pad at (-0.54, benchY, 1.26)
+    const bhadhaPad = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.18, 0.19, 0.014, 24),
+      new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.72 })
+    );
+    bhadhaPad.position.set(-0.54, benchY + 0.007, 1.26);
+    this.scene.add(bhadhaPad);
+    const padRim = new THREE.Mesh(
+      new THREE.TorusGeometry(0.175, 0.007, 8, 24),
+      new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.35, metalness: 0.75 })
+    );
+    padRim.rotation.x = Math.PI / 2;
+    padRim.position.set(-0.54, benchY + 0.015, 1.26);
+    this.scene.add(padRim);
+
+    this.registerClickable(this.stoveRig.knob, { type: 'toggle_flame' });
+    this.registerClickable(this.stoveRig.panGroup, { type: 'place_pan' });
+    this.registerAnchor('flame', -1.05, benchY + 0.02, 1.48);
+    this.registerAnchor('station_0', -1.05, benchY + 0.34, 1.22);
+    this.registerAnchor('bhadha_stand', -0.54, benchY + 0.02, 1.42);
+
+    // 2. Second Prep Area (Tapari / Brass Assembly Board with stacked leaf plates)
+    const board = new THREE.Mesh(
+      new THREE.BoxGeometry(0.36, 0.026, 0.28),
+      new THREE.MeshStandardMaterial({ color: 0xd6d3d1, roughness: 0.32, metalness: 0.75 })
+    );
+    board.position.set(-0.08, benchY + 0.013, 1.2);
+    this.scene.add(board);
+    this.boardStackGroup = new THREE.Group();
+    this.boardStackGroup.position.set(-0.08, benchY, 1.2);
+    for (let s = 0; s < 3; s++) {
+      const tapari = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.1, 0.08, 0.014, 16),
+        new THREE.MeshStandardMaterial({ color: 0x4d7c0f, roughness: 0.78 })
+      );
+      tapari.position.y = 0.034 + s * 0.012;
+      this.boardStackGroup.add(tapari);
+    }
+    this.boardContentsGroup = new THREE.Group();
+    this.boardContentsGroup.position.y = 0.06;
+    this.boardStackGroup.add(this.boardContentsGroup);
+    this.scene.add(this.boardStackGroup);
+    this.registerClickable(board, { type: 'station', index: 1 });
+    this.registerClickable(this.boardStackGroup, { type: 'station', index: 1 });
+    this.registerAnchor('station_1', -0.08, benchY + 0.26, 1.2);
+
+    // Extra stoves (3 & 4) hidden until bought in Bazaar Shop
+    const extra1 = createStoveAndTawa(this.isSoftwareGl);
+    extra1.group.scale.setScalar(0.78);
+    extra1.group.position.set(-0.08, benchY, 1.2);
+    extra1.group.visible = false;
+    this.scene.add(extra1.group);
+    this.registerClickable(extra1.panGroup, { type: 'station', index: 1 });
+    this.extraStoves.push(extra1);
+
+    const extra2 = createStoveAndTawa(this.isSoftwareGl);
+    extra2.group.scale.setScalar(0.78);
+    extra2.group.position.set(-1.52, benchY, 1.22);
+    extra2.group.visible = false;
+    this.scene.add(extra2.group);
+    this.registerClickable(extra2.panGroup, { type: 'station', index: 2 });
+    this.registerAnchor('station_2', -1.52, benchY + 0.3, 1.22);
+    this.extraStoves.push(extra2);
+
+    // 3. Ingredient Jars / Bowls neatly framed inside [-1.52, +0.34] so all fit on screen
+    const ingPositions: [number, number][] = [
+      [-1.48, 1.62], // chiura
+      [-1.19, 1.62], // choila
+      [-0.9, 1.62], // oil & achar
+      [-0.61, 1.62], // lentil batter (Bara)
+      [-0.32, 1.62], // egg
+      [-0.03, 1.62], // aalu tama
+      [0.26, 1.62], // tama masala
+      [-1.52, 1.4], // yomari dough
+      [-1.24, 1.4], // rice batter
+      [-0.22, 1.4], // kataro curd
+      [0.06, 1.4], // salicha cup
+      [0.34, 1.4], // aila pour
+    ];
+
+    INGREDIENTS.forEach((ing, idx) => {
+      const [ix, iz] = ingPositions[idx] ?? [-1.4 + idx * 0.26, 1.62];
+      const prop = createIngredientProp(
+        ing.id,
+        ing.nepaliName,
+        ing.color,
+        ing.bowlColor,
+        this.maxAniso
+      );
+      prop.position.set(ix, benchY, iz);
+      this.scene.add(prop);
+      this.ingredientProps.set(ing.id, prop);
+      this.registerClickable(prop, { type: 'ingredient', id: ing.id });
+      this.registerAnchor(`ing_${ing.id}`, ix, benchY, iz + 0.09);
+    });
+
+    // 4. Center-Right Ready Serving Plate / Tray
+    this.trayGroup = createServingTray();
+    this.trayGroup.position.set(0.68, benchY, 1.6);
+    this.scene.add(this.trayGroup);
+    this.registerClickable(this.trayGroup, { type: 'tray_serve' });
+    this.registerAnchor('tray', 0.68, benchY + 0.02, 1.74);
+    this.registerAnchor('tray_plate', 0.68, benchY + 0.08, 1.6);
+
+    // 5. Right Side: Wooden Galla, Red Khata Book, Vintage Radio, Dustbin, Washing Bucket
+    this.gallaRig = createGallaBox();
+    this.gallaRig.group.position.set(0.44, benchY, 1.2);
+    this.scene.add(this.gallaRig.group);
+    this.registerClickable(this.gallaRig.group, { type: 'galla' });
+    this.registerAnchor('galla', 0.44, benchY + 0.02, 1.34);
+
+    const khata = createKhataBook(this.maxAniso);
+    khata.position.set(0.9, benchY, 1.22);
+    khata.rotation.y = -0.15;
+    this.scene.add(khata);
+    this.registerClickable(khata, { type: 'khata' });
+    this.registerAnchor('khata', 0.9, benchY + 0.02, 1.36);
+
+    const radio = createVintageRadio();
+    radio.position.set(1.34, benchY, 1.2);
+    radio.rotation.y = -0.25;
+    this.scene.add(radio);
+    this.registerClickable(radio, { type: 'radio' });
+    this.registerAnchor('radio', 1.34, benchY + 0.02, 1.32);
+
+    const dustbin = createDustbin();
+    dustbin.position.set(1.14, benchY, 1.6);
+    this.scene.add(dustbin);
+    this.registerClickable(dustbin, { type: 'dustbin' });
+    this.registerAnchor('dustbin', 1.14, benchY + 0.02, 1.72);
+
+    const bucket = createWashingBucket();
+    bucket.position.set(1.48, benchY, 1.6);
+    this.scene.add(bucket);
+    this.registerClickable(bucket, { type: 'bucket' });
+    this.registerAnchor('bucket', 1.48, benchY + 0.02, 1.72);
+  }
+
+  private buildDecorGroups() {
+    // Marigold Garlands
+    const marigold = createMarigoldGarlandMesh();
+    marigold.visible = false;
+    this.scene.add(marigold);
+    this.decorGroups.marigold_garland = marigold;
+
+    // Brass Sukunda Oil Lamps on upper counter corners
+    const lamps = new THREE.Group();
+    const lampL = createSukundaLampMesh();
+    lampL.position.set(-1.62, 1.165, 0.65);
+    const lampR = createSukundaLampMesh();
+    lampR.position.set(1.18, 1.165, 0.65);
+    lamps.add(lampL, lampR);
+    lamps.visible = false;
+    this.scene.add(lamps);
+    this.decorGroups.sukunda_lamps = lamps;
+
+    // Tihar Lights & Dhaka Valance
+    const tihar = new THREE.Group();
+    const cloth = new THREE.Mesh(
+      new THREE.BoxGeometry(4.6, 0.16, 0.08),
+      new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.7 })
+    );
+    cloth.position.set(0, 2.52, 0.56);
+    tihar.add(cloth);
+    for (let i = 0; i < 16; i++) {
+      const bulb = new THREE.Mesh(
+        new THREE.SphereGeometry(0.032, 6, 6),
+        new THREE.MeshStandardMaterial({
+          color: 0xfef08a,
+          emissive: i % 2 === 0 ? 0xf59e0b : 0xef4444,
+          emissiveIntensity: 2.2,
+        })
+      );
+      bulb.position.set(-2.1 + i * 0.28, 2.42, 0.6);
+      tihar.add(bulb);
+    }
+    tihar.visible = false;
+    this.scene.add(tihar);
+    this.decorGroups.dhaka_tihar = tihar;
+
+    // Sukul & Falcha Bench outside on sidewalk
+    const bench = new THREE.Group();
+    const seat = new THREE.Mesh(
+      new THREE.BoxGeometry(1.5, 0.08, 0.42),
+      new THREE.MeshStandardMaterial({ color: 0x7c4627, roughness: 0.8 })
+    );
+    seat.position.set(-1.3, 0.42, -0.35);
+    bench.add(seat);
+    const mat = new THREE.Mesh(
+      new THREE.BoxGeometry(1.3, 0.02, 0.36),
+      new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.9 })
+    );
+    mat.position.set(-1.3, 0.47, -0.35);
+    bench.add(mat);
+    bench.visible = false;
+    this.scene.add(bench);
+    this.decorGroups.sukul_falcha = bench;
+  }
+
+  private buildStreetTraffic() {
+    // Street dog hanging out near sidewalk
+    this.dogRig = createStreetDog();
+    this.dogRig.group.position.set(1.15, 0, -1.05);
+    this.dogRig.group.rotation.y = -0.6;
+    this.scene.add(this.dogRig.group);
+
+    // Detailed Scooter (pink/maroon rider), Sajha Bus, Safa Tempo & Motorbike
+    const scooter = createVehicleMesh('scooter', this.maxAniso);
+    scooter.position.set(-4.5, 0, -2.35);
+    this.scene.add(scooter);
+    this.trafficPool.push({ group: scooter, x: -4.5, z: -2.35, speed: 2.35 });
+
+    const bus = createVehicleMesh('sajha_bus', this.maxAniso);
+    bus.position.set(8.5, 0, -4.55);
+    bus.rotation.y = Math.PI;
+    this.scene.add(bus);
+    this.trafficPool.push({ group: bus, x: 8.5, z: -4.55, speed: -2.05 });
+
+    const tempo = createVehicleMesh('safa_tempo', this.maxAniso);
+    tempo.position.set(-11, 0, -2.95);
+    this.scene.add(tempo);
+    this.trafficPool.push({ group: tempo, x: -11, z: -2.95, speed: 2.85 });
+
+    const motorbike = createVehicleMesh('motorbike', this.maxAniso);
+    motorbike.position.set(3.5, 0, -3.7);
+    motorbike.rotation.y = Math.PI;
+    this.scene.add(motorbike);
+    this.trafficPool.push({ group: motorbike, x: 3.5, z: -3.7, speed: -3.3 });
+  }
+
+  public syncState(data: EngineSceneSync) {
+    this.latestSync = data;
+
+    // 1. Update Stove Flame, Bhadha Position & Extra Stoves
+    this.stoveRig.flameRing.visible = data.flameOn;
+    this.stoveRig.knob.rotation.z = data.flameOn ? Math.PI / 3 : 0;
+
+    if (this.panOnStove !== data.panOnStove) {
+      this.panOnStove = data.panOnStove;
+      const panAction: ClickAction = data.panOnStove
+        ? { type: 'station', index: 0 }
+        : { type: 'place_pan' };
+      this.stoveRig.panGroup.userData.clickAction = panAction;
+      this.stoveRig.panGroup.traverse((child) => {
+        child.userData.clickAction = panAction;
+      });
+    }
+
+    // Update visible unlocked ingredients
+    INGREDIENTS.forEach((ing) => {
+      const prop = this.ingredientProps.get(ing.id);
+      if (prop) {
+        prop.visible =
+          !ing.unlockWithDish || data.unlockedDishes.includes(ing.unlockWithDish);
+      }
+    });
+
+    // Update extra stoves visibility
+    const has3rd = data.ownedEquipment.includes('extra_stove_3');
+    const has4th = data.ownedEquipment.includes('extra_stove_4');
+    if (this.boardStackGroup) {
+      this.boardStackGroup.visible = !has3rd;
+    }
+    if (this.extraStoves[0]) {
+      this.extraStoves[0].group.visible = has3rd;
+      this.extraStoves[0].flameRing.visible = has3rd && data.flameOn;
+      this.extraStoves[0].knob.rotation.z = data.flameOn ? Math.PI / 3 : 0;
+    }
+    if (this.extraStoves[1]) {
+      this.extraStoves[1].group.visible = has4th;
+      this.extraStoves[1].flameRing.visible = has4th && data.flameOn;
+      this.extraStoves[1].knob.rotation.z = data.flameOn ? Math.PI / 3 : 0;
+    }
+
+    // 2. Update Chalkboard Menu Texture if dishes or prices changed
+    const menuKey = `${data.unlockedDishes.join(',')}_${data.priceMultiplier}_${data.drinkBonusRs}`;
+    if (menuKey !== this.lastMenuKey) {
+      this.lastMenuKey = menuKey;
+      const oldTex = this.menuBoardTex;
+      this.menuBoardTex = makeMenuBoardTexture(
+        data.unlockedDishes,
+        data.priceMultiplier,
+        data.drinkBonusRs,
+        this.maxAniso
+      );
+      (this.menuBoardMesh.material as THREE.MeshBasicMaterial).map = this.menuBoardTex;
+      (this.menuBoardMesh.material as THREE.MeshBasicMaterial).needsUpdate = true;
+      oldTex?.dispose();
+    }
+
+    // 3. Update 3D Shop Decorations visibility
+    const decorKey = data.ownedDecor.join(',');
+    if (decorKey !== this.lastDecorKey) {
+      this.lastDecorKey = decorKey;
+      (Object.keys(this.decorGroups) as DecorId[]).forEach((dId) => {
+        const g = this.decorGroups[dId];
+        if (g) g.visible = data.ownedDecor.includes(dId);
+      });
+    }
+
+    // 4. Update Station Pan & Prep Board Visual Contents
+    const st0 = data.stations[0];
+    if (st0) {
+      this.syncPanContents(this.stoveRig.contentsGroup, st0.targetDishId, st0.addedIngredients);
+    }
+    const st1 = data.stations[1];
+    if (st1) {
+      if (has3rd && this.extraStoves[0]) {
+        this.syncPanContents(this.extraStoves[0].contentsGroup, st1.targetDishId, st1.addedIngredients);
+      } else if (this.boardContentsGroup) {
+        this.syncPanContents(this.boardContentsGroup, st1.targetDishId, st1.addedIngredients);
+      }
+    }
+    const st2 = data.stations[2];
+    if (st2 && has4th && this.extraStoves[1]) {
+      this.syncPanContents(this.extraStoves[1].contentsGroup, st2.targetDishId, st2.addedIngredients);
+    }
+
+    // 5. Update Ready Serving Tray 3D Dishes
+    const trayIds = new Set(data.readyTray.map((p) => p.id));
+    for (const [plateId, mesh] of this.readyPlateMeshes.entries()) {
+      if (!trayIds.has(plateId)) {
+        this.trayGroup.remove(mesh);
+        this.readyPlateMeshes.delete(plateId);
+      }
+    }
+    const trayCount = Math.min(4, data.readyTray.length);
+    data.readyTray.forEach((plate, idx) => {
+      let mesh = this.readyPlateMeshes.get(plate.id);
+      if (!mesh) {
+        mesh = createDishMesh(plate.dishId);
+        mesh.scale.setScalar(1.22);
+        this.registerClickable(mesh, { type: 'ready_plate', plateId: plate.id });
+        this.trayGroup.add(mesh);
+        this.readyPlateMeshes.set(plate.id, mesh);
+      }
+      const col = idx % 4;
+      const row = Math.floor(idx / 4);
+      const xOffset = (col - (trayCount - 1) / 2) * 0.16;
+      const zOffset = row > 0 ? -0.07 : 0.01;
+      mesh.position.set(xOffset, 0.028, zOffset);
+    });
+
+    // 6. Update Galla Drawer open state if anyone is paying
+    const anyPaying = data.customers.some((c) => c.phase === 'paying');
+    this.gallaRig.drawer.position.z = anyPaying ? 0.19 : 0.13;
+
+    // 7. Sync 3D Walking & Counter Customers
+    const activeIds = new Set(data.customers.map((c) => c.instanceId));
+    for (const [id, entry] of this.customerRigs.entries()) {
+      if (!activeIds.has(id)) {
+        this.scene.remove(entry.rig.group);
+        this.scene.remove(entry.counterDishGroup);
+        this.scene.remove(entry.cashGroup);
+        this.scene.remove(entry.counterAnchor);
+        this.scene.remove(entry.cashAnchor);
+        this.customerRigs.delete(id);
+      }
+    }
+
+    const slotWorldX =
+      data.maxCustomers === 4 ? [-1.35, -0.45, 0.45, 1.35] : [-1.05, 0.0, 1.05];
+
+    for (const c of data.customers) {
+      let entry = this.customerRigs.get(c.instanceId);
+      if (!entry) {
+        const rig = createCustomerMesh(c.archetypeId, this.maxAniso);
+        this.registerClickable(rig.group, { type: 'customer', customerId: c.instanceId });
+        this.scene.add(rig.group);
+
+        const counterDishGroup = new THREE.Group();
+        const cashGroup = new THREE.Group();
+        const counterAnchor = new THREE.Object3D();
+        const cashAnchor = new THREE.Object3D();
+        this.scene.add(counterDishGroup);
+        this.scene.add(cashGroup);
+        this.scene.add(counterAnchor);
+        this.scene.add(cashAnchor);
+
+        entry = {
+          rig,
+          counterDishGroup,
+          cashGroup,
+          counterAnchor,
+          cashAnchor,
+          lastPaidCount: -1,
+          lastServedCount: -1,
+        };
+        this.customerRigs.set(c.instanceId, entry);
+      }
+
+      const targetX = slotWorldX[c.slotIndex] ?? 0;
+      entry.counterAnchor.position.set(targetX, 1.34, 0.36);
+      entry.cashAnchor.position.set(targetX, 1.24, 0.72);
+      const roadX = c.walkX * 4.5;
+      const posX =
+        c.phase === 'walking_in'
+          ? THREE.MathUtils.lerp(roadX, targetX, c.approach)
+          : c.phase === 'walking_out'
+          ? roadX
+          : targetX;
+      const posZ =
+        c.phase === 'walking_in' || c.phase === 'walking_out'
+          ? THREE.MathUtils.lerp(-2.1, -0.05, c.approach)
+          : -0.05;
+
+      entry.rig.group.position.set(posX, 0, posZ);
+
+      // Face shopkeeper (+Z) when standing at counter, or direction of travel when walking
+      if (c.phase === 'walking_in') {
+        entry.rig.group.rotation.y = Math.atan2(targetX - roadX, 2.05) * (1 - c.approach);
+      } else if (c.phase === 'walking_out') {
+        entry.rig.group.rotation.y = c.slotIndex <= 1 ? -Math.PI / 2 : Math.PI / 2;
+      } else {
+        entry.rig.group.rotation.y = 0;
+      }
+
+      // Walking limb swing
+      const isWalking = c.phase === 'walking_in' || c.phase === 'walking_out';
+      const swing = isWalking ? Math.sin(c.stridePhase) * 0.55 : 0;
+      entry.rig.leftLeg.rotation.x = swing;
+      entry.rig.rightLeg.rotation.x = -swing;
+      entry.rig.leftArm.rotation.x = -swing * 0.7;
+      entry.rig.rightArm.rotation.x = swing * 0.7;
+
+      // Show served 3D dishes right in front of the customer on the upper counter!
+      const servedCount = c.orders.filter((o) => o.served).length;
+      if (servedCount !== entry.lastServedCount) {
+        entry.lastServedCount = servedCount;
+        while (entry.counterDishGroup.children.length > 0) {
+          entry.counterDishGroup.remove(entry.counterDishGroup.children[0]);
+        }
+        c.orders
+          .filter((o) => o.served)
+          .forEach((o, i) => {
+            const dish3d = createDishMesh(o.dishId);
+            dish3d.position.set(targetX - 0.16 + i * 0.22, 1.168, 0.52);
+            entry!.counterDishGroup.add(dish3d);
+          });
+      }
+
+      // Show 3D Nepali Rupee Banknotes on upper counter when paying!
+      const paidCount = c.phase === 'paying' ? c.paidNotes.length : 0;
+      if (paidCount !== entry.lastPaidCount) {
+        entry.lastPaidCount = paidCount;
+        while (entry.cashGroup.children.length > 0) {
+          entry.cashGroup.remove(entry.cashGroup.children[0]);
+        }
+        if (c.phase === 'paying') {
+          c.paidNotes.forEach((val, idx) => {
+            const note = createBanknoteMesh(val, this.maxAniso);
+            note.position.set(
+              targetX + (idx - 0.5) * 0.08,
+              1.17 + idx * 0.01,
+              0.72
+            );
+            note.rotation.y = (idx - 1) * 0.12;
+            this.registerClickable(note, { type: 'customer', customerId: c.instanceId });
+            entry!.cashGroup.add(note);
+          });
+        }
+      }
+    }
+  }
+
+  private syncPanContents(
+    contentsGroup: THREE.Group,
+    dishId: DishId | null,
+    addedIngredients: IngredientId[]
+  ) {
+    const targetCount = dishId ? addedIngredients.length : 0;
+    if (contentsGroup.userData.count === targetCount && contentsGroup.userData.dishId === dishId) {
+      return;
+    }
+    contentsGroup.userData.count = targetCount;
+    contentsGroup.userData.dishId = dishId;
+
+    while (contentsGroup.children.length > 0) {
+      contentsGroup.remove(contentsGroup.children[0]);
+    }
+
+    addedIngredients.forEach((ingId, idx) => {
+      const def = INGREDIENTS.find((i) => i.id === ingId);
+      const color = def ? def.color : '#f59e0b';
+
+      if (ingId === 'egg') {
+        const white = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.064, 0.068, 0.009, 14),
+          new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35 })
+        );
+        white.position.y = 0.022;
+        contentsGroup.add(white);
+        const yolk = new THREE.Mesh(
+          new THREE.SphereGeometry(0.024, 10, 8),
+          new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.2 })
+        );
+        yolk.scale.set(1, 0.65, 1);
+        yolk.position.y = 0.03;
+        contentsGroup.add(yolk);
+      } else if (ingId === 'lentil_batter') {
+        const baraDisc = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.115, 0.118, 0.015, 20),
+          new THREE.MeshStandardMaterial({ color, roughness: 0.65 })
+        );
+        baraDisc.position.y = 0.012;
+        contentsGroup.add(baraDisc);
+      } else if (ingId === 'choila_meat' || ingId === 'aalu_tama_mix') {
+        for (let k = 0; k < 4; k++) {
+          const piece = new THREE.Mesh(
+            new THREE.DodecahedronGeometry(0.024),
+            new THREE.MeshStandardMaterial({ color, roughness: 0.65 })
+          );
+          const a = (k * Math.PI) / 2 + idx * 0.4;
+          piece.position.set(Math.cos(a) * 0.045, 0.018 + idx * 0.01, Math.sin(a) * 0.045);
+          contentsGroup.add(piece);
+        }
+      } else {
+        const mesh = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.115 - idx * 0.012, 0.115 - idx * 0.012, 0.016, 16),
+          new THREE.MeshStandardMaterial({ color, roughness: 0.58 })
+        );
+        mesh.position.y = 0.008 + idx * 0.012;
+        contentsGroup.add(mesh);
+      }
+    });
+  }
+
+  private bindEvents() {
+    const canvas = this.renderer.domElement;
+
+    const handlePointerDown = (e: PointerEvent) => {
+      const rect = canvas.getBoundingClientRect();
+      this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+      this.raycaster.setFromCamera(this.pointer, this.camera);
+      const hits = this.raycaster.intersectObjects(this.clickables, true);
+      if (hits.length > 0) {
+        const hitObj = hits[0].object;
+        const action = hitObj.userData.clickAction as ClickAction | undefined;
+        if (action) {
+          this.onAction(action);
+        }
+      }
+    };
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const rect = canvas.getBoundingClientRect();
+      const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      const ny = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      this.pointerParallaxX = nx * 0.08;
+      this.pointerParallaxY = ny * 0.04;
+    };
+
+    const handleResize = () => {
+      if (this.disposed) return;
+      const w = Math.max(1, this.container.clientWidth);
+      const h = Math.max(1, this.container.clientHeight);
+      this.applyResponsiveCamera(w, h);
+      this.renderer.setSize(w, h);
+    };
+
+    const handleContextLost = (e: Event) => {
+      e.preventDefault();
+      cancelAnimationFrame(this.frameId);
+      clearTimeout(this.frameId);
+    };
+
+    const handleContextRestored = () => {
+      this.startLoop();
+    };
+
+    canvas.addEventListener('pointerdown', handlePointerDown);
+    canvas.addEventListener('pointermove', handlePointerMove);
+    canvas.addEventListener('webglcontextlost', handleContextLost);
+    canvas.addEventListener('webglcontextrestored', handleContextRestored);
+    window.addEventListener('resize', handleResize);
+
+    this.cleanupListeners = () => {
+      canvas.removeEventListener('pointerdown', handlePointerDown);
+      canvas.removeEventListener('pointermove', handlePointerMove);
+      canvas.removeEventListener('webglcontextlost', handleContextLost);
+      canvas.removeEventListener('webglcontextrestored', handleContextRestored);
+      window.removeEventListener('resize', handleResize);
+    };
+  }
+
+  private cleanupListeners = () => {};
+
+  private afterDraw(cb: () => void) {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const poll = () => {
+      if (this.disposed) return;
+      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+      if (state === gl.UNSIGNALED) {
+        this.frameId = window.setTimeout(poll, 5);
+      } else {
+        if (sync) gl.deleteSync(sync);
+        this.frameId = window.setTimeout(cb, 80);
+      }
+    };
+    this.frameId = window.setTimeout(poll, 5);
+  }
+
+  private startLoop() {
+    this.lastTime = performance.now();
+
+    const tick = () => {
+      if (this.disposed) return;
+
+      const now = performance.now();
+      const dt = Math.min((now - this.lastTime) / 1000, 0.05);
+      this.lastTime = now;
+      this.elapsed += dt;
+
+      // Subtle damped camera parallax around responsive base position
+      this.camera.position.x = THREE.MathUtils.damp(
+        this.camera.position.x,
+        this.pointerParallaxX,
+        6,
+        dt
+      );
+      this.camera.position.y = THREE.MathUtils.damp(
+        this.camera.position.y,
+        this.baseCamY + this.pointerParallaxY,
+        6,
+        dt
+      );
+      this.camera.position.z = this.baseCamZ;
+      this.camera.lookAt(0, 0.96, -0.15);
+
+      // Animate street traffic & dog tail
+      for (const v of this.trafficPool) {
+        v.x += v.speed * dt;
+        if (v.speed > 0 && v.x > 13) v.x = -13;
+        if (v.speed < 0 && v.x < -13) v.x = 13;
+        v.group.position.x = v.x;
+      }
+      if (this.dogRig) {
+        this.dogRig.tail.rotation.y = Math.sin(this.elapsed * 8) * 0.45;
+      }
+
+      // Flame pulse
+      if (this.stoveRig.flameRing.visible) {
+        const s = 1 + Math.sin(this.elapsed * 22) * 0.06;
+        this.stoveRig.flameRing.scale.set(s, s, 1);
+      }
+
+      // Smoothly lift & place Bhadha (pan) onto gas stove when clicked
+      const targetPanT = this.panOnStove ? 1 : 0;
+      if (Math.abs(this.panMoveProgress - targetPanT) > 0.001) {
+        const step = dt * 3.2;
+        if (this.panMoveProgress < targetPanT) {
+          this.panMoveProgress = Math.min(1, this.panMoveProgress + step);
+        } else {
+          this.panMoveProgress = Math.max(0, this.panMoveProgress - step);
+        }
+        const t = this.panMoveProgress;
+        const smooth = t * t * (3 - 2 * t);
+        const arcY = Math.sin(smooth * Math.PI) * 0.16;
+        this.stoveRig.panGroup.position.set(
+          THREE.MathUtils.lerp(0.51, 0, smooth),
+          THREE.MathUtils.lerp(0.014, 0.128, smooth) + arcY,
+          THREE.MathUtils.lerp(0.02, 0, smooth)
+        );
+      }
+
+      this.renderer.render(this.scene, this.camera);
+
+      // Project 3D anchors to screen coordinates for crisp DOM labels & speech bubbles
+      const w = this.container.clientWidth;
+      const h = this.container.clientHeight;
+      const projected: Record<string, ProjectedPoint> = {};
+
+      for (const [id, obj] of this.labelAnchors.entries()) {
+        obj.getWorldPosition(_vec3);
+        _vec3.project(this.camera);
+        projected[id] = {
+          id,
+          x: ((_vec3.x + 1) / 2) * w,
+          y: (-(_vec3.y - 1) / 2) * h,
+          visible: _vec3.z < 1,
+        };
+      }
+
+      for (const [custId, entry] of this.customerRigs.entries()) {
+        entry.rig.anchor.getWorldPosition(_vec3);
+        _vec3.project(this.camera);
+        projected[`cust_${custId}`] = {
+          id: `cust_${custId}`,
+          x: ((_vec3.x + 1) / 2) * w,
+          y: (-(_vec3.y - 1) / 2) * h,
+          visible: _vec3.z < 1,
+        };
+
+        entry.counterAnchor.getWorldPosition(_vec3);
+        _vec3.project(this.camera);
+        projected[`cust_counter_${custId}`] = {
+          id: `cust_counter_${custId}`,
+          x: ((_vec3.x + 1) / 2) * w,
+          y: (-(_vec3.y - 1) / 2) * h,
+          visible: _vec3.z < 1,
+        };
+
+        entry.cashAnchor.getWorldPosition(_vec3);
+        _vec3.project(this.camera);
+        projected[`cust_cash_${custId}`] = {
+          id: `cust_cash_${custId}`,
+          x: ((_vec3.x + 1) / 2) * w,
+          y: (-(_vec3.y - 1) / 2) * h,
+          visible: _vec3.z < 1,
+        };
+      }
+
+      this.onFrameUpdate(dt, projected);
+
+      if (this.isSoftwareGl) {
+        this.afterDraw(tick);
+      } else {
+        this.frameId = requestAnimationFrame(tick);
+      }
+    };
+
+    if (this.isSoftwareGl) {
+      tick();
+    } else {
+      this.frameId = requestAnimationFrame(tick);
+    }
+  }
+
+  public dispose() {
+    this.disposed = true;
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+    this.cleanupListeners();
+
+    this.scene.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        if (Array.isArray(obj.material)) {
+          obj.material.forEach((m) => m.dispose());
+        } else {
+          obj.material.dispose();
+        }
+      }
+    });
+
+    this.menuBoardTex?.dispose();
+    this.renderer.dispose();
+    if (this.renderer.domElement.parentNode === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
+  }
+}

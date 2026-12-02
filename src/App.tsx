@@ -1,0 +1,1520 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Pause, ShoppingBag, Star, Volume2, VolumeX } from 'lucide-react';
+import {
+  CUSTOMER_ARCHETYPES,
+  DECORATIONS,
+  DISHES,
+  EQUIPMENT,
+  INGREDIENTS,
+  generateCustomerPayment,
+  getDayTargetSales,
+  getDishEffectivePrice,
+  getShopBonuses,
+  type DecorId,
+  type DishId,
+  type EquipmentId,
+  type IngredientId,
+} from './game/data';
+import { nepaliAudio, type NepaliSubtitleEvent } from './audio/nepaliAudio';
+import { TitleScreen } from './components/TitleScreen';
+import {
+  Khaja3DViewport,
+  type ActiveCustomer3D,
+  type PrepStation3D,
+  type ReadyPlate3D,
+} from './components/Khaja3DViewport';
+import type { ClickAction } from './three/NewariKhaja3DEngine';
+import type { RupeeDenomination } from './components/NepaliNote';
+import { BazaarShopModal } from './components/BazaarShopModal';
+import { DaySummaryModal, PauseModal } from './components/GameModals';
+
+type GameState = 'TITLE_MENU' | 'PLAYING' | 'PAUSED' | 'DAY_SUMMARY';
+
+interface PersistentSave {
+  money: number;
+  day: number;
+  unlockedDishes: DishId[];
+  ownedDecor: DecorId[];
+  ownedEquipment: EquipmentId[];
+  totalServed: number;
+}
+
+const SAVE_KEY = 'newari_khaja_ghar_3d_v1';
+const DAY_DURATION_SEC = 90;
+
+const INITIAL_SAVE: PersistentSave = {
+  money: 200,
+  day: 1,
+  unlockedDishes: ['chiura_choila', 'bara', 'aalu_tama'],
+  ownedDecor: [],
+  ownedEquipment: [],
+  totalServed: 0,
+};
+
+function loadSave(): PersistentSave | null {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistentSave>;
+    if (!parsed || typeof parsed.money !== 'number' || !Array.isArray(parsed.unlockedDishes)) {
+      return null;
+    }
+    return {
+      money: parsed.money,
+      day: parsed.day ?? 1,
+      unlockedDishes: parsed.unlockedDishes,
+      ownedDecor: parsed.ownedDecor ?? [],
+      ownedEquipment: parsed.ownedEquipment ?? [],
+      totalServed: parsed.totalServed ?? 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function makeInitialStations(count: number): PrepStation3D[] {
+  return Array.from({ length: count }, (_, slotIndex) => ({
+    slotIndex,
+    targetDishId: null,
+    addedIngredients: [],
+    cooking: false,
+    cookProgress: 0,
+    cookDuration: 2,
+    ready: false,
+  }));
+}
+
+function toNepaliDigits(num: number): string {
+  const map = ['०', '१', '२', '३', '४', '५', '६', '७', '८', '९'];
+  return String(num)
+    .split('')
+    .map((ch) => (ch >= '0' && ch <= '9' ? map[Number(ch)] : ch))
+    .join('');
+}
+
+function isSubsetIngredients(have: IngredientId[], recipe: IngredientId[]): boolean {
+  const counts = new Map<IngredientId, number>();
+  for (const id of recipe) counts.set(id, (counts.get(id) ?? 0) + 1);
+  for (const id of have) {
+    const rem = counts.get(id) ?? 0;
+    if (rem <= 0) return false;
+    counts.set(id, rem - 1);
+  }
+  return true;
+}
+
+function isExactIngredients(have: IngredientId[], recipe: IngredientId[]): boolean {
+  return have.length === recipe.length && isSubsetIngredients(have, recipe);
+}
+
+export default function App() {
+  const existingSave = useMemo(() => loadSave(), []);
+
+  const [gameState, setGameState] = useState<GameState>('TITLE_MENU');
+  const [bazaarOpen, setBazaarOpen] = useState(false);
+
+  // Career state
+  const [money, setMoney] = useState<number>(existingSave?.money ?? INITIAL_SAVE.money);
+  const [day, setDay] = useState<number>(existingSave?.day ?? INITIAL_SAVE.day);
+  const [unlockedDishes, setUnlockedDishes] = useState<DishId[]>(
+    existingSave?.unlockedDishes ?? INITIAL_SAVE.unlockedDishes
+  );
+  const [ownedDecor, setOwnedDecor] = useState<DecorId[]>(
+    existingSave?.ownedDecor ?? INITIAL_SAVE.ownedDecor
+  );
+  const [ownedEquipment, setOwnedEquipment] = useState<EquipmentId[]>(
+    existingSave?.ownedEquipment ?? INITIAL_SAVE.ownedEquipment
+  );
+  const [totalServed, setTotalServed] = useState<number>(
+    existingSave?.totalServed ?? INITIAL_SAVE.totalServed
+  );
+
+  const bonuses = useMemo(
+    () => getShopBonuses(ownedDecor, ownedEquipment),
+    [ownedDecor, ownedEquipment]
+  );
+
+  // Day runtime state
+  const [dayTimeLeft, setDayTimeLeft] = useState<number>(DAY_DURATION_SEC);
+  const [daySales, setDaySales] = useState<number>(0);
+  const [dayTips, setDayTips] = useState<number>(0);
+  const [customersServedToday, setCustomersServedToday] = useState<number>(0);
+  const [customersLostToday, setCustomersLostToday] = useState<number>(0);
+  const [reputation, setReputation] = useState<number>(5);
+
+  const [flameOn, setFlameOn] = useState<boolean>(false);
+  const [panOnStove, setPanOnStove] = useState<boolean>(false);
+  const [customers, setCustomers] = useState<ActiveCustomer3D[]>([]);
+  const [stations, setStations] = useState<PrepStation3D[]>(() =>
+    makeInitialStations(bonuses.burnerCount)
+  );
+  const [selectedStationIndex, setSelectedStationIndex] = useState<number>(0);
+  const [readyTray, setReadyTray] = useState<ReadyPlate3D[]>([]);
+
+  // Galla cash drawer
+  const [activePayingCustomerId, setActivePayingCustomerId] = useState<string | null>(null);
+  const [changeGivenNotes, setChangeGivenNotes] = useState<RupeeDenomination[]>([]);
+
+  // Audio & Nepali Voice
+  const [muted, setMuted] = useState(false);
+  const [musicEnabled, setMusicEnabled] = useState(true);
+  const [subtitle, setSubtitle] = useState<NepaliSubtitleEvent | null>(null);
+  const [earnPopup, setEarnPopup] = useState<{ id: number; amount: number; tip: number } | null>(
+    null
+  );
+
+  const spawnTimerRef = useRef<number>(0.8);
+  const uidCounterRef = useRef<number>(1);
+  const warnedCustomerIdsRef = useRef<Set<string>>(new Set());
+
+  const stateRef = useRef({
+    gameState,
+    bazaarOpen,
+    flameOn,
+    panOnStove,
+    customers,
+    stations,
+    readyTray,
+    dayTimeLeft,
+    unlockedDishes,
+    bonuses,
+    day,
+  });
+
+  stateRef.current = {
+    gameState,
+    bazaarOpen,
+    flameOn,
+    panOnStove,
+    customers,
+    stations,
+    readyTray,
+    dayTimeLeft,
+    unlockedDishes,
+    bonuses,
+    day,
+  };
+
+  // Persist progress
+  useEffect(() => {
+    if (gameState === 'TITLE_MENU' && !existingSave) return;
+    const payload: PersistentSave = {
+      money,
+      day,
+      unlockedDishes,
+      ownedDecor,
+      ownedEquipment,
+      totalServed,
+    };
+    try {
+      localStorage.setItem(SAVE_KEY, JSON.stringify(payload));
+    } catch {
+      // ignore
+    }
+  }, [money, day, unlockedDishes, ownedDecor, ownedEquipment, totalServed, gameState, existingSave]);
+
+  // Subtitles
+  useEffect(() => {
+    let timer: number | undefined;
+    const unsub = nepaliAudio.subscribeSubtitles((evt) => {
+      setSubtitle(evt);
+      if (timer) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        setSubtitle((curr) => (curr?.id === evt.id ? null : curr));
+      }, 3200);
+    });
+    return () => {
+      unsub();
+      if (timer) window.clearTimeout(timer);
+    };
+  }, []);
+
+  // Match stations to burner count
+  useEffect(() => {
+    setStations((prev) => {
+      if (prev.length === bonuses.burnerCount) return prev;
+      if (prev.length < bonuses.burnerCount) {
+        const next = [...prev];
+        for (let i = prev.length; i < bonuses.burnerCount; i++) {
+          next.push({
+            slotIndex: i,
+            targetDishId: null,
+            addedIngredients: [],
+            cooking: false,
+            cookProgress: 0,
+            cookDuration: 2,
+            ready: false,
+          });
+        }
+        return next;
+      }
+      return prev.slice(0, bonuses.burnerCount);
+    });
+  }, [bonuses.burnerCount]);
+
+  // Folk music
+  useEffect(() => {
+    if (gameState === 'PLAYING' && !muted && musicEnabled && !bazaarOpen) {
+      nepaliAudio.startFolkMusic();
+    } else {
+      nepaliAudio.stopFolkMusic();
+    }
+    return () => nepaliAudio.stopFolkMusic();
+  }, [gameState, muted, musicEnabled, bazaarOpen]);
+
+  const toggleMute = useCallback(() => {
+    setMuted((prev) => {
+      const next = !prev;
+      nepaliAudio.setMuted(next, next);
+      return next;
+    });
+  }, []);
+
+  const resetDayBoard = useCallback((burnerCount: number) => {
+    setDayTimeLeft(DAY_DURATION_SEC);
+    setDaySales(0);
+    setDayTips(0);
+    setCustomersServedToday(0);
+    setCustomersLostToday(0);
+    setReputation(5);
+    setPanOnStove(false);
+    setCustomers([]);
+    setReadyTray([]);
+    setStations(makeInitialStations(burnerCount));
+    setSelectedStationIndex(0);
+    setActivePayingCustomerId(null);
+    setChangeGivenNotes([]);
+    spawnTimerRef.current = 0.6;
+    warnedCustomerIdsRef.current.clear();
+  }, []);
+
+  const startNewCareer = useCallback(() => {
+    nepaliAudio.unlock();
+    setMoney(INITIAL_SAVE.money);
+    setDay(1);
+    setUnlockedDishes([...INITIAL_SAVE.unlockedDishes]);
+    setOwnedDecor([]);
+    setOwnedEquipment([]);
+    setTotalServed(0);
+    setFlameOn(false);
+    resetDayBoard(2);
+    setBazaarOpen(false);
+    setGameState('PLAYING');
+    nepaliAudio.playShopUpgrade();
+    nepaliAudio.speakNepali(
+      'Kaji Dai',
+      'जोजोलपा! नेवारी खाजा घर खुल्यो है!',
+      'Jojolapa! Newari Khaja Ghar khulyo hai!',
+      { priority: true }
+    );
+  }, [resetDayBoard]);
+
+  const continueCareer = useCallback(() => {
+    nepaliAudio.unlock();
+    resetDayBoard(bonuses.burnerCount);
+    setBazaarOpen(false);
+    setGameState('PLAYING');
+    nepaliAudio.playShopUpgrade();
+    nepaliAudio.speakNepali(
+      'Kaji Dai',
+      'जोजोलपा! आज पनि मिठो खाजा बेचौँ!',
+      'Jojolapa! Aaja pani mitho khaja bechau!',
+      { priority: true }
+    );
+  }, [bonuses.burnerCount, resetDayBoard]);
+
+  const startNextDay = useCallback(() => {
+    nepaliAudio.unlock();
+    setDay((d) => d + 1);
+    resetDayBoard(bonuses.burnerCount);
+    setGameState('PLAYING');
+    nepaliAudio.playShopUpgrade();
+    nepaliAudio.speakNepali(
+      'Kaji Dai',
+      'नयाँ दिन सुरु भयो! स्वागतम्!',
+      'Naya din suru bhayo! Swagatam!',
+      { priority: true }
+    );
+  }, [bonuses.burnerCount, resetDayBoard]);
+
+  const spawnCustomer = useCallback(() => {
+    const {
+      customers: currCustomers,
+      bonuses: currBonuses,
+      unlockedDishes: dishesPool,
+      day: currDay,
+    } = stateRef.current;
+
+    const activeOccupying = currCustomers.filter((c) => c.phase !== 'walking_out');
+    if (activeOccupying.length >= currBonuses.maxCustomers) return;
+
+    const occupiedSlots = new Set(activeOccupying.map((c) => c.slotIndex));
+    const freeSlots: number[] = [];
+    for (let i = 0; i < currBonuses.maxCustomers; i++) {
+      if (!occupiedSlots.has(i)) freeSlots.push(i);
+    }
+    if (freeSlots.length === 0) return;
+
+    const slotIndex = freeSlots[Math.floor(Math.random() * freeSlots.length)];
+    const eligibleArchetypes = CUSTOMER_ARCHETYPES.filter(
+      (a) => a.minShopLevel <= currBonuses.tier.level
+    );
+    const archetype =
+      eligibleArchetypes[Math.floor(Math.random() * eligibleArchetypes.length)];
+
+    const maxItems = Math.min(currBonuses.tier.maxOrderItems, currDay >= 2 ? 3 : 2);
+    const orderCount =
+      maxItems >= 3 && Math.random() < 0.28
+        ? 3
+        : maxItems >= 2 && Math.random() < 0.48
+        ? 2
+        : 1;
+
+    const orders: { dishId: DishId; served: boolean }[] = [];
+    let billAmount = 0;
+    for (let i = 0; i < orderCount; i++) {
+      const favUnlocked = archetype.favorites.filter((f) => dishesPool.includes(f));
+      const useFav = favUnlocked.length > 0 && Math.random() < 0.6;
+      const chosenId = useFav
+        ? favUnlocked[Math.floor(Math.random() * favUnlocked.length)]
+        : dishesPool[Math.floor(Math.random() * dishesPool.length)];
+      orders.push({ dishId: chosenId, served: false });
+
+      const dishDef = DISHES.find((d) => d.id === chosenId)!;
+      billAmount += getDishEffectivePrice(
+        dishDef,
+        currBonuses.priceMultiplier,
+        currBonuses.drinkBonusRs
+      );
+    }
+
+    const payment = generateCustomerPayment(billAmount);
+    const patienceMax =
+      (archetype.patienceSec + (orderCount - 1) * 7) * currBonuses.patienceMultiplier;
+
+    const fromLeft = Math.random() < 0.5;
+    const newCustomer: ActiveCustomer3D = {
+      instanceId: `cust_${uidCounterRef.current++}`,
+      slotIndex,
+      archetypeId: archetype.id,
+      name: archetype.label,
+      nepaliName: archetype.nepaliLabel,
+      phase: 'walking_in',
+      walkX: fromLeft ? -1.1 : 1.1,
+      approach: 0,
+      stridePhase: 0,
+      orders,
+      billAmount,
+      paidNotes: payment.notes,
+      paidTotal: payment.totalPaid,
+      patienceLeft: patienceMax,
+      maxPatience: patienceMax,
+      tipMultiplier: archetype.tipMultiplier,
+    };
+
+    setCustomers((prev) => [...prev, newCustomer]);
+  }, []);
+
+  // Frame tick driven by Three.js engine loop
+  const handleTick = useCallback(
+    (dt: number) => {
+      const {
+        gameState: gs,
+        bazaarOpen: bOpen,
+        dayTimeLeft: timeLeft,
+        bonuses: currBonuses,
+        customers: currCustomers,
+        readyTray: currTray,
+        flameOn: isFlameOn,
+      } = stateRef.current;
+
+      if (gs !== 'PLAYING' || bOpen) return;
+
+      // 1. Day clock
+      const nextTimeLeft = Math.max(0, timeLeft - dt);
+      setDayTimeLeft(nextTimeLeft);
+
+      // 2. Spawn customers
+      if (nextTimeLeft > 6) {
+        spawnTimerRef.current -= dt * currBonuses.trafficMultiplier;
+        if (spawnTimerRef.current <= 0) {
+          spawnCustomer();
+          const baseInterval = Math.max(3.4, 6.4 - stateRef.current.day * 0.2);
+          spawnTimerRef.current = baseInterval + Math.random() * 2.0;
+        }
+      }
+
+      // 3. Advance cooking stations (requires stove flame ON for heated dishes!)
+      const newlyFinished: DishId[] = [];
+      setStations((prevStations) => {
+        let changed = false;
+        let trayCount = currTray.length;
+
+        const next = prevStations.map((st) => {
+          if (!st.cooking || st.ready || !st.targetDishId) return st;
+          if (!isFlameOn) return st; // Heat dishes only cook when gas flame is ON!
+          changed = true;
+          const prog = st.cookProgress + dt / st.cookDuration;
+          if (prog >= 1) {
+            if (trayCount < currBonuses.trayCapacity) {
+              trayCount++;
+              newlyFinished.push(st.targetDishId);
+              return {
+                ...st,
+                targetDishId: null,
+                addedIngredients: [],
+                cooking: false,
+                cookProgress: 0,
+                ready: false,
+              };
+            }
+            return { ...st, cooking: false, cookProgress: 1, ready: true };
+          }
+          return { ...st, cookProgress: prog };
+        });
+
+        return changed ? next : prevStations;
+      });
+
+      if (newlyFinished.length > 0) {
+        setReadyTray((prev) => [
+          ...prev,
+          ...newlyFinished.map((dishId) => ({
+            id: `plate_${uidCounterRef.current++}`,
+            dishId,
+          })),
+        ]);
+        nepaliAudio.playDishReady();
+      }
+
+      // 4. Advance walking & waiting customers
+      let arrivedCustomer: ActiveCustomer3D | null = null;
+      let lostCount = 0;
+      let warnedUrgent = false;
+
+      setCustomers((prev) => {
+        if (prev.length === 0) return prev;
+        const nextList: ActiveCustomer3D[] = [];
+        for (const c of prev) {
+          if (c.phase === 'walking_in') {
+            const nextApproach = Math.min(1, c.approach + dt * 0.65);
+            if (nextApproach >= 1) {
+              const arrived: ActiveCustomer3D = {
+                ...c,
+                phase: 'ordering',
+                approach: 1,
+                stridePhase: 0,
+              };
+              arrivedCustomer = arrived;
+              nextList.push(arrived);
+            } else {
+              nextList.push({
+                ...c,
+                approach: nextApproach,
+                stridePhase: c.stridePhase + dt * 11,
+              });
+            }
+          } else if (c.phase === 'walking_out') {
+            const nextApproach = Math.max(0, c.approach - dt * 0.8);
+            const exitDir = c.slotIndex <= 1 ? -0.38 : 0.38;
+            const nextWalkX = c.walkX + exitDir * dt;
+            if (nextWalkX > -1.35 && nextWalkX < 1.35) {
+              nextList.push({
+                ...c,
+                approach: nextApproach,
+                walkX: nextWalkX,
+                stridePhase: c.stridePhase + dt * 11,
+              });
+            }
+          } else {
+            const nextPatience = c.patienceLeft - dt;
+            if (nextPatience <= 0) {
+              lostCount++;
+              warnedCustomerIdsRef.current.delete(c.instanceId);
+              nextList.push({
+                ...c,
+                phase: 'walking_out',
+                walkX: c.slotIndex === 0 ? -0.25 : c.slotIndex === 1 ? 0 : 0.25,
+                approach: 0.9,
+              });
+            } else {
+              if (
+                nextPatience / c.maxPatience < 0.25 &&
+                !warnedCustomerIdsRef.current.has(c.instanceId)
+              ) {
+                warnedCustomerIdsRef.current.add(c.instanceId);
+                warnedUrgent = true;
+              }
+              nextList.push({ ...c, patienceLeft: nextPatience });
+            }
+          }
+        }
+        return nextList;
+      });
+
+      if (arrivedCustomer) {
+        nepaliAudio.playCustomerArrive();
+        const c = arrivedCustomer as ActiveCustomer3D;
+        const firstDish = DISHES.find((d) => d.id === c.orders[0].dishId)!;
+        nepaliAudio.speakNepali(
+          c.name,
+          `दाई, एक प्लेट ${firstDish.nepaliName} दिनुस् न!`,
+          `Dai, ek plate ${firstDish.romanName} dinus na!`
+        );
+      }
+
+      if (warnedUrgent) {
+        nepaliAudio.speakNepali(
+          'Customer',
+          'अलि छिटो गरौँ न दाई!',
+          'Ali chhito garau na dai!'
+        );
+      }
+
+      if (lostCount > 0) {
+        setCustomersLostToday((n) => n + lostCount);
+        setReputation((r) => Math.max(1, r - lostCount));
+        nepaliAudio.playCustomerAngry();
+        nepaliAudio.speakNepali(
+          'Customer',
+          'ढिलो भयो दाई, म गएँ!',
+          'Dhilo bhayo dai, ma gaye!',
+          { pitch: 0.9 }
+        );
+      }
+
+      // 5. End of day check
+      const stillAtCounter = currCustomers.some((c) => c.phase !== 'walking_out');
+      if (nextTimeLeft <= 0 && !stillAtCounter) {
+        setGameState('DAY_SUMMARY');
+        nepaliAudio.playDayComplete();
+        nepaliAudio.speakNepali(
+          'Kaji Dai',
+          'आजको पसल बन्द भयो! राम्रो व्यापार भयो!',
+          'Aaja ko pasal banda bhayo! Ramro byapar bhayo!',
+          { priority: true }
+        );
+      }
+    },
+    [spawnCustomer]
+  );
+
+  // Dish preparation handlers
+  const handleStartDishOnStation = useCallback(
+    (dishId: DishId) => {
+      if (gameState !== 'PLAYING' || bazaarOpen) return;
+      if (!unlockedDishes.includes(dishId)) return;
+      const dishDef = DISHES.find((d) => d.id === dishId);
+      if (!dishDef) return;
+
+      if (dishDef.needsHeat && !stateRef.current.panOnStove) {
+        nepaliAudio.playIngredientDrop();
+        nepaliAudio.speakNepali(
+          'Kaji Dai',
+          'पहिले भाँडा ग्यासमाथि राख्नुस् है!',
+          'Paila bhadha gas mathi rakhnus hai!'
+        );
+        return;
+      }
+
+      setStations((prev) => {
+        let targetIdx = -1;
+        if (!dishDef.needsHeat && prev[1] && !prev[1].targetDishId) {
+          targetIdx = 1;
+        } else if (dishDef.needsHeat && prev[0] && !prev[0].targetDishId) {
+          targetIdx = 0;
+        } else {
+          const selected = prev[selectedStationIndex];
+          if (selected && !selected.targetDishId) {
+            targetIdx = selectedStationIndex;
+          } else {
+            targetIdx = prev.findIndex((s) => s.targetDishId === null);
+          }
+        }
+        if (targetIdx === -1) return prev;
+
+        nepaliAudio.playIngredientDrop();
+        setSelectedStationIndex(targetIdx);
+        const next = [...prev];
+        next[targetIdx] = {
+          ...next[targetIdx],
+          targetDishId: dishId,
+          addedIngredients: [],
+          cooking: false,
+          cookProgress: 0,
+          ready: false,
+        };
+        return next;
+      });
+    },
+    [gameState, bazaarOpen, unlockedDishes, selectedStationIndex]
+  );
+
+  const handleAddIngredient = useCallback(
+    (ingredientId: IngredientId) => {
+      if (gameState !== 'PLAYING' || bazaarOpen) return;
+      const currStations = stateRef.current.stations;
+      const neededDishes = new Set<DishId>();
+      for (const c of stateRef.current.customers) {
+        if (c.phase === 'ordering') {
+          for (const o of c.orders) {
+            if (!o.served) neededDishes.add(o.dishId);
+          }
+        }
+      }
+
+      const unlockedList = DISHES.filter((d) => unlockedDishes.includes(d.id));
+
+      // 1. Try adding to an already started station (order-independent!)
+      const stationOrder = [
+        selectedStationIndex,
+        ...currStations.map((s) => s.slotIndex).filter((i) => i !== selectedStationIndex),
+      ];
+      let targetIdx = -1;
+      for (const idx of stationOrder) {
+        const st = currStations[idx];
+        if (!st || st.cooking || st.ready || st.addedIngredients.length === 0) continue;
+        const candidateSet = [...st.addedIngredients, ingredientId];
+        const fitsStationDish =
+          st.targetDishId &&
+          isSubsetIngredients(
+            candidateSet,
+            DISHES.find((d) => d.id === st.targetDishId)?.recipe ?? []
+          );
+        const fitsAnyUnlocked = unlockedList.some((d) =>
+          isSubsetIngredients(candidateSet, d.recipe)
+        );
+        if (fitsStationDish || fitsAnyUnlocked) {
+          targetIdx = idx;
+          break;
+        }
+      }
+
+      // 2. Also check an empty station that already had targetDishId manually picked
+      if (targetIdx === -1) {
+        for (const idx of stationOrder) {
+          const st = currStations[idx];
+          if (!st || st.cooking || st.ready || !st.targetDishId || st.addedIngredients.length > 0) {
+            continue;
+          }
+          const def = DISHES.find((d) => d.id === st.targetDishId);
+          if (def && isSubsetIngredients([ingredientId], def.recipe)) {
+            targetIdx = idx;
+            break;
+          }
+        }
+      }
+
+      // 3. Otherwise start directly on a free station by clicking any ingredient!
+      if (targetIdx === -1) {
+        const matchingDishes = unlockedList.filter((d) =>
+          isSubsetIngredients([ingredientId], d.recipe)
+        );
+        if (matchingDishes.length === 0) return;
+
+        const orderedMatches = matchingDishes.filter((d) => neededDishes.has(d.id));
+        const preferredDish = orderedMatches[0] ?? matchingDishes[0];
+
+        if (preferredDish.needsHeat) {
+          if (!stateRef.current.panOnStove && currStations[0]?.targetDishId === null) {
+            nepaliAudio.playIngredientDrop();
+            nepaliAudio.speakNepali(
+              'Kaji Dai',
+              'पहिले भाँडा ग्यासमाथि राख्नुस् है!',
+              'Paila bhadha gas mathi rakhnus hai!'
+            );
+            return;
+          }
+          const heatSlot = [0, 2, 3].find(
+            (i) =>
+              currStations[i] &&
+              currStations[i].targetDishId === null &&
+              (i !== 0 || stateRef.current.panOnStove)
+          );
+          if (heatSlot !== undefined) {
+            targetIdx = heatSlot;
+          } else {
+            if (!stateRef.current.panOnStove) {
+              nepaliAudio.playIngredientDrop();
+              nepaliAudio.speakNepali(
+                'Kaji Dai',
+                'पहिले भाँडा ग्यासमाथि राख्नुस् है!',
+                'Paila bhadha gas mathi rakhnus hai!'
+              );
+              return;
+            }
+            targetIdx = currStations.findIndex((s) => s.targetDishId === null);
+          }
+        } else {
+          if (currStations[1] && currStations[1].targetDishId === null) {
+            targetIdx = 1;
+          } else {
+            targetIdx = currStations.findIndex(
+              (s) => s.targetDishId === null && (s.slotIndex !== 0 || stateRef.current.panOnStove)
+            );
+          }
+        }
+      }
+
+      if (targetIdx === -1) return;
+
+      const existing = currStations[targetIdx];
+      const nextIngredients = [...existing.addedIngredients, ingredientId];
+
+      // Find exact recipe matches & partial recipe matches
+      const exactMatches = unlockedList.filter((d) =>
+        isExactIngredients(nextIngredients, d.recipe)
+      );
+      const partialMatches = unlockedList.filter((d) =>
+        isSubsetIngredients(nextIngredients, d.recipe)
+      );
+
+      // Avoid auto-finishing Chiura Choila (3 items) when customer only wants Samay Baji (4 items)
+      let completedDish: (typeof exactMatches)[number] | null =
+        exactMatches.find((d) => d.id === existing.targetDishId) ??
+        exactMatches.find((d) => neededDishes.has(d.id)) ??
+        exactMatches[0] ??
+        null;
+
+      if (
+        completedDish?.id === 'chiura_choila' &&
+        existing.targetDishId !== 'chiura_choila' &&
+        !neededDishes.has('chiura_choila') &&
+        neededDishes.has('samay_baji') &&
+        unlockedDishes.includes('samay_baji')
+      ) {
+        completedDish = null;
+      }
+
+      setSelectedStationIndex(targetIdx);
+
+      if (completedDish) {
+        if (completedDish.needsHeat) {
+          if (targetIdx === 0 && !stateRef.current.panOnStove) {
+            nepaliAudio.playIngredientDrop();
+            nepaliAudio.speakNepali(
+              'Kaji Dai',
+              'पहिले भाँडा ग्यासमाथि राख्नुस् है!',
+              'Paila bhadha gas mathi rakhnus hai!'
+            );
+            return;
+          }
+          nepaliAudio.playSizzle();
+          const duration = Math.max(
+            0.85,
+            completedDish.cookTimeSec / bonuses.speedMultiplier
+          );
+          setStations((prev) =>
+            prev.map((s) =>
+              s.slotIndex === targetIdx
+                ? {
+                    ...s,
+                    targetDishId: completedDish!.id,
+                    addedIngredients: nextIngredients,
+                    cooking: true,
+                    cookProgress: 0,
+                    cookDuration: duration,
+                    ready: false,
+                  }
+                : s
+            )
+          );
+        } else if (stateRef.current.readyTray.length < bonuses.trayCapacity) {
+          nepaliAudio.playDishReady();
+          setReadyTray((prev) => [
+            ...prev,
+            { id: `plate_${uidCounterRef.current++}`, dishId: completedDish!.id },
+          ]);
+          setStations((prev) =>
+            prev.map((s) =>
+              s.slotIndex === targetIdx
+                ? {
+                    ...s,
+                    targetDishId: null,
+                    addedIngredients: [],
+                    cooking: false,
+                    cookProgress: 0,
+                    ready: false,
+                  }
+                : s
+            )
+          );
+        }
+        return;
+      }
+
+      const bestPartial =
+        partialMatches.find(
+          (d) => d.id === existing.targetDishId && isSubsetIngredients(nextIngredients, d.recipe)
+        ) ??
+        partialMatches.find((d) => neededDishes.has(d.id)) ??
+        partialMatches.sort((a, b) => a.recipe.length - b.recipe.length)[0];
+
+      if (!bestPartial) return;
+
+      nepaliAudio.playIngredientDrop();
+      setStations((prev) =>
+        prev.map((s) =>
+          s.slotIndex === targetIdx
+            ? { ...s, targetDishId: bestPartial.id, addedIngredients: nextIngredients }
+            : s
+        )
+      );
+    },
+    [gameState, bazaarOpen, selectedStationIndex, unlockedDishes, bonuses]
+  );
+
+  const handleServeCustomer = useCallback(
+    (customerId: string) => {
+      const target = customers.find((c) => c.instanceId === customerId);
+      if (!target) return;
+
+      if (target.phase === 'paying') {
+        setActivePayingCustomerId(customerId);
+        setChangeGivenNotes([]);
+        return;
+      }
+
+      if (target.phase !== 'ordering') return;
+
+      const nextTray = [...readyTray];
+      let servedAny = false;
+      const updatedOrders = target.orders.map((order) => {
+        if (order.served) return order;
+        const idx = nextTray.findIndex((p) => p.dishId === order.dishId);
+        if (idx !== -1) {
+          nextTray.splice(idx, 1);
+          servedAny = true;
+          return { ...order, served: true };
+        }
+        return order;
+      });
+
+      if (!servedAny) return;
+      setReadyTray(nextTray);
+      nepaliAudio.playIngredientDrop();
+
+      const allServed = updatedOrders.every((o) => o.served);
+      if (allServed) {
+        setCustomers((prev) =>
+          prev.map((c) =>
+            c.instanceId === customerId
+              ? {
+                  ...c,
+                  orders: updatedOrders,
+                  phase: 'paying',
+                  patienceLeft: Math.min(c.maxPatience, c.patienceLeft + 10),
+                }
+              : c
+          )
+        );
+        setActivePayingCustomerId(customerId);
+        setChangeGivenNotes([]);
+        nepaliAudio.speakNepali(
+          target.name,
+          `मिठो छ दाई! यो रु. ${target.paidTotal} लिनुस्!`,
+          `Mitho chha dai! Yo Rs. ${target.paidTotal} linus!`
+        );
+      } else {
+        setCustomers((prev) =>
+          prev.map((c) =>
+            c.instanceId === customerId
+              ? {
+                  ...c,
+                  orders: updatedOrders,
+                  patienceLeft: Math.min(c.maxPatience, c.patienceLeft + 6),
+                }
+              : c
+          )
+        );
+      }
+    },
+    [customers, readyTray]
+  );
+
+  const handleQuickServePlate = useCallback(
+    (plateId: string) => {
+      const plate = readyTray.find((p) => p.id === plateId);
+      if (!plate) return;
+
+      const candidates = customers
+        .filter(
+          (c) =>
+            c.phase === 'ordering' &&
+            c.orders.some((o) => !o.served && o.dishId === plate.dishId)
+        )
+        .sort((a, b) => a.patienceLeft - b.patienceLeft);
+
+      if (candidates.length === 0) return;
+      const target = candidates[0];
+
+      setReadyTray((prev) => prev.filter((p) => p.id !== plateId));
+      nepaliAudio.playIngredientDrop();
+
+      let marked = false;
+      const updatedOrders = target.orders.map((o) => {
+        if (!marked && !o.served && o.dishId === plate.dishId) {
+          marked = true;
+          return { ...o, served: true };
+        }
+        return o;
+      });
+
+      const allServed = updatedOrders.every((o) => o.served);
+      if (allServed) {
+        setCustomers((prev) =>
+          prev.map((c) =>
+            c.instanceId === target.instanceId
+              ? {
+                  ...c,
+                  orders: updatedOrders,
+                  phase: 'paying',
+                  patienceLeft: Math.min(c.maxPatience, c.patienceLeft + 10),
+                }
+              : c
+          )
+        );
+        setActivePayingCustomerId(target.instanceId);
+        setChangeGivenNotes([]);
+        nepaliAudio.speakNepali(
+          target.name,
+          `लिनुस् पैसा रु. ${target.paidTotal}!`,
+          `Linus paisa Rs. ${target.paidTotal}!`
+        );
+      } else {
+        setCustomers((prev) =>
+          prev.map((c) =>
+            c.instanceId === target.instanceId
+              ? {
+                  ...c,
+                  orders: updatedOrders,
+                  patienceLeft: Math.min(c.maxPatience, c.patienceLeft + 6),
+                }
+              : c
+          )
+        );
+      }
+    },
+    [readyTray, customers]
+  );
+
+  // Unified 3D raycast & projected label click dispatcher
+  const handle3DAction = useCallback(
+    (action: ClickAction) => {
+      if (gameState !== 'PLAYING' || bazaarOpen) return;
+
+      switch (action.type) {
+        case 'place_pan':
+          setPanOnStove(true);
+          setSelectedStationIndex(0);
+          nepaliAudio.playIngredientDrop();
+          nepaliAudio.speakNepali(
+            'Kaji Dai',
+            'भाँडा ग्यासमाथि राख्यो!',
+            'Bhadha gas mathi rakhyo!'
+          );
+          break;
+        case 'toggle_flame':
+          setFlameOn((f) => {
+            const next = !f;
+            if (next) nepaliAudio.playSizzle();
+            else nepaliAudio.playIngredientDrop();
+            return next;
+          });
+          break;
+        case 'ingredient':
+          handleAddIngredient(action.id);
+          break;
+        case 'station': {
+          const st = stations[action.index];
+          if (st?.ready && st.targetDishId && readyTray.length < bonuses.trayCapacity) {
+            setReadyTray((prev) => [
+              ...prev,
+              { id: `plate_${uidCounterRef.current++}`, dishId: st.targetDishId! },
+            ]);
+            setStations((prev) =>
+              prev.map((s) =>
+                s.slotIndex === action.index
+                  ? {
+                      ...s,
+                      targetDishId: null,
+                      addedIngredients: [],
+                      cooking: false,
+                      cookProgress: 0,
+                      ready: false,
+                    }
+                  : s
+              )
+            );
+            nepaliAudio.playDishReady();
+          } else {
+            setSelectedStationIndex(action.index);
+          }
+          break;
+        }
+        case 'ready_plate':
+          handleQuickServePlate(action.plateId);
+          break;
+        case 'tray_serve': {
+          const matchingPlate = readyTray.find((p) =>
+            customers.some(
+              (c) =>
+                c.phase === 'ordering' &&
+                c.orders.some((o) => !o.served && o.dishId === p.dishId)
+            )
+          );
+          if (matchingPlate) {
+            handleQuickServePlate(matchingPlate.id);
+          } else if (readyTray[0]) {
+            handleQuickServePlate(readyTray[0].id);
+          }
+          break;
+        }
+        case 'customer':
+          handleServeCustomer(action.customerId);
+          break;
+        case 'galla': {
+          const paying = customers.find((c) => c.phase === 'paying');
+          if (paying) {
+            setActivePayingCustomerId(paying.instanceId);
+            setChangeGivenNotes([]);
+          }
+          break;
+        }
+        case 'khata':
+          setBazaarOpen(true);
+          break;
+        case 'radio':
+          setMusicEnabled((m) => !m);
+          nepaliAudio.playIngredientDrop();
+          break;
+        case 'dustbin':
+          // Discard active station or last ready plate
+          setStations((prev) =>
+            prev.map((s) =>
+              s.slotIndex === selectedStationIndex
+                ? {
+                    ...s,
+                    targetDishId: null,
+                    addedIngredients: [],
+                    cooking: false,
+                    cookProgress: 0,
+                    ready: false,
+                  }
+                : s
+            )
+          );
+          nepaliAudio.playIngredientDrop();
+          break;
+        case 'bucket':
+          nepaliAudio.playSizzle();
+          break;
+      }
+    },
+    [
+      gameState,
+      bazaarOpen,
+      handleAddIngredient,
+      stations,
+      readyTray.length,
+      bonuses.trayCapacity,
+      handleQuickServePlate,
+      handleServeCustomer,
+      customers,
+      selectedStationIndex,
+    ]
+  );
+
+  // Complete Galla cash collection & send happy customer walking down the road!
+  const handleCompleteCashTransaction = useCallback(() => {
+    const payingList = customers.filter((c) => c.phase === 'paying');
+    const target =
+      payingList.find((c) => c.instanceId === activePayingCustomerId) ?? payingList[0];
+    if (!target) return;
+
+    const changeDue = Math.max(0, target.paidTotal - target.billAmount);
+    const changeGiven = changeGivenNotes.reduce((a, b) => a + b, 0);
+    if (changeDue > 0 && changeGiven !== changeDue) return;
+
+    const patienceRatio = target.patienceLeft / target.maxPatience;
+    const tipRaw =
+      target.billAmount *
+      (patienceRatio > 0.5 ? 0.2 : patienceRatio > 0.25 ? 0.1 : 0) *
+      target.tipMultiplier *
+      bonuses.tipMultiplier;
+    const tip = Math.round(tipRaw / 5) * 5;
+    const netEarned = target.billAmount + tip;
+
+    setMoney((m) => m + netEarned);
+    setDaySales((s) => s + netEarned);
+    setDayTips((t) => t + tip);
+    setCustomersServedToday((n) => n + 1);
+    setTotalServed((n) => n + 1);
+    const popupId = Date.now();
+    setEarnPopup({ id: popupId, amount: netEarned, tip });
+    window.setTimeout(() => {
+      setEarnPopup((curr) => (curr?.id === popupId ? null : curr));
+    }, 2400);
+
+    warnedCustomerIdsRef.current.delete(target.instanceId);
+    setCustomers((prev) =>
+      prev.map((c) =>
+        c.instanceId === target.instanceId
+          ? {
+              ...c,
+              phase: 'walking_out',
+              walkX: c.slotIndex === 0 ? -0.28 : c.slotIndex === 1 ? 0 : 0.28,
+              approach: 1,
+            }
+          : c
+      )
+    );
+
+    setActivePayingCustomerId(null);
+    setChangeGivenNotes([]);
+    nepaliAudio.playCashRegister();
+    nepaliAudio.speakNepali(
+      target.name,
+      'धन्यवाद साहुजी! फेरि आउँछु!',
+      'Dhanyabad Sahuji! Feri aauchhu!'
+    );
+  }, [customers, activePayingCustomerId, changeGivenNotes, bonuses]);
+
+  // Bazaar Purchases
+  const handleBuyDish = useCallback(
+    (id: DishId) => {
+      const dish = DISHES.find((d) => d.id === id);
+      if (!dish || unlockedDishes.includes(id)) return;
+      if (money < dish.unlockCost || bonuses.tier.level < dish.requiredShopLevel) return;
+      setMoney((m) => m - dish.unlockCost);
+      setUnlockedDishes((prev) => [...prev, id]);
+      nepaliAudio.playShopUpgrade();
+      nepaliAudio.speakNepali(
+        'Kaji Dai',
+        `बधाई छ! अब ${dish.nepaliName} पनि पाइन्छ!`,
+        `Badhai chha! Aba ${dish.romanName} pani painchha!`,
+        { priority: true }
+      );
+    },
+    [money, unlockedDishes, bonuses.tier.level]
+  );
+
+  const handleBuyDecor = useCallback(
+    (id: DecorId) => {
+      const decor = DECORATIONS.find((d) => d.id === id);
+      if (!decor || ownedDecor.includes(id) || money < decor.cost) return;
+      setMoney((m) => m - decor.cost);
+      setOwnedDecor((prev) => [...prev, id]);
+      nepaliAudio.playShopUpgrade();
+      nepaliAudio.speakNepali(
+        'Kaji Dai',
+        'वाह! पसल झन् राम्रो देखियो!',
+        'Wah! Pasal jhan ramro dekhiyo!',
+        { priority: true }
+      );
+    },
+    [money, ownedDecor]
+  );
+
+  const handleBuyEquipment = useCallback(
+    (id: EquipmentId) => {
+      const equip = EQUIPMENT.find((e) => e.id === id);
+      if (!equip || ownedEquipment.includes(id) || money < equip.cost) return;
+      if (id === 'extra_stove_4' && !ownedEquipment.includes('extra_stove_3')) return;
+      setMoney((m) => m - equip.cost);
+      setOwnedEquipment((prev) => [...prev, id]);
+      nepaliAudio.playShopUpgrade();
+      nepaliAudio.speakNepali(
+        'Kaji Dai',
+        'नयाँ सामान आयो, अब छिटो पाक्छ!',
+        'Naya saman aayo, aba chhito pakchha!',
+        { priority: true }
+      );
+    },
+    [money, ownedEquipment]
+  );
+
+  const handleResetProgress = useCallback(() => {
+    try {
+      localStorage.removeItem(SAVE_KEY);
+    } catch {
+      // ignore
+    }
+    startNewCareer();
+  }, [startNewCareer]);
+
+  // Keyboard shortcuts (F flame, B shop, M mute, Esc pause)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (gameState === 'TITLE_MENU') return;
+
+      if (e.key === 'Escape') {
+        if (bazaarOpen) setBazaarOpen(false);
+        else if (gameState === 'PLAYING') setGameState('PAUSED');
+        else if (gameState === 'PAUSED') setGameState('PLAYING');
+        return;
+      }
+
+      if (e.key === 'f' || e.key === 'F') {
+        if (gameState === 'PLAYING' && !bazaarOpen) {
+          setFlameOn((f) => {
+            const next = !f;
+            if (next) nepaliAudio.playSizzle();
+            return next;
+          });
+        }
+        return;
+      }
+
+      if (e.key === 'm' || e.key === 'M') {
+        toggleMute();
+        return;
+      }
+
+      if (e.key === 'b' || e.key === 'B') {
+        if (gameState === 'PLAYING' || gameState === 'DAY_SUMMARY') {
+          setBazaarOpen((o) => !o);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [gameState, bazaarOpen, toggleMute]);
+
+  // Guided top-center prompt text (matching screenshot style!)
+  const guideText = useMemo(() => {
+    const paying = customers.find((c) => c.phase === 'paying');
+    if (paying) {
+      return `👉 ${paying.nepaliName} le Rs. ${paying.paidTotal} diyo — Customer ko cash wa Galla ma click garnus!`;
+    }
+    if (readyTray.length > 0) {
+      const dish = DISHES.find((d) => d.id === readyTray[0].dishId)!;
+      return `👉 ${dish.romanName} plate ma basyo — Tyo plate ma click garera customer lai dinus!`;
+    }
+    if (!panOnStove) {
+      return '👉 Suru: भाँडा (Bhadha) ma click garera gas mathi rakhnus!';
+    }
+    const cookingSt = stations.find((s) => s.cooking);
+    if (cookingSt && !flameOn) {
+      return "👉 'आगो ON' garnus (F) — taaki khaja pakoos!";
+    }
+    const activeSt =
+      stations[selectedStationIndex]?.targetDishId && !stations[selectedStationIndex]?.cooking
+        ? stations[selectedStationIndex]
+        : stations.find((s) => s.targetDishId && !s.cooking && !s.ready);
+    if (activeSt?.targetDishId) {
+      const def = DISHES.find((d) => d.id === activeSt.targetDishId);
+      const nextIngId = def?.recipe.find((id) => !activeSt.addedIngredients.includes(id));
+      const ing = INGREDIENTS.find((i) => i.id === nextIngId);
+      if (ing) {
+        return `👉 ${def?.romanName}: Aba ${ing.nepaliName} (${ing.name}) ma click garnus!`;
+      }
+    }
+    const waiting = customers.find((c) => c.phase === 'ordering');
+    if (waiting) {
+      const firstOrder = waiting.orders.find((o) => !o.served);
+      const d = firstOrder ? DISHES.find((x) => x.id === firstOrder.dishId) : null;
+      if (d) {
+        const ingLabels = d.recipe
+          .map((id) => INGREDIENTS.find((i) => i.id === id)?.nepaliName ?? id)
+          .join(' + ');
+        return `👉 ${waiting.nepaliName}: ${d.romanName} banauna ${ingLabels} click garnus!`;
+      }
+    }
+    return "👉 Bhadha gas mathi chha! Customer aayepachhi samagri click garera pakaaunus!";
+  }, [customers, readyTray, panOnStove, stations, selectedStationIndex, flameOn]);
+
+  // Animated Nepali Shop Clock (बिहान ६:०० -> बेलुका ६:००)
+  const clockLabel = useMemo(() => {
+    const progress = 1 - dayTimeLeft / DAY_DURATION_SEC;
+    const totalMinutes = Math.floor(6 * 60 + progress * 12 * 60);
+    const hour24 = Math.floor(totalMinutes / 60);
+    const min = Math.floor((totalMinutes % 60) / 15) * 15;
+    const period = hour24 < 12 ? 'बिहान' : hour24 < 17 ? 'दिउँसो' : 'बेलुका';
+    const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
+    return `${period} ${toNepaliDigits(hour12)}:${toNepaliDigits(min).padStart(2, '०')}`;
+  }, [dayTimeLeft]);
+
+  if (gameState === 'TITLE_MENU') {
+    const savedTier = getShopBonuses(ownedDecor, ownedEquipment).tier;
+    return (
+      <TitleScreen
+        hasSavedGame={Boolean(existingSave)}
+        savedDay={day}
+        savedMoney={money}
+        savedShopTitle={savedTier.title}
+        muted={muted}
+        onToggleMute={toggleMute}
+        onStartNew={startNewCareer}
+        onContinue={continueCareer}
+      />
+    );
+  }
+
+  const dayTarget = getDayTargetSales(day, bonuses.tier.level);
+
+  return (
+    <div className="relative w-screen h-screen overflow-hidden bg-[#140e0b] text-[#fbf6ee]">
+      <Khaja3DViewport
+        flameOn={flameOn}
+        panOnStove={panOnStove}
+        unlockedDishes={unlockedDishes}
+        ownedDecor={ownedDecor}
+        ownedEquipment={ownedEquipment}
+        priceMultiplier={bonuses.priceMultiplier}
+        drinkBonusRs={bonuses.drinkBonusRs}
+        maxCustomers={bonuses.maxCustomers}
+        stations={stations}
+        selectedStationIndex={selectedStationIndex}
+        readyTray={readyTray}
+        customers={customers}
+        activePayingCustomerId={activePayingCustomerId}
+        changeGivenNotes={changeGivenNotes}
+        guideText={guideText}
+        onTick={handleTick}
+        on3DAction={handle3DAction}
+        onStartDishOnStation={handleStartDishOnStation}
+        onAddChangeNote={(val) => {
+          nepaliAudio.playIngredientDrop();
+          setChangeGivenNotes((prev) => [...prev, val]);
+        }}
+        onResetChangeNotes={() => setChangeGivenNotes([])}
+        onCompleteCashTransaction={handleCompleteCashTransaction}
+        onCloseGallaDrawer={() => setActivePayingCustomerId(null)}
+      />
+
+      {/* TOP-LEFT PILL (Matches reference screenshot: दिन १ · बिहान ६:००) */}
+      <div className="pointer-events-none fixed top-3 left-3 z-20">
+        <div className="pointer-events-auto flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-[#382315]/95 border border-amber-800/70 shadow-lg text-xs font-semibold text-amber-100">
+          <span className="text-amber-300">दिन {toNepaliDigits(day)}</span>
+          <span aria-hidden="true">·</span>
+          <span>Lv.{bonuses.tier.level}</span>
+          <span aria-hidden="true">·</span>
+          <span className="font-mono-tabular">{clockLabel}</span>
+        </div>
+      </div>
+
+      {/* TOP-RIGHT PILL (Matches reference screenshot: आजको बिक्री रु · ★ · 🔊 · ⏸️ + Shop) */}
+      <div className="pointer-events-none fixed top-3 right-3 z-20 flex items-center gap-2">
+        <div className="pointer-events-auto flex items-center gap-3 px-3.5 py-1.5 rounded-xl bg-[#382315]/95 border border-amber-800/70 shadow-lg">
+          <div className="text-xs">
+            <span className="text-amber-200/80 mr-1.5">आजको बिक्री</span>
+            <span className="font-bold font-mono-tabular text-amber-300 text-sm">
+              रु {daySales.toLocaleString()}
+            </span>
+          </div>
+
+          <div className="hidden sm:flex items-center gap-0.5 text-amber-400">
+            {Array.from({ length: 5 }).map((_, i) => (
+              <Star
+                key={i}
+                className={`w-3.5 h-3.5 ${i < reputation ? 'fill-amber-400' : 'opacity-25'}`}
+              />
+            ))}
+          </div>
+
+          <button
+            onClick={() => setBazaarOpen(true)}
+            className="relative flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#140e0b] text-xs font-bold cursor-pointer whitespace-nowrap"
+          >
+            <ShoppingBag className="w-3.5 h-3.5" />
+            <span>बजार · रु {money.toLocaleString()}</span>
+            {DISHES.some(
+              (d) =>
+                !unlockedDishes.includes(d.id) &&
+                money >= d.unlockCost &&
+                bonuses.tier.level >= d.requiredShopLevel
+            ) && (
+              <span className="ml-0.5 px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-extrabold animate-pulse">
+                नयाँ डिश!
+              </span>
+            )}
+          </button>
+
+          <button
+            onClick={toggleMute}
+            aria-label={muted ? 'Unmute audio' : 'Mute audio'}
+            className="p-1.5 rounded-full bg-[#4e321e] hover:bg-[#613f26] text-amber-200 cursor-pointer"
+          >
+            {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+          </button>
+
+          <button
+            onClick={() => setGameState((s) => (s === 'PAUSED' ? 'PLAYING' : 'PAUSED'))}
+            aria-label="Pause game"
+            className="p-1.5 rounded-full bg-[#4e321e] hover:bg-[#613f26] text-amber-200 cursor-pointer"
+          >
+            <Pause className="w-4 h-4" />
+          </button>
+        </div>
+
+        {earnPopup && (
+          <div
+            key={earnPopup.id}
+            className="fixed top-14 right-4 z-30 px-3 py-1 rounded-full bg-emerald-600 text-white text-xs font-extrabold border border-emerald-200 shadow-lg animate-bounce"
+          >
+            +रु {earnPopup.amount} {earnPopup.tip > 0 ? `(Tip +रु ${earnPopup.tip})` : ''}
+          </div>
+        )}
+      </div>
+
+      {/* SUBTLE NEPALI VOICE SUBTITLE TOAST */}
+      {subtitle && (
+        <div
+          key={subtitle.id}
+          className="pointer-events-none fixed bottom-16 left-1/2 -translate-x-1/2 z-20 px-4 py-1.5 rounded-lg bg-[#1c120d]/92 border border-amber-700/60 text-center shadow-lg"
+        >
+          <span className="text-xs font-semibold text-amber-200 mr-2">{subtitle.nepali}</span>
+          <span className="text-[11px] text-stone-300">
+            ({subtitle.speaker}: {subtitle.roman})
+          </span>
+        </div>
+      )}
+
+      {/* MODALS */}
+      {gameState === 'DAY_SUMMARY' && !bazaarOpen && (
+        <DaySummaryModal
+          day={day}
+          daySales={daySales}
+          dayTarget={dayTarget}
+          dayTips={dayTips}
+          customersServed={customersServedToday}
+          customersLost={customersLostToday}
+          shopLevelTitle={bonuses.tier.title}
+          shopLevel={bonuses.tier.level}
+          totalMoney={money}
+          onOpenBazaar={() => setBazaarOpen(true)}
+          onNextDay={startNextDay}
+        />
+      )}
+
+      {gameState === 'PAUSED' && !bazaarOpen && (
+        <PauseModal
+          onResume={() => setGameState('PLAYING')}
+          onOpenBazaar={() => setBazaarOpen(true)}
+          onExitToTitle={() => {
+            nepaliAudio.stopFolkMusic();
+            setGameState('TITLE_MENU');
+          }}
+          onResetProgress={handleResetProgress}
+        />
+      )}
+
+      {bazaarOpen && (
+        <BazaarShopModal
+          money={money}
+          shopLevel={bonuses.tier.level}
+          decorScore={bonuses.decorScore}
+          unlockedDishes={unlockedDishes}
+          ownedDecor={ownedDecor}
+          ownedEquipment={ownedEquipment}
+          onBuyDish={handleBuyDish}
+          onBuyDecor={handleBuyDecor}
+          onBuyEquipment={handleBuyEquipment}
+          onClose={() => setBazaarOpen(false)}
+        />
+      )}
+    </div>
+  );
+}

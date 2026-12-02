@@ -1,0 +1,6 @@
+{
+  "name": "Newari Khaja Ghar",
+  "description": "A Nepali roadside Newari Khaja Ghar cooking and shop management game. Cook authentic Newari dishes, serve hungry customers, decorate your shop to level up, buy new food and kitchen equipment, and enjoy Nepali voice lines and folk sounds.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
