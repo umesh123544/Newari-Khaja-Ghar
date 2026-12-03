@@ -1,3 +1,5 @@
+import { PWAInstallButton } from './PWAInstallButton';
+
 interface DaySummaryModalProps {
   day: number;
   daySales: number;
@@ -169,6 +171,7 @@ export function PauseModal({
           >
             Open Bazaar Shop
           </button>
+          <PWAInstallButton variant="menu" />
           <button
             onClick={onExitToTitle}
             className="w-full py-2.5 px-4 rounded-lg bg-[#241914] hover:bg-[#31221b] text-stone-200 font-medium text-sm transition-colors cursor-pointer"

@@ -205,10 +205,35 @@ async function createServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
+    const indexHtmlPath = path.join(distDir, 'index.html');
+    const rawIndexHtml = fs.readFileSync(indexHtmlPath, 'utf-8');
+
+    const sendResolvedHtml = (req: Request, res: Response) => {
+      const forwardedProto = req.headers['x-forwarded-proto'];
+      const proto =
+        typeof forwardedProto === 'string' && forwardedProto.length > 0
+          ? forwardedProto.split(',')[0].trim()
+          : req.protocol || 'https';
+      const host = req.headers['x-forwarded-host'] || req.headers.host;
+      const origin =
+        process.env.APP_URL ||
+        (typeof host === 'string' && host.length > 0 ? `${proto}://${host}` : '');
+
+      const html = origin
+        ? rawIndexHtml
+            .replaceAll('content="/og-share-card.png"', `content="${origin}/og-share-card.png"`)
+            .replace(
+              '<meta property="og:type" content="website" />',
+              `<meta property="og:type" content="website" />\n    <meta property="og:url" content="${origin}/" />`
+            )
+        : rawIndexHtml;
+
+      res.type('html').send(html);
+    };
+
+    app.get(['/', '/index.html'], sendResolvedHtml);
     app.use(express.static(distDir));
-    app.use((_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
-    });
+    app.use(sendResolvedHtml);
   }
 
   const port = Number(process.env.PORT) || 3000;

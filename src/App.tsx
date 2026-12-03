@@ -29,6 +29,7 @@ import type { ClickAction } from './three/NewariKhaja3DEngine';
 import type { RupeeDenomination } from './components/NepaliNote';
 import { BazaarShopModal } from './components/BazaarShopModal';
 import { DaySummaryModal, PauseModal } from './components/GameModals';
+import { OfflineIndicator } from './components/PWAInstallButton';
 
 type GameState = 'TITLE_MENU' | 'PLAYING' | 'PAUSED' | 'DAY_SUMMARY';
 
@@ -1832,6 +1833,8 @@ export default function App() {
           onClose={() => setBazaarOpen(false)}
         />
       )}
+
+      <OfflineIndicator />
     </div>
   );
 }

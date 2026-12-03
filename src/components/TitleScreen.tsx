@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { Volume2, VolumeX } from 'lucide-react';
+import { OfflineIndicator, PWAInstallButton } from './PWAInstallButton';
 
 interface TitleScreenProps {
   hasSavedGame: boolean;
@@ -57,8 +58,9 @@ export function TitleScreen({
         aria-hidden="true"
       />
 
-      {/* Top right sound control */}
+      {/* Top right sound & PWA install controls */}
       <div className="absolute top-6 right-8 z-20 flex items-center gap-3">
+        <PWAInstallButton variant="header" />
         <button
           onClick={onToggleMute}
           aria-label={muted ? 'Unmute audio and Nepali voice' : 'Mute audio and Nepali voice'}
@@ -68,6 +70,7 @@ export function TitleScreen({
           <span className="whitespace-nowrap">{muted ? 'Sound Off' : 'Nepali Voice & Sound'}</span>
         </button>
       </div>
+      <OfflineIndicator />
 
       {/* Left calm negative space title lockup */}
       <div className="relative z-10 h-full max-w-2xl px-8 sm:px-14 flex flex-col justify-center">
