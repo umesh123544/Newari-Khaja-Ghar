@@ -344,7 +344,20 @@ export class NewariKhaja3DEngine {
     obj.traverse((child) => {
       child.userData.clickAction = action;
     });
-    this.clickables.push(obj);
+    if (!this.clickables.includes(obj)) {
+      this.clickables.push(obj);
+    }
+  }
+
+  private unregisterClickable(obj: THREE.Object3D) {
+    delete obj.userData.clickAction;
+    obj.traverse((child) => {
+      delete child.userData.clickAction;
+    });
+    const idx = this.clickables.indexOf(obj);
+    if (idx !== -1) {
+      this.clickables.splice(idx, 1);
+    }
   }
 
   private registerAnchor(id: string, x: number, y: number, z: number) {
@@ -1134,6 +1147,7 @@ export class NewariKhaja3DEngine {
     const trayIds = new Set(data.readyTray.map((p) => p.id));
     for (const [plateId, mesh] of this.readyPlateMeshes.entries()) {
       if (!trayIds.has(plateId)) {
+        this.unregisterClickable(mesh);
         this.trayGroup.remove(mesh);
         this.readyPlateMeshes.delete(plateId);
       }
@@ -1163,6 +1177,12 @@ export class NewariKhaja3DEngine {
     const activeIds = new Set(data.customers.map((c) => c.instanceId));
     for (const [id, entry] of this.customerRigs.entries()) {
       if (!activeIds.has(id)) {
+        this.unregisterClickable(entry.rig.group);
+        while (entry.cashGroup.children.length > 0) {
+          const noteChild = entry.cashGroup.children[0];
+          this.unregisterClickable(noteChild);
+          entry.cashGroup.remove(noteChild);
+        }
         this.scene.remove(entry.rig.group);
         this.scene.remove(entry.counterDishGroup);
         this.scene.remove(entry.cashGroup);
@@ -1259,7 +1279,9 @@ export class NewariKhaja3DEngine {
       if (paidCount !== entry.lastPaidCount) {
         entry.lastPaidCount = paidCount;
         while (entry.cashGroup.children.length > 0) {
-          entry.cashGroup.remove(entry.cashGroup.children[0]);
+          const noteChild = entry.cashGroup.children[0];
+          this.unregisterClickable(noteChild);
+          entry.cashGroup.remove(noteChild);
         }
         if (c.phase === 'paying') {
           c.paidNotes.forEach((val, idx) => {
@@ -1343,6 +1365,16 @@ export class NewariKhaja3DEngine {
   private bindEvents() {
     const canvas = this.renderer.domElement;
 
+    const isVisibleInScene = (obj: THREE.Object3D): boolean => {
+      let cur: THREE.Object3D | null = obj;
+      while (cur) {
+        if (!cur.visible) return false;
+        if (cur === this.scene) return true;
+        cur = cur.parent;
+      }
+      return false;
+    };
+
     const handlePointerDown = (e: PointerEvent) => {
       const rect = canvas.getBoundingClientRect();
       this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -1350,12 +1382,12 @@ export class NewariKhaja3DEngine {
 
       this.raycaster.setFromCamera(this.pointer, this.camera);
       const hits = this.raycaster.intersectObjects(this.clickables, true);
-      if (hits.length > 0) {
-        const hitObj = hits[0].object;
-        const action = hitObj.userData.clickAction as ClickAction | undefined;
-        if (action) {
-          this.onAction(action);
-        }
+      const validHit = hits.find(
+        (h) => h.object.userData.clickAction && isVisibleInScene(h.object)
+      );
+      if (validHit) {
+        const action = validHit.object.userData.clickAction as ClickAction;
+        this.onAction(action);
       }
     };
 

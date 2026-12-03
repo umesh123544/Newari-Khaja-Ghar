@@ -45,6 +45,39 @@ function setCachedTts(key: string, audioBase64: string) {
   ttsCache.set(key, audioBase64);
 }
 
+function extractGeminiError(err: unknown, fallback: string): { status: number; message: string } {
+  const raw = err instanceof Error ? err.message : fallback;
+  const status =
+    raw.includes('429') || raw.includes('RESOURCE_EXHAUSTED')
+      ? 429
+      : raw.includes('403') || raw.includes('PERMISSION_DENIED')
+      ? 403
+      : raw.includes('503') || raw.includes('UNAVAILABLE')
+      ? 503
+      : 500;
+  if (status === 503) return { status, message: 'AI service temporarily busy. Please try again shortly.' };
+  if (status === 429) return { status, message: 'AI rate limit reached. Please wait a moment.' };
+  if (status === 403) return { status, message: 'Check GEMINI_API_KEY in Settings > Secrets.' };
+  return { status, message: fallback };
+}
+
+async function withTransientRetry<T>(fn: () => Promise<T>, retries = 2): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      const msg = err instanceof Error ? err.message : '';
+      const isTransient =
+        msg.includes('503') || msg.includes('UNAVAILABLE') || msg.includes('429');
+      if (!isTransient || attempt === retries) break;
+      await new Promise((r) => setTimeout(r, 450 * (attempt + 1)));
+    }
+  }
+  throw lastErr;
+}
+
 async function createServer() {
   const app = express();
   const httpServer = http.createServer(app);
@@ -85,30 +118,32 @@ async function createServer() {
     }
 
     try {
-      const response = await ttsAi.models.generateContent({
-        model: 'gemini-3.8-flash-lite-tts',
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                text: rawText,
-                speechMetadata: {
-                  style,
+      const response = await withTransientRetry(() =>
+        ttsAi.models.generateContent({
+          model: 'gemini-3.8-flash-lite-tts',
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: rawText,
+                  speechMetadata: {
+                    style,
+                  },
                 },
+              ],
+            },
+          ],
+          config: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName },
               },
-            ],
-          },
-        ],
-        config: {
-          responseModalities: ['AUDIO'],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName },
             },
           },
-        },
-      });
+        })
+      );
 
       const base64Audio =
         response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
@@ -121,14 +156,10 @@ async function createServer() {
       setCachedTts(cacheKey, base64Audio);
       res.json({ audioBase64: base64Audio, mimeType: 'audio/wav', cached: false });
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Failed to generate AI voice audio.';
-      const status =
-        message.includes('429') || message.includes('RESOURCE_EXHAUSTED')
-          ? 429
-          : message.includes('403') || message.includes('PERMISSION_DENIED')
-          ? 403
-          : 500;
+      const { status, message } = extractGeminiError(
+        err,
+        'Failed to generate AI voice audio.'
+      );
       res.status(status).json({ error: message });
     }
   });
@@ -152,23 +183,25 @@ async function createServer() {
       typeof body.topicSeed === 'number' ? body.topicSeed : Math.floor(Math.random() * 100);
 
     try {
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents:
-          `Generate 1 short, authentic Nepali Radio Nepal Samachar bulletin (max 190 characters in Devanagari) suitable for listening at a Kathmandu Newari Khaja Ghar on Day ${day}, Shop Level ${shopLevel}. Topic variation #${topicSeed}: pick one varied local angle such as Kathmandu Valley weather, Ason/Indrachowk bazaar rush, Sajha bus/road traffic, Bhaktapur Juju Dhau demand, or growing craze for fresh Newari Yomari/Choila/Bara. Start naturally with "रेडियो समाचार:" and end cleanly. Return JSON with "nepali" (Devanagari) and "roman" (concise Roman Nepali translation).`,
-        config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              nepali: { type: Type.STRING },
-              roman: { type: Type.STRING },
+      const response = await withTransientRetry(() =>
+        ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents:
+            `Generate 1 short, authentic Nepali Radio Nepal Samachar bulletin (max 190 characters in Devanagari) suitable for listening at a Kathmandu Newari Khaja Ghar on Day ${day}, Shop Level ${shopLevel}. Topic variation #${topicSeed}: pick one varied local angle such as Kathmandu Valley weather, Ason/Indrachowk bazaar rush, Sajha bus/road traffic, Bhaktapur Juju Dhau demand, or growing craze for fresh Newari Yomari/Choila/Bara. Start naturally with "रेडियो समाचार:" and end cleanly. Return JSON with "nepali" (Devanagari) and "roman" (concise Roman Nepali translation).`,
+          config: {
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                nepali: { type: Type.STRING },
+                roman: { type: Type.STRING },
+              },
+              required: ['nepali', 'roman'],
             },
-            required: ['nepali', 'roman'],
           },
-        },
-      });
+        })
+      );
 
       const raw = (response.text ?? '{}').trim();
       const parsed = JSON.parse(raw) as { nepali?: string; roman?: string };
@@ -182,14 +215,10 @@ async function createServer() {
         roman: parsed.roman.trim().slice(0, 240),
       });
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Failed to generate radio news bulletin.';
-      const status =
-        message.includes('429') || message.includes('RESOURCE_EXHAUSTED')
-          ? 429
-          : message.includes('403') || message.includes('PERMISSION_DENIED')
-          ? 403
-          : 500;
+      const { status, message } = extractGeminiError(
+        err,
+        'Failed to generate radio news bulletin.'
+      );
       res.status(status).json({ error: message });
     }
   });

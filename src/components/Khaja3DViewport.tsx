@@ -468,9 +468,15 @@ export function Khaja3DViewport({
             </div>
             {activeStation?.targetDishId && (
               <div className="mt-1 px-2 py-0.5 rounded bg-[#1d130e]/90 border border-amber-700/60 text-[10px] text-amber-200 whitespace-nowrap">
-                {DISHES.find((d) => d.id === activeStation.targetDishId)?.romanName} (
-                {activeStation.addedIngredients.length}/
-                {DISHES.find((d) => d.id === activeStation.targetDishId)?.recipe.length})
+                {activeStation.ready
+                  ? `${DISHES.find((d) => d.id === activeStation.targetDishId)?.romanName} तयार!`
+                  : activeStation.cooking
+                    ? `🔥 ${DISHES.find((d) => d.id === activeStation.targetDishId)?.romanName}...`
+                    : `${DISHES.find((d) => d.id === activeStation.targetDishId)?.romanName} (${
+                        activeStation.addedIngredients.length
+                      }/${
+                        DISHES.find((d) => d.id === activeStation.targetDishId)?.recipe.length
+                      })`}
               </div>
             )}
           </div>

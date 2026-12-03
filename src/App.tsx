@@ -194,6 +194,8 @@ export default function App() {
   const spawnTimerRef = useRef<number>(0.8);
   const uidCounterRef = useRef<number>(1);
   const warnedCustomerIdsRef = useRef<Set<string>>(new Set());
+  const prevCustomerPhaseRef = useRef<Map<string, ActiveCustomer3D['phase']>>(new Map());
+  const lostProcessedIdsRef = useRef<Set<string>>(new Set());
 
   const stateRef = useRef({
     gameState,
@@ -205,6 +207,7 @@ export default function App() {
     readyTray,
     dayTimeLeft,
     unlockedDishes,
+    ownedEquipment,
     bonuses,
     day,
   });
@@ -219,6 +222,7 @@ export default function App() {
     readyTray,
     dayTimeLeft,
     unlockedDishes,
+    ownedEquipment,
     bonuses,
     day,
   };
@@ -245,6 +249,7 @@ export default function App() {
   // Subtitles & AI Voice status
   useEffect(() => {
     let timer: number | undefined;
+    let errTimer: number | undefined;
     const unsub = nepaliAudio.subscribeSubtitles((evt) => {
       setSubtitle(evt);
       if (timer) window.clearTimeout(timer);
@@ -254,11 +259,18 @@ export default function App() {
     });
     const unsubErr = nepaliAudio.subscribeVoiceError((err) => {
       setVoiceError(err);
+      if (errTimer) window.clearTimeout(errTimer);
+      if (err) {
+        errTimer = window.setTimeout(() => {
+          setVoiceError(null);
+        }, 4500);
+      }
     });
     return () => {
       unsub();
       unsubErr();
       if (timer) window.clearTimeout(timer);
+      if (errTimer) window.clearTimeout(errTimer);
     };
   }, []);
 
@@ -354,7 +366,6 @@ export default function App() {
         error?: string;
       };
       if (!res.ok || !data.nepali || !data.roman) {
-        setVoiceError(data.error ?? `Radio Samachar error (${res.status}).`);
         setRadioSpeaking(false);
         return;
       }
@@ -369,7 +380,6 @@ export default function App() {
         setRadioNews((curr) => (curr?.id === newsId ? null : curr));
       }, 9500);
     } catch {
-      setVoiceError('Could not connect to Radio Samachar server.');
       setRadioSpeaking(false);
     } finally {
       radioNewsBusyRef.current = false;
@@ -427,6 +437,8 @@ export default function App() {
     setGallaCounts({ ...INITIAL_GALLA_COUNTS });
     spawnTimerRef.current = 0.6;
     warnedCustomerIdsRef.current.clear();
+    prevCustomerPhaseRef.current.clear();
+    lostProcessedIdsRef.current.clear();
   }, []);
 
   const startNewCareer = useCallback(() => {
@@ -559,6 +571,107 @@ export default function App() {
     setCustomers((prev) => [...prev, newCustomer]);
   }, []);
 
+  // Move finished dishes (st.ready === true) onto readyTray safely outside React's state updater
+  useEffect(() => {
+    if (gameState !== 'PLAYING') return;
+    const freeSlots = bonuses.trayCapacity - readyTray.length;
+    if (freeSlots <= 0) return;
+
+    const readyStations = stations.filter((st) => st.ready && st.targetDishId);
+    if (readyStations.length === 0) return;
+
+    const toMove = readyStations.slice(0, freeSlots);
+    const moveSlots = new Set(toMove.map((s) => s.slotIndex));
+    const newPlates: ReadyPlate3D[] = toMove.map((s) => ({
+      id: `plate_${uidCounterRef.current++}`,
+      dishId: s.targetDishId!,
+    }));
+
+    setStations((prev) =>
+      prev.map((s) =>
+        moveSlots.has(s.slotIndex)
+          ? {
+              ...s,
+              targetDishId: null,
+              addedIngredients: [],
+              cooking: false,
+              cookProgress: 0,
+              ready: false,
+            }
+          : s
+      )
+    );
+    setReadyTray((prev) => [...prev, ...newPlates]);
+    nepaliAudio.playDishReady();
+  }, [gameState, stations, readyTray.length, bonuses.trayCapacity]);
+
+  // Handle customer arrival, low-patience warning, and impatient exit audio/counters purely from state transitions
+  useEffect(() => {
+    if (gameState !== 'PLAYING') return;
+
+    const prevMap = prevCustomerPhaseRef.current;
+    const activeIds = new Set(customers.map((c) => c.instanceId));
+    for (const id of prevMap.keys()) {
+      if (!activeIds.has(id)) {
+        prevMap.delete(id);
+        warnedCustomerIdsRef.current.delete(id);
+        lostProcessedIdsRef.current.delete(id);
+      }
+    }
+
+    let lostNow = 0;
+    for (const c of customers) {
+      const prevPhase = prevMap.get(c.instanceId);
+      if (prevPhase === 'walking_in' && c.phase === 'ordering') {
+        nepaliAudio.playCustomerArrive();
+        const firstDish = DISHES.find((d) => d.id === c.orders[0]?.dishId);
+        if (firstDish) {
+          nepaliAudio.speakNepali(
+            c.name,
+            `दाई, एक प्लेट ${firstDish.nepaliName} दिनुस् न!`,
+            `Dai, ek plate ${firstDish.romanName} dinus na!`
+          );
+        }
+      }
+
+      if (
+        c.phase === 'ordering' &&
+        c.patienceLeft / c.maxPatience < 0.25 &&
+        !warnedCustomerIdsRef.current.has(c.instanceId)
+      ) {
+        warnedCustomerIdsRef.current.add(c.instanceId);
+        nepaliAudio.speakNepali(
+          'Customer',
+          'अलि छिटो गरौँ न दाई!',
+          'Ali chhito garau na dai!'
+        );
+      }
+
+      if (
+        prevPhase === 'ordering' &&
+        c.phase === 'walking_out' &&
+        !lostProcessedIdsRef.current.has(c.instanceId)
+      ) {
+        lostProcessedIdsRef.current.add(c.instanceId);
+        lostNow++;
+      }
+
+      prevMap.set(c.instanceId, c.phase);
+    }
+
+    if (lostNow > 0) {
+      setCustomersLostToday((n) => n + lostNow);
+      setReputation((r) => Math.max(1, r - lostNow));
+      nepaliAudio.playCustomerAngry();
+      nepaliAudio.speakNepali(
+        'Customer',
+        'ढिलो भयो दाई, म गएँ!',
+        'Dhilo bhayo dai, ma gaye!',
+        { pitch: 0.9 }
+      );
+    }
+  }, [gameState, customers]);
+
   // Frame tick driven by Three.js engine loop
   const handleTick = useCallback(
     (dt: number) => {
@@ -568,7 +681,6 @@ export default function App() {
         dayTimeLeft: timeLeft,
         bonuses: currBonuses,
         customers: currCustomers,
-        readyTray: currTray,
         flameOn: isFlameOn,
       } = stateRef.current;
 
@@ -589,29 +701,14 @@ export default function App() {
       }
 
       // 3. Advance cooking stations (requires stove flame ON for heated dishes!)
-      const newlyFinished: DishId[] = [];
       setStations((prevStations) => {
         let changed = false;
-        let trayCount = currTray.length;
-
         const next = prevStations.map((st) => {
           if (!st.cooking || st.ready || !st.targetDishId) return st;
           if (!isFlameOn) return st; // Heat dishes only cook when gas flame is ON!
           changed = true;
           const prog = st.cookProgress + dt / st.cookDuration;
           if (prog >= 1) {
-            if (trayCount < currBonuses.trayCapacity) {
-              trayCount++;
-              newlyFinished.push(st.targetDishId);
-              return {
-                ...st,
-                targetDishId: null,
-                addedIngredients: [],
-                cooking: false,
-                cookProgress: 0,
-                ready: false,
-              };
-            }
             return { ...st, cooking: false, cookProgress: 1, ready: true };
           }
           return { ...st, cookProgress: prog };
@@ -620,22 +717,7 @@ export default function App() {
         return changed ? next : prevStations;
       });
 
-      if (newlyFinished.length > 0) {
-        setReadyTray((prev) => [
-          ...prev,
-          ...newlyFinished.map((dishId) => ({
-            id: `plate_${uidCounterRef.current++}`,
-            dishId,
-          })),
-        ]);
-        nepaliAudio.playDishReady();
-      }
-
       // 4. Advance walking & waiting customers
-      let arrivedCustomer: ActiveCustomer3D | null = null;
-      let lostCount = 0;
-      let warnedUrgent = false;
-
       setCustomers((prev) => {
         if (prev.length === 0) return prev;
         const nextList: ActiveCustomer3D[] = [];
@@ -643,14 +725,12 @@ export default function App() {
           if (c.phase === 'walking_in') {
             const nextApproach = Math.min(1, c.approach + dt * 0.65);
             if (nextApproach >= 1) {
-              const arrived: ActiveCustomer3D = {
+              nextList.push({
                 ...c,
                 phase: 'ordering',
                 approach: 1,
                 stridePhase: 0,
-              };
-              arrivedCustomer = arrived;
-              nextList.push(arrived);
+              });
             } else {
               nextList.push({
                 ...c,
@@ -673,8 +753,6 @@ export default function App() {
           } else {
             const nextPatience = c.patienceLeft - dt;
             if (nextPatience <= 0) {
-              lostCount++;
-              warnedCustomerIdsRef.current.delete(c.instanceId);
               nextList.push({
                 ...c,
                 phase: 'walking_out',
@@ -682,50 +760,12 @@ export default function App() {
                 approach: 0.9,
               });
             } else {
-              if (
-                nextPatience / c.maxPatience < 0.25 &&
-                !warnedCustomerIdsRef.current.has(c.instanceId)
-              ) {
-                warnedCustomerIdsRef.current.add(c.instanceId);
-                warnedUrgent = true;
-              }
               nextList.push({ ...c, patienceLeft: nextPatience });
             }
           }
         }
         return nextList;
       });
-
-      if (arrivedCustomer) {
-        nepaliAudio.playCustomerArrive();
-        const c = arrivedCustomer as ActiveCustomer3D;
-        const firstDish = DISHES.find((d) => d.id === c.orders[0].dishId)!;
-        nepaliAudio.speakNepali(
-          c.name,
-          `दाई, एक प्लेट ${firstDish.nepaliName} दिनुस् न!`,
-          `Dai, ek plate ${firstDish.romanName} dinus na!`
-        );
-      }
-
-      if (warnedUrgent) {
-        nepaliAudio.speakNepali(
-          'Customer',
-          'अलि छिटो गरौँ न दाई!',
-          'Ali chhito garau na dai!'
-        );
-      }
-
-      if (lostCount > 0) {
-        setCustomersLostToday((n) => n + lostCount);
-        setReputation((r) => Math.max(1, r - lostCount));
-        nepaliAudio.playCustomerAngry();
-        nepaliAudio.speakNepali(
-          'Customer',
-          'ढिलो भयो दाई, म गएँ!',
-          'Dhilo bhayo dai, ma gaye!',
-          { pitch: 0.9 }
-        );
-      }
 
       // 5. End of day check
       const stillAtCounter = currCustomers.some((c) => c.phase !== 'walking_out');
@@ -743,6 +783,12 @@ export default function App() {
     },
     [spawnCustomer]
   );
+
+  const isHeatStationSlot = useCallback((slotIndex: number, equipment: EquipmentId[]) => {
+    if (slotIndex === 0) return true;
+    if (slotIndex === 1) return equipment.includes('extra_stove_3');
+    return true;
+  }, []);
 
   // Dish preparation handlers
   const handleStartDishOnStation = useCallback(
@@ -762,37 +808,52 @@ export default function App() {
         return;
       }
 
-      setStations((prev) => {
-        let targetIdx = -1;
-        if (!dishDef.needsHeat && prev[1] && !prev[1].targetDishId) {
-          targetIdx = 1;
-        } else if (dishDef.needsHeat && prev[0] && !prev[0].targetDishId) {
-          targetIdx = 0;
-        } else {
-          const selected = prev[selectedStationIndex];
-          if (selected && !selected.targetDishId) {
-            targetIdx = selectedStationIndex;
-          } else {
-            targetIdx = prev.findIndex((s) => s.targetDishId === null);
-          }
-        }
-        if (targetIdx === -1) return prev;
+      const currStations = stateRef.current.stations;
+      const existingMatch = currStations.find(
+        (s) => s.targetDishId === dishId && !s.cooking && !s.ready
+      );
+      if (existingMatch) {
+        setSelectedStationIndex(existingMatch.slotIndex);
+        return;
+      }
 
-        nepaliAudio.playIngredientDrop();
-        setSelectedStationIndex(targetIdx);
-        const next = [...prev];
-        next[targetIdx] = {
-          ...next[targetIdx],
-          targetDishId: dishId,
-          addedIngredients: [],
-          cooking: false,
-          cookProgress: 0,
-          ready: false,
-        };
-        return next;
-      });
+      const equip = stateRef.current.ownedEquipment;
+      let targetIdx = -1;
+      if (!dishDef.needsHeat && currStations[1] && !currStations[1].targetDishId) {
+        targetIdx = 1;
+      } else if (dishDef.needsHeat) {
+        const freeHeat = currStations.find(
+          (s) => !s.targetDishId && isHeatStationSlot(s.slotIndex, equip)
+        );
+        if (freeHeat) targetIdx = freeHeat.slotIndex;
+      } else {
+        const selected = currStations[selectedStationIndex];
+        if (selected && !selected.targetDishId) {
+          targetIdx = selectedStationIndex;
+        } else {
+          targetIdx = currStations.findIndex((s) => s.targetDishId === null);
+        }
+      }
+      if (targetIdx === -1) return;
+
+      nepaliAudio.playIngredientDrop();
+      setSelectedStationIndex(targetIdx);
+      setStations((prev) =>
+        prev.map((s) =>
+          s.slotIndex === targetIdx
+            ? {
+                ...s,
+                targetDishId: dishId,
+                addedIngredients: [],
+                cooking: false,
+                cookProgress: 0,
+                ready: false,
+              }
+            : s
+        )
+      );
     },
-    [gameState, bazaarOpen, unlockedDishes, selectedStationIndex]
+    [gameState, bazaarOpen, unlockedDishes, selectedStationIndex, isHeatStationSlot]
   );
 
   const handleAddIngredient = useCallback(
@@ -809,6 +870,7 @@ export default function App() {
       }
 
       const unlockedList = DISHES.filter((d) => unlockedDishes.includes(d.id));
+      const equip = stateRef.current.ownedEquipment;
 
       // 1. Try adding to an already started station (order-independent!)
       const stationOrder = [
@@ -819,6 +881,7 @@ export default function App() {
       for (const idx of stationOrder) {
         const st = currStations[idx];
         if (!st || st.cooking || st.ready || st.addedIngredients.length === 0) continue;
+        const canHeatHere = isHeatStationSlot(idx, equip);
         const candidateSet = [...st.addedIngredients, ingredientId];
         const fitsStationDish =
           st.targetDishId &&
@@ -826,8 +889,8 @@ export default function App() {
             candidateSet,
             DISHES.find((d) => d.id === st.targetDishId)?.recipe ?? []
           );
-        const fitsAnyUnlocked = unlockedList.some((d) =>
-          isSubsetIngredients(candidateSet, d.recipe)
+        const fitsAnyUnlocked = unlockedList.some(
+          (d) => (canHeatHere || !d.needsHeat) && isSubsetIngredients(candidateSet, d.recipe)
         );
         if (fitsStationDish || fitsAnyUnlocked) {
           targetIdx = idx;
@@ -878,6 +941,12 @@ export default function App() {
           );
           if (heatSlot !== undefined) {
             targetIdx = heatSlot;
+          } else if (
+            currStations[1] &&
+            currStations[1].targetDishId === null &&
+            isHeatStationSlot(1, equip)
+          ) {
+            targetIdx = 1;
           } else {
             if (!stateRef.current.panOnStove) {
               nepaliAudio.playIngredientDrop();
@@ -888,7 +957,7 @@ export default function App() {
               );
               return;
             }
-            targetIdx = currStations.findIndex((s) => s.targetDishId === null);
+            return;
           }
         } else {
           if (currStations[1] && currStations[1].targetDishId === null) {
@@ -907,11 +976,12 @@ export default function App() {
       const nextIngredients = [...existing.addedIngredients, ingredientId];
 
       // Find exact recipe matches & partial recipe matches
-      const exactMatches = unlockedList.filter((d) =>
-        isExactIngredients(nextIngredients, d.recipe)
+      const canHeatTarget = isHeatStationSlot(targetIdx, equip);
+      const exactMatches = unlockedList.filter(
+        (d) => (canHeatTarget || !d.needsHeat) && isExactIngredients(nextIngredients, d.recipe)
       );
-      const partialMatches = unlockedList.filter((d) =>
-        isSubsetIngredients(nextIngredients, d.recipe)
+      const partialMatches = unlockedList.filter(
+        (d) => (canHeatTarget || !d.needsHeat) && isSubsetIngredients(nextIngredients, d.recipe)
       );
 
       // Avoid auto-finishing Chiura Choila (3 items) when customer only wants Samay Baji (4 items)
@@ -984,6 +1054,22 @@ export default function App() {
                 : s
             )
           );
+        } else {
+          // Tray is temporarily full: hold finished dish on station until a plate is served
+          setStations((prev) =>
+            prev.map((s) =>
+              s.slotIndex === targetIdx
+                ? {
+                    ...s,
+                    targetDishId: completedDish!.id,
+                    addedIngredients: nextIngredients,
+                    cooking: false,
+                    cookProgress: 1,
+                    ready: true,
+                  }
+                : s
+            )
+          );
         }
         return;
       }
@@ -1006,149 +1092,155 @@ export default function App() {
         )
       );
     },
-    [gameState, bazaarOpen, selectedStationIndex, unlockedDishes, bonuses]
+    [gameState, bazaarOpen, selectedStationIndex, unlockedDishes, bonuses, isHeatStationSlot]
   );
 
-  const handleServeCustomer = useCallback(
-    (customerId: string) => {
-      const target = customers.find((c) => c.instanceId === customerId);
-      if (!target) return;
+  const handleServeCustomer = useCallback((customerId: string) => {
+    const currCustomers = stateRef.current.customers;
+    const currTray = stateRef.current.readyTray;
+    const target = currCustomers.find((c) => c.instanceId === customerId);
+    if (!target) return;
 
-      if (target.phase === 'paying') {
-        setActivePayingCustomerId(customerId);
-        setChangeGivenNotes([]);
-        return;
+    if (target.phase === 'paying') {
+      setActivePayingCustomerId(customerId);
+      setChangeGivenNotes([]);
+      return;
+    }
+
+    if (target.phase !== 'ordering') return;
+
+    const nextTray = [...currTray];
+    let servedCount = 0;
+    const updatedOrders = target.orders.map((order) => {
+      if (order.served) return order;
+      const idx = nextTray.findIndex((p) => p.dishId === order.dishId);
+      if (idx !== -1) {
+        nextTray.splice(idx, 1);
+        servedCount++;
+        return { ...order, served: true };
       }
+      return order;
+    });
 
-      if (target.phase !== 'ordering') return;
+    if (servedCount === 0) return;
+    stateRef.current.readyTray = nextTray;
+    setReadyTray(nextTray);
+    setXp((prev) => prev + servedCount * 20);
+    nepaliAudio.playIngredientDrop();
 
-      const nextTray = [...readyTray];
-      let servedCount = 0;
-      const updatedOrders = target.orders.map((order) => {
-        if (order.served) return order;
-        const idx = nextTray.findIndex((p) => p.dishId === order.dishId);
-        if (idx !== -1) {
-          nextTray.splice(idx, 1);
-          servedCount++;
-          return { ...order, served: true };
-        }
-        return order;
-      });
-
-      if (servedCount === 0) return;
-      setReadyTray(nextTray);
-      setXp((prev) => prev + servedCount * 20);
-      nepaliAudio.playIngredientDrop();
-
-      const allServed = updatedOrders.every((o) => o.served);
-      if (allServed) {
-        setCustomers((prev) =>
-          prev.map((c) =>
-            c.instanceId === customerId
-              ? {
-                  ...c,
-                  orders: updatedOrders,
-                  phase: 'paying',
-                  patienceLeft: Math.min(c.maxPatience, c.patienceLeft + 10),
-                }
-              : c
-          )
-        );
-        setActivePayingCustomerId(customerId);
-        setChangeGivenNotes([]);
-        nepaliAudio.speakNepali(
-          target.name,
-          `मिठो छ दाई! यो रु. ${target.paidTotal} लिनुस्!`,
-          `Mitho chha dai! Yo Rs. ${target.paidTotal} linus!`
-        );
-      } else {
-        setCustomers((prev) =>
-          prev.map((c) =>
-            c.instanceId === customerId
-              ? {
-                  ...c,
-                  orders: updatedOrders,
-                  patienceLeft: Math.min(c.maxPatience, c.patienceLeft + 6),
-                }
-              : c
-          )
-        );
-      }
-    },
-    [customers, readyTray]
-  );
-
-  const handleQuickServePlate = useCallback(
-    (plateId: string) => {
-      const plate = readyTray.find((p) => p.id === plateId);
-      if (!plate) return;
-
-      const candidates = customers
-        .filter(
-          (c) =>
-            c.phase === 'ordering' &&
-            c.orders.some((o) => !o.served && o.dishId === plate.dishId)
+    const allServed = updatedOrders.every((o) => o.served);
+    if (allServed) {
+      setCustomers((prev) =>
+        prev.map((c) =>
+          c.instanceId === customerId
+            ? {
+                ...c,
+                orders: updatedOrders,
+                phase: 'paying',
+                patienceLeft: Math.min(c.maxPatience, c.patienceLeft + 10),
+              }
+            : c
         )
-        .sort((a, b) => a.patienceLeft - b.patienceLeft);
+      );
+      setActivePayingCustomerId(customerId);
+      setChangeGivenNotes([]);
+      nepaliAudio.speakNepali(
+        target.name,
+        `मिठो छ दाई! यो रु. ${target.paidTotal} लिनुस्!`,
+        `Mitho chha dai! Yo Rs. ${target.paidTotal} linus!`
+      );
+    } else {
+      setCustomers((prev) =>
+        prev.map((c) =>
+          c.instanceId === customerId
+            ? {
+                ...c,
+                orders: updatedOrders,
+                patienceLeft: Math.min(c.maxPatience, c.patienceLeft + 6),
+              }
+            : c
+        )
+      );
+    }
+  }, []);
 
-      if (candidates.length === 0) return;
-      const target = candidates[0];
+  const handleQuickServePlate = useCallback((plateId: string) => {
+    const currTray = stateRef.current.readyTray;
+    const currCustomers = stateRef.current.customers;
+    const plate = currTray.find((p) => p.id === plateId);
+    if (!plate) return;
 
-      setReadyTray((prev) => prev.filter((p) => p.id !== plateId));
-      setXp((prev) => prev + 20);
-      nepaliAudio.playIngredientDrop();
+    const candidates = currCustomers
+      .filter(
+        (c) =>
+          c.phase === 'ordering' &&
+          c.orders.some((o) => !o.served && o.dishId === plate.dishId)
+      )
+      .sort((a, b) => a.patienceLeft - b.patienceLeft);
 
-      let marked = false;
-      const updatedOrders = target.orders.map((o) => {
-        if (!marked && !o.served && o.dishId === plate.dishId) {
-          marked = true;
-          return { ...o, served: true };
-        }
-        return o;
-      });
+    if (candidates.length === 0) return;
+    const target = candidates[0];
 
-      const allServed = updatedOrders.every((o) => o.served);
-      if (allServed) {
-        setCustomers((prev) =>
-          prev.map((c) =>
-            c.instanceId === target.instanceId
-              ? {
-                  ...c,
-                  orders: updatedOrders,
-                  phase: 'paying',
-                  patienceLeft: Math.min(c.maxPatience, c.patienceLeft + 10),
-                }
-              : c
-          )
-        );
-        setActivePayingCustomerId(target.instanceId);
-        setChangeGivenNotes([]);
-        nepaliAudio.speakNepali(
-          target.name,
-          `लिनुस् पैसा रु. ${target.paidTotal}!`,
-          `Linus paisa Rs. ${target.paidTotal}!`
-        );
-      } else {
-        setCustomers((prev) =>
-          prev.map((c) =>
-            c.instanceId === target.instanceId
-              ? {
-                  ...c,
-                  orders: updatedOrders,
-                  patienceLeft: Math.min(c.maxPatience, c.patienceLeft + 6),
-                }
-              : c
-          )
-        );
+    const nextTray = currTray.filter((p) => p.id !== plateId);
+    stateRef.current.readyTray = nextTray;
+    setReadyTray(nextTray);
+    setXp((prev) => prev + 20);
+    nepaliAudio.playIngredientDrop();
+
+    let marked = false;
+    const updatedOrders = target.orders.map((o) => {
+      if (!marked && !o.served && o.dishId === plate.dishId) {
+        marked = true;
+        return { ...o, served: true };
       }
-    },
-    [readyTray, customers]
-  );
+      return o;
+    });
+
+    const allServed = updatedOrders.every((o) => o.served);
+    if (allServed) {
+      setCustomers((prev) =>
+        prev.map((c) =>
+          c.instanceId === target.instanceId
+            ? {
+                ...c,
+                orders: updatedOrders,
+                phase: 'paying',
+                patienceLeft: Math.min(c.maxPatience, c.patienceLeft + 10),
+              }
+            : c
+        )
+      );
+      setActivePayingCustomerId(target.instanceId);
+      setChangeGivenNotes([]);
+      nepaliAudio.speakNepali(
+        target.name,
+        `लिनुस् पैसा रु. ${target.paidTotal}!`,
+        `Linus paisa Rs. ${target.paidTotal}!`
+      );
+    } else {
+      setCustomers((prev) =>
+        prev.map((c) =>
+          c.instanceId === target.instanceId
+            ? {
+                ...c,
+                orders: updatedOrders,
+                patienceLeft: Math.min(c.maxPatience, c.patienceLeft + 6),
+              }
+            : c
+        )
+      );
+    }
+  }, []);
 
   // Unified 3D raycast & projected label click dispatcher
   const handle3DAction = useCallback(
     (action: ClickAction) => {
       if (gameState !== 'PLAYING' || bazaarOpen) return;
+
+      const currStations = stateRef.current.stations;
+      const currTray = stateRef.current.readyTray;
+      const currCustomers = stateRef.current.customers;
+      const currBonuses = stateRef.current.bonuses;
 
       switch (action.type) {
         case 'place_pan':
@@ -1173,8 +1265,8 @@ export default function App() {
           handleAddIngredient(action.id);
           break;
         case 'station': {
-          const st = stations[action.index];
-          if (st?.ready && st.targetDishId && readyTray.length < bonuses.trayCapacity) {
+          const st = currStations[action.index];
+          if (st?.ready && st.targetDishId && currTray.length < currBonuses.trayCapacity) {
             setReadyTray((prev) => [
               ...prev,
               { id: `plate_${uidCounterRef.current++}`, dishId: st.targetDishId! },
@@ -1203,8 +1295,8 @@ export default function App() {
           handleQuickServePlate(action.plateId);
           break;
         case 'tray_serve': {
-          const matchingPlate = readyTray.find((p) =>
-            customers.some(
+          const matchingPlate = currTray.find((p) =>
+            currCustomers.some(
               (c) =>
                 c.phase === 'ordering' &&
                 c.orders.some((o) => !o.served && o.dishId === p.dishId)
@@ -1212,8 +1304,8 @@ export default function App() {
           );
           if (matchingPlate) {
             handleQuickServePlate(matchingPlate.id);
-          } else if (readyTray[0]) {
-            handleQuickServePlate(readyTray[0].id);
+          } else if (currTray[0]) {
+            handleQuickServePlate(currTray[0].id);
           }
           break;
         }
@@ -1221,7 +1313,7 @@ export default function App() {
           handleServeCustomer(action.customerId);
           break;
         case 'galla': {
-          const paying = customers.find((c) => c.phase === 'paying');
+          const paying = currCustomers.find((c) => c.phase === 'paying');
           if (paying) {
             setActivePayingCustomerId(paying.instanceId);
             setChangeGivenNotes([]);
@@ -1247,7 +1339,6 @@ export default function App() {
           void triggerRadioNews();
           break;
         case 'dustbin':
-          // Discard active station or last ready plate
           setStations((prev) =>
             prev.map((s) =>
               s.slotIndex === selectedStationIndex
@@ -1276,12 +1367,8 @@ export default function App() {
       gameState,
       bazaarOpen,
       handleAddIngredient,
-      stations,
-      readyTray.length,
-      bonuses.trayCapacity,
       handleQuickServePlate,
       handleServeCustomer,
-      customers,
       selectedStationIndex,
       musicEnabled,
       triggerRadioNews,
@@ -1518,9 +1605,17 @@ export default function App() {
     if (paying) {
       return `👉 ${paying.nepaliName} le Rs. ${paying.paidTotal} diyo — Customer ko cash wa Galla ma click garnus!`;
     }
-    if (readyTray.length > 0) {
-      const dish = DISHES.find((d) => d.id === readyTray[0].dishId)!;
+    const readyMatch = readyTray.find((p) =>
+      customers.some(
+        (c) => c.phase === 'ordering' && c.orders.some((o) => !o.served && o.dishId === p.dishId)
+      )
+    );
+    if (readyMatch) {
+      const dish = DISHES.find((d) => d.id === readyMatch.dishId)!;
       return `👉 ${dish.romanName} plate ma basyo — Tyo plate ma click garera customer lai dinus!`;
+    }
+    if (readyTray.length >= bonuses.trayCapacity) {
+      return '👉 प्लेट भरियो! पहिले ग्राहकलाई मिल्ने खाजा दिनुस्!';
     }
     if (!panOnStove) {
       return '👉 Suru: भाँडा (Bhadha) ma click garera gas mathi rakhnus!';
@@ -1528,6 +1623,12 @@ export default function App() {
     const cookingSt = stations.find((s) => s.cooking);
     if (cookingSt && !flameOn) {
       return "👉 'आगो ON' garnus (F) — taaki khaja pakoos!";
+    }
+    if (cookingSt?.targetDishId) {
+      const def = DISHES.find((d) => d.id === cookingSt.targetDishId);
+      if (def) {
+        return `👉 🔥 ${def.romanName} पाक्दैछ... (केही सेकेन्ड पर्खनुस्!)`;
+      }
     }
     const activeSt =
       stations[selectedStationIndex]?.targetDishId && !stations[selectedStationIndex]?.cooking
@@ -1541,6 +1642,10 @@ export default function App() {
         return `👉 ${def?.romanName}: Aba ${ing.nepaliName} (${ing.name}) ma click garnus!`;
       }
     }
+    if (readyTray.length > 0) {
+      const dish = DISHES.find((d) => d.id === readyTray[0].dishId)!;
+      return `👉 ${dish.romanName} plate ma tayar chha! Customer aayepachhi dinus!`;
+    }
     const waiting = customers.find((c) => c.phase === 'ordering');
     if (waiting) {
       const firstOrder = waiting.orders.find((o) => !o.served);
@@ -1553,7 +1658,7 @@ export default function App() {
       }
     }
     return "👉 Bhadha gas mathi chha! Customer aayepachhi samagri click garera pakaaunus!";
-  }, [customers, readyTray, panOnStove, stations, selectedStationIndex, flameOn]);
+  }, [customers, readyTray, bonuses.trayCapacity, panOnStove, stations, selectedStationIndex, flameOn]);
 
   // Animated Nepali Shop Clock (बिहान ६:०० -> बेलुका ६:००)
   const clockLabel = useMemo(() => {
