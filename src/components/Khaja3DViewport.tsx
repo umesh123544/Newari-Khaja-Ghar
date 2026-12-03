@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { RotateCcw } from 'lucide-react';
 import {
   DISHES,
-  GALLA_DENOMINATIONS,
   INGREDIENTS,
   type CustomerArchetypeId,
   type DecorId,
@@ -17,7 +15,8 @@ import {
   type ProjectedPoint,
 } from '../three/NewariKhaja3DEngine';
 import { DishIllustration } from './DishIllustration';
-import { NepaliNote, type RupeeDenomination } from './NepaliNote';
+import { GallaModal } from './GallaModal';
+import type { RupeeDenomination } from './NepaliNote';
 
 export type CustomerPhase = 'walking_in' | 'ordering' | 'paying' | 'walking_out';
 
@@ -69,13 +68,16 @@ interface Khaja3DViewportProps {
   readyTray: ReadyPlate3D[];
   customers: ActiveCustomer3D[];
   activePayingCustomerId: string | null;
+  gallaCounts: Record<RupeeDenomination, number>;
   changeGivenNotes: RupeeDenomination[];
   guideText: string;
   onTick: (dt: number) => void;
   on3DAction: (action: ClickAction) => void;
   onStartDishOnStation: (dishId: DishId) => void;
   onAddChangeNote: (val: RupeeDenomination) => void;
+  onRemoveChangeNote: (index: number) => void;
   onResetChangeNotes: () => void;
+  onAutoFillChange: () => void;
   onCompleteCashTransaction: () => void;
   onCloseGallaDrawer: () => void;
 }
@@ -94,13 +96,16 @@ export function Khaja3DViewport({
   readyTray,
   customers,
   activePayingCustomerId,
+  gallaCounts,
   changeGivenNotes,
   guideText,
   onTick,
   on3DAction,
   onStartDishOnStation,
   onAddChangeNote,
+  onRemoveChangeNote,
   onResetChangeNotes,
+  onAutoFillChange,
   onCompleteCashTransaction,
   onCloseGallaDrawer,
 }: Khaja3DViewportProps) {
@@ -120,7 +125,12 @@ export function Khaja3DViewport({
 
     const engine = new NewariKhaja3DEngine(
       el,
-      (action) => onActionRef.current(action),
+      (action) => {
+        if (action.type === 'dog') {
+          engine.triggerDogBark(false);
+        }
+        onActionRef.current(action);
+      },
       (dt, proj) => {
         onTickRef.current(dt);
         setProjected(proj);
@@ -197,11 +207,6 @@ export function Khaja3DViewport({
     customers.find(
       (c) => c.phase === 'paying' && c.instanceId === activePayingCustomerId
     ) ?? null;
-  const changeDue = activePayingCustomer
-    ? Math.max(0, activePayingCustomer.paidTotal - activePayingCustomer.billAmount)
-    : 0;
-  const changeSelectedTotal = changeGivenNotes.reduce((a, b) => a + b, 0);
-  const changeExactMatch = activePayingCustomer ? changeSelectedTotal === changeDue : false;
 
   const visibleIngredients = INGREDIENTS.filter(
     (ing) => !ing.unlockWithDish || unlockedDishes.includes(ing.unlockWithDish)
@@ -218,6 +223,7 @@ export function Khaja3DViewport({
   const radioPos = projected['radio'];
   const dustbinPos = projected['dustbin'];
   const bucketPos = projected['bucket'];
+  const dogBarkPos = projected['dog_bark'];
 
   // Compute exact bouncing arrow target so player never gets confused about what to click next
   let arrowTarget: { pt: ProjectedPoint; label: string; yOffset: number } | null = null;
@@ -301,6 +307,18 @@ export function Khaja3DViewport({
 
       {/* PROJECTED 3D SCENE OVERLAYS (Zero backdrop-filter!) */}
       <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
+        {/* 0. Street Dog Bark Speech Bubble */}
+        {dogBarkPos && dogBarkPos.visible && (
+          <div
+            className="pointer-events-none absolute -translate-x-1/2 -translate-y-full z-10 animate-bounce"
+            style={{ left: `${dogBarkPos.x}px`, top: `${Math.max(48, dogBarkPos.y)}px` }}
+          >
+            <div className="px-2 py-0.5 rounded-xl bg-white/95 text-[#7c2d12] border-2 border-[#b45309] shadow-md text-[11px] font-extrabold whitespace-nowrap">
+              🐾 भौ! भौ!
+            </div>
+          </div>
+        )}
+
         {/* 1. Customer Speech Bubbles above 3D customers */}
         {customers.map((c) => {
           if (c.phase !== 'ordering' && c.phase !== 'paying') return null;
@@ -655,97 +673,21 @@ export function Khaja3DViewport({
         })}
       </div>
 
-      {/* GALLA CASH & CHANGE DRAWER (Appears when collecting cash from a paying customer) */}
+      {/* FULL GALLA — फिर्ता दिनुस् MODAL */}
       {activePayingCustomer && (
-        <div className="pointer-events-auto fixed bottom-4 right-4 z-30 w-80 rounded-xl bg-[#241811] border-2 border-amber-600/80 p-3.5 text-[#fbf6ee] shadow-2xl">
-          <div className="flex items-center justify-between mb-2">
-            <h3 className="text-sm font-bold text-amber-200">
-              गल्ला · Cash &amp; Change
-            </h3>
-            <button
-              onClick={onCloseGallaDrawer}
-              className="text-xs text-stone-400 hover:text-white cursor-pointer"
-            >
-              Close
-            </button>
-          </div>
-
-          <div className="p-2 rounded bg-[#160f0b] border border-amber-900/40 mb-2.5">
-            <p className="text-xs text-stone-300 mb-1.5">
-              {activePayingCustomer.nepaliName} paid{' '}
-              <strong className="font-mono-tabular text-amber-300">
-                Rs. {activePayingCustomer.paidTotal}
-              </strong>{' '}
-              (Bill: Rs. {activePayingCustomer.billAmount})
-            </p>
-            <div className="flex flex-wrap gap-1">
-              {activePayingCustomer.paidNotes.map((val, idx) => (
-                <NepaliNote key={`${val}-${idx}`} value={val} compact className="w-16 h-8" />
-              ))}
-            </div>
-          </div>
-
-          {changeDue > 0 ? (
-            <>
-              <div className="flex items-center justify-between text-xs mb-1.5">
-                <span>
-                  Return Change: <strong className="font-mono-tabular text-amber-300">Rs. {changeDue}</strong>
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <span
-                    className={`font-mono-tabular font-bold ${
-                      changeExactMatch ? 'text-emerald-400' : 'text-amber-200'
-                    }`}
-                  >
-                    Rs. {changeSelectedTotal}
-                  </span>
-                  {changeSelectedTotal > 0 && (
-                    <button
-                      onClick={onResetChangeNotes}
-                      aria-label="Reset change notes"
-                      className="p-1 rounded bg-stone-800 hover:bg-stone-700 cursor-pointer"
-                    >
-                      <RotateCcw className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 gap-1.5 mb-2.5">
-                {GALLA_DENOMINATIONS.map((val) => (
-                  <button
-                    key={val}
-                    onClick={() => onAddChangeNote(val)}
-                    className="cursor-pointer transition-transform active:scale-95"
-                  >
-                    <NepaliNote value={val} compact className="w-full h-8" />
-                  </button>
-                ))}
-              </div>
-
-              <button
-                onClick={onCompleteCashTransaction}
-                disabled={!changeExactMatch}
-                className={`w-full py-2 rounded-lg text-xs font-semibold ${
-                  changeExactMatch
-                    ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer ring-2 ring-emerald-300'
-                    : 'bg-stone-800 text-stone-500 cursor-not-allowed'
-                }`}
-              >
-                {changeExactMatch
-                  ? `💵 ${activePayingCustomer.nepaliName} लाई रु. ${changeDue} फिर्ता दिनुस् & गल्लामा राख्नुस्`
-                  : `रु. ${changeDue - changeSelectedTotal} को नोट थप्नुस्`}
-              </button>
-            </>
-          ) : (
-            <button
-              onClick={onCompleteCashTransaction}
-              className="w-full py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer ring-2 ring-emerald-300"
-            >
-              💵 रु. {activePayingCustomer.paidTotal} गल्लामा राख्नुस्
-            </button>
-          )}
-        </div>
+        <GallaModal
+          customer={activePayingCustomer}
+          priceMultiplier={priceMultiplier}
+          drinkBonusRs={drinkBonusRs}
+          gallaCounts={gallaCounts}
+          changeGivenNotes={changeGivenNotes}
+          onAddChangeNote={onAddChangeNote}
+          onRemoveChangeNote={onRemoveChangeNote}
+          onResetChangeNotes={onResetChangeNotes}
+          onAutoFillChange={onAutoFillChange}
+          onCompleteCashTransaction={onCompleteCashTransaction}
+          onClose={onCloseGallaDrawer}
+        />
       )}
     </div>
   );

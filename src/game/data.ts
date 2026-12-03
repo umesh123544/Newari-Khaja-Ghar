@@ -589,7 +589,17 @@ export const CUSTOMER_ARCHETYPES: CustomerArchetype[] = [
   },
 ];
 
-export const GALLA_DENOMINATIONS: RupeeDenomination[] = [500, 100, 50, 20, 10, 5];
+export const GALLA_DENOMINATIONS: RupeeDenomination[] = [1000, 500, 100, 50, 20, 10, 5];
+
+export const INITIAL_GALLA_COUNTS: Record<RupeeDenomination, number> = {
+  1000: 0,
+  500: 1,
+  100: 4,
+  50: 5,
+  20: 8,
+  10: 10,
+  5: 10,
+};
 
 export function generateCustomerPayment(billAmount: number): {
   notes: RupeeDenomination[];

@@ -5,7 +5,9 @@ import {
   DECORATIONS,
   DISHES,
   EQUIPMENT,
+  GALLA_DENOMINATIONS,
   INGREDIENTS,
+  INITIAL_GALLA_COUNTS,
   generateCustomerPayment,
   getDayTargetSales,
   getDishEffectivePrice,
@@ -154,6 +156,9 @@ export default function App() {
   // Galla cash drawer
   const [activePayingCustomerId, setActivePayingCustomerId] = useState<string | null>(null);
   const [changeGivenNotes, setChangeGivenNotes] = useState<RupeeDenomination[]>([]);
+  const [gallaCounts, setGallaCounts] = useState<Record<RupeeDenomination, number>>(() => ({
+    ...INITIAL_GALLA_COUNTS,
+  }));
 
   // Audio & Nepali Voice
   const [muted, setMuted] = useState(false);
@@ -284,6 +289,7 @@ export default function App() {
     setSelectedStationIndex(0);
     setActivePayingCustomerId(null);
     setChangeGivenNotes([]);
+    setGallaCounts({ ...INITIAL_GALLA_COUNTS });
     spawnTimerRef.current = 0.6;
     warnedCustomerIdsRef.current.clear();
   }, []);
@@ -1109,6 +1115,9 @@ export default function App() {
         case 'bucket':
           nepaliAudio.playSizzle();
           break;
+        case 'dog':
+          nepaliAudio.playDogBark(true);
+          break;
       }
     },
     [
@@ -1150,6 +1159,16 @@ export default function App() {
     setDayTips((t) => t + tip);
     setCustomersServedToday((n) => n + 1);
     setTotalServed((n) => n + 1);
+    setGallaCounts((prev) => {
+      const next = { ...prev };
+      for (const note of target.paidNotes) {
+        next[note] = (next[note] ?? 0) + 1;
+      }
+      for (const note of changeGivenNotes) {
+        next[note] = Math.max(0, (next[note] ?? 0) - 1);
+      }
+      return next;
+    });
     const popupId = Date.now();
     setEarnPopup({ id: popupId, amount: netEarned, tip });
     window.setTimeout(() => {
@@ -1179,6 +1198,59 @@ export default function App() {
       'Dhanyabad Sahuji! Feri aauchhu!'
     );
   }, [customers, activePayingCustomerId, changeGivenNotes, bonuses]);
+
+  const handleAutoFillChange = useCallback(() => {
+    const payingList = customers.filter((c) => c.phase === 'paying');
+    const target =
+      payingList.find((c) => c.instanceId === activePayingCustomerId) ?? payingList[0];
+    if (!target) return;
+
+    const changeDue = Math.max(0, target.paidTotal - target.billAmount);
+    if (changeDue === 0) {
+      setChangeGivenNotes([]);
+      return;
+    }
+
+    const tempCounts = { ...gallaCounts };
+    const picked: RupeeDenomination[] = [];
+    let rem = changeDue;
+
+    for (const d of GALLA_DENOMINATIONS) {
+      while (rem >= d && (tempCounts[d] ?? 0) > 0) {
+        picked.push(d);
+        tempCounts[d] -= 1;
+        rem -= d;
+      }
+    }
+
+    // If Galla ran out of small notes, exchange/top-up small notes from neighbor shop
+    if (rem > 0) {
+      const topUp: Partial<Record<RupeeDenomination, number>> = {};
+      for (const d of GALLA_DENOMINATIONS) {
+        while (rem >= d) {
+          picked.push(d);
+          topUp[d] = (topUp[d] ?? 0) + 1;
+          rem -= d;
+        }
+      }
+      setGallaCounts((prev) => {
+        const next = { ...prev };
+        for (const [k, v] of Object.entries(topUp)) {
+          const denom = Number(k) as RupeeDenomination;
+          next[denom] = (next[denom] ?? 0) + (v ?? 0);
+        }
+        return next;
+      });
+      nepaliAudio.speakNepali(
+        'Kaji Dai',
+        'छिमेकी पसलबाट खुद्रा साटेर मिल्यो!',
+        'Chhimeki pasal bata khudra satera milyo!'
+      );
+    }
+
+    nepaliAudio.playIngredientDrop();
+    setChangeGivenNotes(picked);
+  }, [customers, activePayingCustomerId, gallaCounts]);
 
   // Bazaar Purchases
   const handleBuyDish = useCallback(
@@ -1370,6 +1442,7 @@ export default function App() {
         readyTray={readyTray}
         customers={customers}
         activePayingCustomerId={activePayingCustomerId}
+        gallaCounts={gallaCounts}
         changeGivenNotes={changeGivenNotes}
         guideText={guideText}
         onTick={handleTick}
@@ -1379,7 +1452,15 @@ export default function App() {
           nepaliAudio.playIngredientDrop();
           setChangeGivenNotes((prev) => [...prev, val]);
         }}
-        onResetChangeNotes={() => setChangeGivenNotes([])}
+        onRemoveChangeNote={(idx) => {
+          nepaliAudio.playIngredientDrop();
+          setChangeGivenNotes((prev) => prev.filter((_, i) => i !== idx));
+        }}
+        onResetChangeNotes={() => {
+          nepaliAudio.playIngredientDrop();
+          setChangeGivenNotes([]);
+        }}
+        onAutoFillChange={handleAutoFillChange}
         onCompleteCashTransaction={handleCompleteCashTransaction}
         onCloseGallaDrawer={() => setActivePayingCustomerId(null)}
       />

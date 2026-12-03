@@ -430,6 +430,74 @@ class NepaliAudioEngine {
       this.musicTimer = null;
     }
   }
+
+  public playDogBark(fromUserAction = false) {
+    if (this.sfxMuted) return;
+    const ctx = fromUserAction ? this.ensureContext() : this.ctx;
+    if (!ctx || ctx.state !== 'running') return;
+
+    const now = ctx.currentTime;
+    const bursts = [0, 0.19];
+
+    bursts.forEach((offset, idx) => {
+      const start = now + offset;
+      const osc1 = ctx.createOscillator();
+      const osc2 = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+
+      const pitchScale = idx === 0 ? 1.0 : 1.08;
+      osc1.type = 'sawtooth';
+      osc1.frequency.setValueAtTime(215 * pitchScale, start);
+      osc1.frequency.exponentialRampToValueAtTime(345 * pitchScale, start + 0.025);
+      osc1.frequency.exponentialRampToValueAtTime(135 * pitchScale, start + 0.115);
+
+      osc2.type = 'triangle';
+      osc2.frequency.setValueAtTime(160 * pitchScale, start);
+      osc2.frequency.exponentialRampToValueAtTime(255 * pitchScale, start + 0.025);
+      osc2.frequency.exponentialRampToValueAtTime(105 * pitchScale, start + 0.115);
+
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(680, start);
+      filter.Q.setValueAtTime(2.0, start);
+
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(fromUserAction ? 0.11 : 0.075, start + 0.018);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.13);
+
+      osc1.connect(filter);
+      osc2.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+
+      osc1.start(start);
+      osc2.start(start);
+      osc1.stop(start + 0.14);
+      osc2.stop(start + 0.14);
+
+      // Short breathy throat puff
+      const bufferSize = Math.floor(ctx.sampleRate * 0.07);
+      const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) {
+        data[i] = (Math.random() * 2 - 1) * (1 - i / bufferSize);
+      }
+      const noise = ctx.createBufferSource();
+      noise.buffer = buffer;
+      const noiseFilter = ctx.createBiquadFilter();
+      noiseFilter.type = 'bandpass';
+      noiseFilter.frequency.setValueAtTime(950, start);
+      noiseFilter.Q.setValueAtTime(1.4, start);
+      const noiseGain = ctx.createGain();
+      noiseGain.gain.setValueAtTime(fromUserAction ? 0.065 : 0.04, start);
+      noiseGain.gain.exponentialRampToValueAtTime(0.0001, start + 0.07);
+
+      noise.connect(noiseFilter);
+      noiseFilter.connect(noiseGain);
+      noiseGain.connect(ctx.destination);
+      noise.start(start);
+    });
+  }
 }
 
 export const nepaliAudio = new NepaliAudioEngine();

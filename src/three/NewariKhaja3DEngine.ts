@@ -15,6 +15,7 @@ import {
   createDishMesh,
   createDustbin,
   createGallaBox,
+  createGasCylinderMesh,
   createIngredientProp,
   createKhataBook,
   createMarigoldGarlandMesh,
@@ -27,13 +28,20 @@ import {
   createVintageRadio,
   createWashingBucket,
   type CustomerRig,
+  type DogRig,
   type StoveRig,
 } from './models';
+import { nepaliAudio } from '../audio/nepaliAudio';
 import {
+  makeBrickWallTexture,
   makeCalendarTexture,
   makeMenuBoardTexture,
+  makeNewariWindowTexture,
   makeRoadTexture,
   makeSignTexture,
+  makeSkyDomeTexture,
+  makeStonePavementTexture,
+  makeWoodBumpTexture,
   makeWoodTexture,
 } from './textures';
 
@@ -49,7 +57,8 @@ export type ClickAction =
   | { type: 'khata' }
   | { type: 'radio' }
   | { type: 'dustbin' }
-  | { type: 'bucket' };
+  | { type: 'bucket' }
+  | { type: 'dog' };
 
 export interface ProjectedPoint {
   id: string;
@@ -137,10 +146,21 @@ export class NewariKhaja3DEngine {
     }
   >();
   private ingredientProps = new Map<IngredientId, THREE.Group>();
+  private steamPuffs: THREE.Mesh[] = [];
 
   // Decor groups
   private decorGroups: Partial<Record<DecorId, THREE.Group>> = {};
-  private dogRig!: { group: THREE.Group; tail: THREE.Mesh };
+  private dogRig!: DogRig;
+  private dogState = {
+    x: -0.65,
+    targetX: 1.55,
+    mode: 'walking' as 'walking' | 'sitting',
+    stateTimer: 5.0,
+    sitProgress: 0,
+    walkPhase: 0,
+    barkTimer: 0,
+    nextAutoBarkIn: 4.5,
+  };
   private trafficPool: {
     group: THREE.Group;
     x: number;
@@ -183,7 +203,7 @@ export class NewariKhaja3DEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.12;
     this.renderer.setPixelRatio(
       this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2)
     );
@@ -195,8 +215,17 @@ export class NewariKhaja3DEngine {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x9fb8cc);
-    this.scene.fog = new THREE.Fog(0x9fb8cc, 14, 34);
+    this.scene.background = new THREE.Color(0xd8cfc4);
+    this.scene.fog = new THREE.Fog(0xd8cfc4, 15, 38);
+
+    // Panoramic Kathmandu Sky & Himalayan Horizon Dome
+    const skyTex = makeSkyDomeTexture();
+    const skyDome = new THREE.Mesh(
+      new THREE.SphereGeometry(42, 28, 16),
+      new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false })
+    );
+    skyDome.rotation.y = Math.PI / 2;
+    this.scene.add(skyDome);
 
     // Studio environment reflection
     const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
@@ -229,57 +258,74 @@ export class NewariKhaja3DEngine {
     this.startLoop();
   }
 
-  private baseCamY = 2.30;
-  private baseCamZ = 3.35;
+  private baseCamY = 2.12;
+  private baseCamZ = 3.05;
 
   private applyResponsiveCamera(width: number, height: number) {
     const w = Math.max(1, width);
     const h = Math.max(1, height);
     const aspect = w / h;
 
-    // Guarantee full horizontal span of workbench ([-1.7, +1.7]) fits on narrow or wide screens
-    const targetTanHalfH = 0.96;
-    const minTanHalfV = Math.tan(THREE.MathUtils.degToRad(55 / 2));
-    const neededTanHalfV = Math.max(minTanHalfV, targetTanHalfH / Math.max(0.65, aspect));
+    // Close shopkeeper perspective while still fitting full workbench span ([-1.72, +1.72])
+    const targetTanHalfH = 1.04;
+    const minTanHalfV = Math.tan(THREE.MathUtils.degToRad(58 / 2));
+    const neededTanHalfV = Math.max(minTanHalfV, targetTanHalfH / Math.max(0.68, aspect));
     const fov = THREE.MathUtils.clamp(
       THREE.MathUtils.radToDeg(2 * Math.atan(neededTanHalfV)),
-      55,
+      58,
       78
     );
 
-    const extraBack = Math.max(0, 1.45 - aspect) * 0.95;
-    this.baseCamY = 2.30 + extraBack * 0.25;
-    this.baseCamZ = 3.35 + extraBack;
+    const extraBack = Math.max(0, 1.45 - aspect) * 0.85;
+    this.baseCamY = 2.12 + extraBack * 0.22;
+    this.baseCamZ = 3.05 + extraBack;
 
     this.camera.fov = fov;
     this.camera.aspect = aspect;
     this.camera.position.set(0, this.baseCamY, this.baseCamZ);
-    this.camera.lookAt(0, 0.96, -0.15);
+    this.camera.lookAt(0, 1.0, 0.15);
     this.camera.updateProjectionMatrix();
   }
 
   private setupLighting() {
-    const hemi = new THREE.HemisphereLight(0xfff7ed, 0x573b29, 0.95);
+    // Cool sky / warm wood ground bounce fill
+    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x573b29, 0.85);
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xfff1d6, 1.65);
-    sun.position.set(4.5, 8.5, 4.0);
+    // Warm Kathmandu afternoon sun key light with crisp soft shadows
+    const sun = new THREE.DirectionalLight(0xffedd5, 1.85);
+    sun.position.set(4.5, 8.2, 3.8);
     sun.castShadow = !this.isSoftwareGl;
     if (sun.castShadow) {
-      sun.shadow.mapSize.set(1024, 1024);
-      sun.shadow.camera.left = -5;
-      sun.shadow.camera.right = 5;
-      sun.shadow.camera.top = 5;
-      sun.shadow.camera.bottom = -5;
-      sun.shadow.bias = -0.0005;
-      sun.shadow.normalBias = 0.02;
+      sun.shadow.mapSize.set(2048, 2048);
+      sun.shadow.camera.left = -5.5;
+      sun.shadow.camera.right = 5.5;
+      sun.shadow.camera.top = 5.5;
+      sun.shadow.camera.bottom = -5.5;
+      sun.shadow.bias = -0.0004;
+      sun.shadow.normalBias = 0.018;
     }
     this.scene.add(sun);
 
-    // Warm indoor shop bulb over the wooden workbench
-    const shopFill = new THREE.PointLight(0xffd29d, 1.35, 6);
-    shopFill.position.set(0, 2.35, 1.2);
+    // Subtle cool street rim light to separate customer silhouettes
+    const rim = new THREE.DirectionalLight(0xc7d2fe, 0.52);
+    rim.position.set(-4, 4.5, -5.5);
+    this.scene.add(rim);
+
+    // Warm indoor shop brass pendant light directly above the counter
+    const shopFill = new THREE.PointLight(0xffb454, 1.9, 6.5);
+    shopFill.position.set(0, 2.32, 1.18);
     this.scene.add(shopFill);
+  }
+
+  private enableShadows(obj: THREE.Object3D) {
+    if (this.isSoftwareGl) return;
+    obj.traverse((child) => {
+      if (child instanceof THREE.Mesh && !(child.material instanceof THREE.MeshBasicMaterial)) {
+        child.castShadow = true;
+        child.receiveShadow = true;
+      }
+    });
   }
 
   private registerClickable(obj: THREE.Object3D, action: ClickAction) {
@@ -300,35 +346,49 @@ export class NewariKhaja3DEngine {
   private buildShopAndStreet() {
     const woodTex = makeWoodTexture('#a87344', '#7e5028', this.maxAniso);
     woodTex.repeat.set(3, 1);
+    const woodBump = makeWoodBumpTexture(this.maxAniso);
+    woodBump.repeat.set(3, 1);
+
     const woodMat = new THREE.MeshStandardMaterial({
       map: woodTex,
-      roughness: 0.72,
-      metalness: 0.04,
+      bumpMap: woodBump,
+      bumpScale: 0.008,
+      roughness: 0.65,
+      metalness: 0.05,
     });
 
     const darkWoodMat = new THREE.MeshStandardMaterial({
       color: 0x4a2917,
-      roughness: 0.75,
+      bumpMap: woodBump,
+      bumpScale: 0.006,
+      roughness: 0.72,
     });
 
-    // 1. Lower Workbench Counter (where stove, ingredients, Galla, Khata, Radio sit)
+    // 1. Lower Workbench Counter (deep & wide so all utensils have plenty of spacing)
     const lowerCounter = new THREE.Mesh(
-      new THREE.BoxGeometry(4.8, 0.88, 1.06),
+      new THREE.BoxGeometry(5.2, 0.88, 1.42),
       woodMat
     );
-    lowerCounter.position.set(0, 0.44, 1.36);
+    lowerCounter.position.set(0, 0.44, 1.48);
     lowerCounter.receiveShadow = !this.isSoftwareGl;
     this.scene.add(lowerCounter);
 
-    // 2. Upper Customer Serving Counter (raised bar separating shopkeeper & street)
+    // 2. Upper Customer Serving Counter + carved front molding
     const upperCounterTop = new THREE.Mesh(
-      new THREE.BoxGeometry(5.1, 0.09, 0.62),
+      new THREE.BoxGeometry(5.1, 0.09, 0.64),
       woodMat
     );
     upperCounterTop.position.set(0, 1.12, 0.62);
     upperCounterTop.castShadow = !this.isSoftwareGl;
     upperCounterTop.receiveShadow = !this.isSoftwareGl;
     this.scene.add(upperCounterTop);
+
+    const counterTrim = new THREE.Mesh(
+      new THREE.BoxGeometry(5.14, 0.035, 0.66),
+      darkWoodMat
+    );
+    counterTrim.position.set(0, 1.06, 0.62);
+    this.scene.add(counterTrim);
 
     const upperCounterFront = new THREE.Mesh(
       new THREE.BoxGeometry(4.9, 1.08, 0.48),
@@ -337,7 +397,7 @@ export class NewariKhaja3DEngine {
     upperCounterFront.position.set(0, 0.54, 0.62);
     this.scene.add(upperCounterFront);
 
-    // 3. Left & Right Shop Pillars + Header Beam
+    // 3. Left & Right Carved Shop Pillars + Capitals + Header Beam
     [-2.35, 2.35].forEach((px) => {
       const pillar = new THREE.Mesh(
         new THREE.BoxGeometry(0.45, 3.25, 0.6),
@@ -345,6 +405,13 @@ export class NewariKhaja3DEngine {
       );
       pillar.position.set(px, 1.62, 0.55);
       this.scene.add(pillar);
+
+      const capital = new THREE.Mesh(
+        new THREE.BoxGeometry(0.56, 0.14, 0.68),
+        darkWoodMat
+      );
+      capital.position.set(px, 2.72, 0.55);
+      this.scene.add(capital);
     });
 
     const headerBeam = new THREE.Mesh(
@@ -353,6 +420,46 @@ export class NewariKhaja3DEngine {
     );
     headerBeam.position.set(0, 2.95, 0.55);
     this.scene.add(headerBeam);
+
+    // Side shop brick walls & warm hanging brass pendant lamp
+    const sideWallTex = makeBrickWallTexture('#8c3919', '#c7b8a1', this.maxAniso);
+    sideWallTex.repeat.set(1.5, 2);
+    const sideWallMat = new THREE.MeshStandardMaterial({ map: sideWallTex, roughness: 0.88 });
+    [-2.75, 2.75].forEach((wx) => {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(0.35, 3.25, 2.2), sideWallMat);
+      wall.position.set(wx, 1.62, 1.55);
+      this.scene.add(wall);
+    });
+
+    const lampCord = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.008, 0.008, 0.48, 8),
+      new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.7 })
+    );
+    lampCord.position.set(-0.2, 2.72, 1.15);
+    this.scene.add(lampCord);
+
+    const lampShade = new THREE.Mesh(
+      new THREE.ConeGeometry(0.16, 0.1, 18, 1, true),
+      new THREE.MeshStandardMaterial({
+        color: 0xb45309,
+        roughness: 0.28,
+        metalness: 0.85,
+        side: THREE.DoubleSide,
+      })
+    );
+    lampShade.position.set(-0.2, 2.48, 1.15);
+    this.scene.add(lampShade);
+
+    const lampBulb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.042, 12, 10),
+      new THREE.MeshStandardMaterial({
+        color: 0xfef3c7,
+        emissive: 0xffb454,
+        emissiveIntensity: 3.2,
+      })
+    );
+    lampBulb.position.set(-0.2, 2.43, 1.15);
+    this.scene.add(lampBulb);
 
     // 4. Left Pillar Calendar (मंसिर २०८३)
     const calTex = makeCalendarTexture(this.maxAniso);
@@ -416,10 +523,15 @@ export class NewariKhaja3DEngine {
     qr.rotation.y = -0.25;
     this.scene.add(qr);
 
-    // 7. Street Pavement & Asphalt Road Outside
+    // 7. Kathmandu Stone-Paved Sidewalks & Asphalt Road Outside
+    const pavementTex = makeStonePavementTexture(this.maxAniso);
+    const pavementMat = new THREE.MeshStandardMaterial({
+      map: pavementTex,
+      roughness: 0.88,
+    });
     const nearSidewalk = new THREE.Mesh(
       new THREE.BoxGeometry(28, 0.1, 2.1),
-      new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.88 })
+      pavementMat
     );
     nearSidewalk.position.set(0, -0.05, -0.45);
     nearSidewalk.receiveShadow = !this.isSoftwareGl;
@@ -437,17 +549,21 @@ export class NewariKhaja3DEngine {
 
     const farSidewalk = new THREE.Mesh(
       new THREE.BoxGeometry(34, 0.14, 2.2),
-      new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.85 })
+      pavementMat
     );
     farSidewalk.position.set(0, 0.04, -6.9);
     this.scene.add(farSidewalk);
 
-    // 8. Opposite Kathmandu Street Shops (मम पसल, किराना स्टोर, डेरी)
+    // 8. Opposite Kathmandu Brick Buildings with Carved Ankhijhya Windows & Sloped Roofs
+    const winTex = makeNewariWindowTexture(this.maxAniso);
+    const winMat = new THREE.MeshStandardMaterial({ map: winTex, roughness: 0.52 });
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.78 });
+
     const buildings: {
       x: number;
       w: number;
       h: number;
-      color: number;
+      brickHex: string;
       sign: string;
       signBg: string;
       signFg: string;
@@ -456,7 +572,7 @@ export class NewariKhaja3DEngine {
         x: -7.0,
         w: 4.4,
         h: 4.2,
-        color: 0xb45309,
+        brickHex: '#b45309',
         sign: 'नेपाल डेरी',
         signBg: '#1d4ed8',
         signFg: '#ffffff',
@@ -465,7 +581,7 @@ export class NewariKhaja3DEngine {
         x: -2.2,
         w: 4.8,
         h: 4.5,
-        color: 0xc2410c,
+        brickHex: '#9a3412',
         sign: 'मम पसल',
         signBg: '#f59e0b',
         signFg: '#1c1512',
@@ -474,7 +590,7 @@ export class NewariKhaja3DEngine {
         x: 2.8,
         w: 4.8,
         h: 4.3,
-        color: 0x9a3412,
+        brickHex: '#7c2d12',
         sign: 'किराना स्टोर',
         signBg: '#15803d',
         signFg: '#fef08a',
@@ -483,7 +599,7 @@ export class NewariKhaja3DEngine {
         x: 7.8,
         w: 4.6,
         h: 4.4,
-        color: 0x78350f,
+        brickHex: '#881337',
         sign: 'मिठाई भण्डार',
         signBg: '#b91c1c',
         signFg: '#ffffff',
@@ -491,31 +607,37 @@ export class NewariKhaja3DEngine {
     ];
 
     buildings.forEach((b) => {
+      const brickTex = makeBrickWallTexture(b.brickHex, '#c7b8a1', this.maxAniso);
+      brickTex.repeat.set(2, 2);
       const bldg = new THREE.Mesh(
         new THREE.BoxGeometry(b.w, b.h, 2.5),
-        new THREE.MeshStandardMaterial({ color: b.color, roughness: 0.85 })
+        new THREE.MeshStandardMaterial({ map: brickTex, roughness: 0.86 })
       );
       bldg.position.set(b.x, b.h / 2, -9.1);
       this.scene.add(bldg);
 
-      // Shutter door
+      // Sloped Jhingati tiled roof overhang
+      const roof = new THREE.Mesh(
+        new THREE.ConeGeometry(b.w * 0.74, 0.95, 4),
+        roofMat
+      );
+      roof.rotation.y = Math.PI / 4;
+      roof.scale.set(1, 1, 0.65);
+      roof.position.set(b.x, b.h + 0.45, -9.05);
+      this.scene.add(roof);
+
+      // Corrugated steel shutter door
       const shutter = new THREE.Mesh(
         new THREE.BoxGeometry(b.w * 0.55, 1.75, 0.08),
-        new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.55, metalness: 0.4 })
+        new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.5, metalness: 0.45 })
       );
       shutter.position.set(b.x, 0.92, -7.82);
       this.scene.add(shutter);
 
-      // Colorful windows
-      [-1.1, 1.1].forEach((wx, idx) => {
-        const win = new THREE.Mesh(
-          new THREE.BoxGeometry(0.82, 0.64, 0.08),
-          new THREE.MeshStandardMaterial({
-            color: idx === 0 ? 0x60a5fa : 0xfbbf24,
-            roughness: 0.4,
-          })
-        );
-        win.position.set(b.x + wx, 2.75, -7.82);
+      // Carved Newari Ankhijhya windows
+      [-1.15, 1.15].forEach((wx) => {
+        const win = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.78, 0.08), winMat);
+        win.position.set(b.x + wx, 2.82, -7.82);
         this.scene.add(win);
       });
 
@@ -525,7 +647,7 @@ export class NewariKhaja3DEngine {
         new THREE.PlaneGeometry(b.w * 0.72, 0.52),
         new THREE.MeshBasicMaterial({ map: signTex })
       );
-      sign.position.set(b.x, 2.15, -7.8);
+      sign.position.set(b.x, 2.12, -7.8);
       this.scene.add(sign);
     });
 
@@ -558,43 +680,43 @@ export class NewariKhaja3DEngine {
   private buildWorkbenchProps() {
     const benchY = 0.88;
 
-    // 1. Primary 3D Gas Stove + Resting Bhadha Stand beside it
+    // 1. Primary 3D Gas Stove + Spacious Resting Bhadha Stand beside it
     this.stoveRig = createStoveAndTawa(this.isSoftwareGl);
-    this.stoveRig.group.position.set(-1.05, benchY, 1.24);
+    this.stoveRig.group.position.set(-1.26, benchY, 1.14);
     // Start Bhadha resting beside the gas stove until clicked
-    this.stoveRig.panGroup.position.set(0.51, 0.014, 0.02);
+    this.stoveRig.panGroup.position.set(0.56, 0.014, 0.02);
     this.scene.add(this.stoveRig.group);
 
-    // Heat-resistant wooden/brass Bhadha resting pad at (-0.54, benchY, 1.26)
+    // Heat-resistant wooden/brass Bhadha resting pad at (-0.70, benchY, 1.16)
     const bhadhaPad = new THREE.Mesh(
       new THREE.CylinderGeometry(0.18, 0.19, 0.014, 24),
       new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.72 })
     );
-    bhadhaPad.position.set(-0.54, benchY + 0.007, 1.26);
+    bhadhaPad.position.set(-0.70, benchY + 0.007, 1.16);
     this.scene.add(bhadhaPad);
     const padRim = new THREE.Mesh(
       new THREE.TorusGeometry(0.175, 0.007, 8, 24),
       new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.35, metalness: 0.75 })
     );
     padRim.rotation.x = Math.PI / 2;
-    padRim.position.set(-0.54, benchY + 0.015, 1.26);
+    padRim.position.set(-0.70, benchY + 0.015, 1.16);
     this.scene.add(padRim);
 
     this.registerClickable(this.stoveRig.knob, { type: 'toggle_flame' });
     this.registerClickable(this.stoveRig.panGroup, { type: 'place_pan' });
-    this.registerAnchor('flame', -1.05, benchY + 0.02, 1.48);
-    this.registerAnchor('station_0', -1.05, benchY + 0.34, 1.22);
-    this.registerAnchor('bhadha_stand', -0.54, benchY + 0.02, 1.42);
+    this.registerAnchor('flame', -1.26, benchY + 0.02, 1.38);
+    this.registerAnchor('station_0', -1.26, benchY + 0.34, 1.12);
+    this.registerAnchor('bhadha_stand', -0.70, benchY + 0.02, 1.32);
 
     // 2. Second Prep Area (Tapari / Brass Assembly Board with stacked leaf plates)
     const board = new THREE.Mesh(
-      new THREE.BoxGeometry(0.36, 0.026, 0.28),
+      new THREE.BoxGeometry(0.34, 0.026, 0.28),
       new THREE.MeshStandardMaterial({ color: 0xd6d3d1, roughness: 0.32, metalness: 0.75 })
     );
-    board.position.set(-0.08, benchY + 0.013, 1.2);
+    board.position.set(-0.12, benchY + 0.013, 1.14);
     this.scene.add(board);
     this.boardStackGroup = new THREE.Group();
-    this.boardStackGroup.position.set(-0.08, benchY, 1.2);
+    this.boardStackGroup.position.set(-0.12, benchY, 1.14);
     for (let s = 0; s < 3; s++) {
       const tapari = new THREE.Mesh(
         new THREE.CylinderGeometry(0.1, 0.08, 0.014, 16),
@@ -609,44 +731,44 @@ export class NewariKhaja3DEngine {
     this.scene.add(this.boardStackGroup);
     this.registerClickable(board, { type: 'station', index: 1 });
     this.registerClickable(this.boardStackGroup, { type: 'station', index: 1 });
-    this.registerAnchor('station_1', -0.08, benchY + 0.26, 1.2);
+    this.registerAnchor('station_1', -0.12, benchY + 0.26, 1.14);
 
     // Extra stoves (3 & 4) hidden until bought in Bazaar Shop
     const extra1 = createStoveAndTawa(this.isSoftwareGl);
-    extra1.group.scale.setScalar(0.78);
-    extra1.group.position.set(-0.08, benchY, 1.2);
+    extra1.group.scale.setScalar(0.76);
+    extra1.group.position.set(-0.12, benchY, 1.14);
     extra1.group.visible = false;
     this.scene.add(extra1.group);
     this.registerClickable(extra1.panGroup, { type: 'station', index: 1 });
     this.extraStoves.push(extra1);
 
     const extra2 = createStoveAndTawa(this.isSoftwareGl);
-    extra2.group.scale.setScalar(0.78);
-    extra2.group.position.set(-1.52, benchY, 1.22);
+    extra2.group.scale.setScalar(0.76);
+    extra2.group.position.set(-1.68, benchY, 1.14);
     extra2.group.visible = false;
     this.scene.add(extra2.group);
     this.registerClickable(extra2.panGroup, { type: 'station', index: 2 });
-    this.registerAnchor('station_2', -1.52, benchY + 0.3, 1.22);
+    this.registerAnchor('station_2', -1.68, benchY + 0.3, 1.14);
     this.extraStoves.push(extra2);
 
-    // 3. Ingredient Jars / Bowls neatly framed inside [-1.52, +0.34] so all fit on screen
+    // 3. Ingredient Jars / Bowls with clean spacing inside close camera frame
     const ingPositions: [number, number][] = [
-      [-1.48, 1.62], // chiura
-      [-1.19, 1.62], // choila
-      [-0.9, 1.62], // oil & achar
-      [-0.61, 1.62], // lentil batter (Bara)
-      [-0.32, 1.62], // egg
-      [-0.03, 1.62], // aalu tama
-      [0.26, 1.62], // tama masala
-      [-1.52, 1.4], // yomari dough
-      [-1.24, 1.4], // rice batter
-      [-0.22, 1.4], // kataro curd
-      [0.06, 1.4], // salicha cup
-      [0.34, 1.4], // aila pour
+      [-1.56, 1.76], // chiura
+      [-1.23, 1.76], // choila
+      [-0.90, 1.76], // oil & achar
+      [-0.57, 1.76], // lentil batter (Bara)
+      [-0.24, 1.76], // egg
+      [0.09, 1.76], // aalu tama
+      [0.42, 1.76], // tama masala
+      [-1.58, 1.44], // yomari dough
+      [-1.22, 1.44], // rice batter
+      [-0.46, 1.44], // kataro curd
+      [-0.10, 1.44], // salicha cup
+      [0.26, 1.44], // aila pour
     ];
 
     INGREDIENTS.forEach((ing, idx) => {
-      const [ix, iz] = ingPositions[idx] ?? [-1.4 + idx * 0.26, 1.62];
+      const [ix, iz] = ingPositions[idx] ?? [-1.4 + idx * 0.32, 1.76];
       const prop = createIngredientProp(
         ing.id,
         ing.nepaliName,
@@ -655,52 +777,80 @@ export class NewariKhaja3DEngine {
         this.maxAniso
       );
       prop.position.set(ix, benchY, iz);
+      this.enableShadows(prop);
       this.scene.add(prop);
       this.ingredientProps.set(ing.id, prop);
       this.registerClickable(prop, { type: 'ingredient', id: ing.id });
       this.registerAnchor(`ing_${ing.id}`, ix, benchY, iz + 0.09);
     });
 
-    // 4. Center-Right Ready Serving Plate / Tray
+    // Red Nepal Gas LPG Cylinder beside stove counter
+    const cylinder = createGasCylinderMesh();
+    cylinder.position.set(-1.95, 0.42, 0.96);
+    this.enableShadows(cylinder);
+    this.scene.add(cylinder);
+
+    // 4. Right-Center Ready Serving Plate / Tray
     this.trayGroup = createServingTray();
-    this.trayGroup.position.set(0.68, benchY, 1.6);
+    this.trayGroup.position.set(0.88, benchY, 1.72);
+    this.enableShadows(this.trayGroup);
     this.scene.add(this.trayGroup);
     this.registerClickable(this.trayGroup, { type: 'tray_serve' });
-    this.registerAnchor('tray', 0.68, benchY + 0.02, 1.74);
-    this.registerAnchor('tray_plate', 0.68, benchY + 0.08, 1.6);
+    this.registerAnchor('tray', 0.88, benchY + 0.02, 1.86);
+    this.registerAnchor('tray_plate', 0.88, benchY + 0.08, 1.72);
 
     // 5. Right Side: Wooden Galla, Red Khata Book, Vintage Radio, Dustbin, Washing Bucket
     this.gallaRig = createGallaBox();
-    this.gallaRig.group.position.set(0.44, benchY, 1.2);
+    this.gallaRig.group.position.set(0.48, benchY, 1.14);
+    this.enableShadows(this.gallaRig.group);
     this.scene.add(this.gallaRig.group);
     this.registerClickable(this.gallaRig.group, { type: 'galla' });
-    this.registerAnchor('galla', 0.44, benchY + 0.02, 1.34);
+    this.registerAnchor('galla', 0.48, benchY + 0.02, 1.28);
 
     const khata = createKhataBook(this.maxAniso);
-    khata.position.set(0.9, benchY, 1.22);
+    khata.position.set(1.02, benchY, 1.16);
     khata.rotation.y = -0.15;
+    this.enableShadows(khata);
     this.scene.add(khata);
     this.registerClickable(khata, { type: 'khata' });
-    this.registerAnchor('khata', 0.9, benchY + 0.02, 1.36);
+    this.registerAnchor('khata', 1.02, benchY + 0.02, 1.32);
 
     const radio = createVintageRadio();
-    radio.position.set(1.34, benchY, 1.2);
+    radio.position.set(1.52, benchY, 1.14);
     radio.rotation.y = -0.25;
+    this.enableShadows(radio);
     this.scene.add(radio);
     this.registerClickable(radio, { type: 'radio' });
-    this.registerAnchor('radio', 1.34, benchY + 0.02, 1.32);
+    this.registerAnchor('radio', 1.52, benchY + 0.02, 1.26);
 
     const dustbin = createDustbin();
-    dustbin.position.set(1.14, benchY, 1.6);
+    dustbin.position.set(1.32, benchY, 1.74);
+    this.enableShadows(dustbin);
     this.scene.add(dustbin);
     this.registerClickable(dustbin, { type: 'dustbin' });
-    this.registerAnchor('dustbin', 1.14, benchY + 0.02, 1.72);
+    this.registerAnchor('dustbin', 1.32, benchY + 0.02, 1.86);
 
     const bucket = createWashingBucket();
-    bucket.position.set(1.48, benchY, 1.6);
+    bucket.position.set(1.66, benchY, 1.74);
+    this.enableShadows(bucket);
     this.scene.add(bucket);
     this.registerClickable(bucket, { type: 'bucket' });
-    this.registerAnchor('bucket', 1.48, benchY + 0.02, 1.72);
+    this.registerAnchor('bucket', 1.66, benchY + 0.02, 1.86);
+
+    // 6. Rising cooking steam wisps above main gas stove
+    const steamMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.24,
+      depthWrite: false,
+    });
+    for (let s = 0; s < 4; s++) {
+      const puff = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), steamMat);
+      puff.position.set(-1.26 + (s - 1.5) * 0.035, benchY + 0.26 + s * 0.08, 1.14);
+      puff.visible = false;
+      this.scene.add(puff);
+      this.steamPuffs.push(puff);
+    }
   }
 
   private buildDecorGroups() {
@@ -765,34 +915,41 @@ export class NewariKhaja3DEngine {
   }
 
   private buildStreetTraffic() {
-    // Street dog hanging out near sidewalk
+    // Animated street dog walking along background sidewalk, sitting & barking
     this.dogRig = createStreetDog();
-    this.dogRig.group.position.set(1.15, 0, -1.05);
-    this.dogRig.group.rotation.y = -0.6;
+    this.dogRig.group.position.set(this.dogState.x, 0.11, -6.02);
+    this.dogRig.group.rotation.y = 0;
+    this.dogRig.group.scale.setScalar(1.32);
+    this.enableShadows(this.dogRig.group);
+    this.registerClickable(this.dogRig.group, { type: 'dog' });
     this.scene.add(this.dogRig.group);
 
     // Detailed Scooter (pink/maroon rider), Sajha Bus, Safa Tempo & Motorbike
     const scooter = createVehicleMesh('scooter', this.maxAniso);
     scooter.position.set(-4.5, 0, -2.35);
+    this.enableShadows(scooter);
     this.scene.add(scooter);
     this.trafficPool.push({ group: scooter, x: -4.5, z: -2.35, speed: 2.35 });
 
     const bus = createVehicleMesh('sajha_bus', this.maxAniso);
-    bus.position.set(8.5, 0, -4.55);
+    bus.position.set(8.5, 0, -4.25);
     bus.rotation.y = Math.PI;
+    this.enableShadows(bus);
     this.scene.add(bus);
-    this.trafficPool.push({ group: bus, x: 8.5, z: -4.55, speed: -2.05 });
+    this.trafficPool.push({ group: bus, x: 8.5, z: -4.25, speed: -1.9 });
 
     const tempo = createVehicleMesh('safa_tempo', this.maxAniso);
     tempo.position.set(-11, 0, -2.95);
+    this.enableShadows(tempo);
     this.scene.add(tempo);
     this.trafficPool.push({ group: tempo, x: -11, z: -2.95, speed: 2.85 });
 
     const motorbike = createVehicleMesh('motorbike', this.maxAniso);
-    motorbike.position.set(3.5, 0, -3.7);
+    motorbike.position.set(3.5, 0, -3.55);
     motorbike.rotation.y = Math.PI;
+    this.enableShadows(motorbike);
     this.scene.add(motorbike);
-    this.trafficPool.push({ group: motorbike, x: 3.5, z: -3.7, speed: -3.3 });
+    this.trafficPool.push({ group: motorbike, x: 3.5, z: -3.55, speed: -2.55 });
   }
 
   public syncState(data: EngineSceneSync) {
@@ -932,6 +1089,7 @@ export class NewariKhaja3DEngine {
       let entry = this.customerRigs.get(c.instanceId);
       if (!entry) {
         const rig = createCustomerMesh(c.archetypeId, this.maxAniso);
+        this.enableShadows(rig.group);
         this.registerClickable(rig.group, { type: 'customer', customerId: c.instanceId });
         this.scene.add(rig.group);
 
@@ -1196,23 +1354,56 @@ export class NewariKhaja3DEngine {
         dt
       );
       this.camera.position.z = this.baseCamZ;
-      this.camera.lookAt(0, 0.96, -0.15);
+      this.camera.lookAt(0, 1.0, 0.15);
 
-      // Animate street traffic & dog tail
+      // Animate street traffic, spinning vehicle wheels & dog tail
       for (const v of this.trafficPool) {
         v.x += v.speed * dt;
         if (v.speed > 0 && v.x > 13) v.x = -13;
         if (v.speed < 0 && v.x < -13) v.x = 13;
         v.group.position.x = v.x;
+
+        const wheels = v.group.userData.wheels as THREE.Object3D[] | undefined;
+        if (wheels) {
+          const forwardDist = Math.abs(v.speed) * dt;
+          for (const wheel of wheels) {
+            const r = (wheel.userData.wheelRadius as number) || 0.22;
+            wheel.rotation.z -= forwardDist / r;
+          }
+        }
       }
       if (this.dogRig) {
-        this.dogRig.tail.rotation.y = Math.sin(this.elapsed * 8) * 0.45;
+        this.updateDogBehavior(dt);
       }
 
-      // Flame pulse
+      // Flame pulse + cooking steam wisps
       if (this.stoveRig.flameRing.visible) {
         const s = 1 + Math.sin(this.elapsed * 22) * 0.06;
         this.stoveRig.flameRing.scale.set(s, s, 1);
+      }
+
+      const isCookingMain = Boolean(
+        this.latestSync?.flameOn &&
+          this.latestSync?.panOnStove &&
+          this.latestSync?.stations[0]?.addedIngredients.length
+      );
+      this.steamPuffs.forEach((puff, idx) => {
+        puff.visible = isCookingMain;
+        if (isCookingMain) {
+          const cycle = (this.elapsed * 0.65 + idx * 0.25) % 1;
+          puff.position.y = 1.12 + cycle * 0.36;
+          puff.position.x = -1.26 + Math.sin(this.elapsed * 2.2 + idx) * 0.04;
+          const sc = 0.65 + cycle * 1.1;
+          puff.scale.setScalar(sc);
+        }
+      });
+
+      // Subtle idle head tilt for waiting customers
+      let cIdx = 0;
+      for (const entry of this.customerRigs.values()) {
+        entry.rig.head.rotation.y = Math.sin(this.elapsed * 1.3 + cIdx * 1.7) * 0.09;
+        entry.rig.head.rotation.z = Math.sin(this.elapsed * 0.9 + cIdx) * 0.03;
+        cIdx++;
       }
 
       // Smoothly lift & place Bhadha (pan) onto gas stove when clicked
@@ -1228,7 +1419,7 @@ export class NewariKhaja3DEngine {
         const smooth = t * t * (3 - 2 * t);
         const arcY = Math.sin(smooth * Math.PI) * 0.16;
         this.stoveRig.panGroup.position.set(
-          THREE.MathUtils.lerp(0.51, 0, smooth),
+          THREE.MathUtils.lerp(0.56, 0, smooth),
           THREE.MathUtils.lerp(0.014, 0.128, smooth) + arcY,
           THREE.MathUtils.lerp(0.02, 0, smooth)
         );
@@ -1281,6 +1472,17 @@ export class NewariKhaja3DEngine {
         };
       }
 
+      if (this.dogRig) {
+        this.dogRig.anchor.getWorldPosition(_vec3);
+        _vec3.project(this.camera);
+        projected['dog_bark'] = {
+          id: 'dog_bark',
+          x: ((_vec3.x + 1) / 2) * w,
+          y: (-(_vec3.y - 1) / 2) * h,
+          visible: this.dogState.barkTimer > 0 && _vec3.z < 1,
+        };
+      }
+
       this.onFrameUpdate(dt, projected);
 
       if (this.isSoftwareGl) {
@@ -1295,6 +1497,107 @@ export class NewariKhaja3DEngine {
     } else {
       this.frameId = requestAnimationFrame(tick);
     }
+  }
+
+  public triggerDogBark(fromUserClick = true) {
+    this.dogState.barkTimer = 1.25;
+    if (fromUserClick) {
+      nepaliAudio.playDogBark(true);
+    } else {
+      nepaliAudio.playDogBark(false);
+    }
+  }
+
+  private updateDogBehavior(dt: number) {
+    const ds = this.dogState;
+    ds.stateTimer -= dt;
+    ds.nextAutoBarkIn -= dt;
+    if (ds.barkTimer > 0) {
+      ds.barkTimer = Math.max(0, ds.barkTimer - dt);
+    }
+
+    if (ds.nextAutoBarkIn <= 0) {
+      ds.nextAutoBarkIn = 8.5 + Math.random() * 4.5;
+      this.triggerDogBark(false);
+    }
+
+    let desiredRotY = -Math.PI * 0.42;
+
+    if (ds.mode === 'walking') {
+      ds.sitProgress = THREE.MathUtils.damp(ds.sitProgress, 0, 6.5, dt);
+      const dx = ds.targetX - ds.x;
+      desiredRotY = dx >= 0 ? 0.06 : Math.PI - 0.06;
+
+      if (Math.abs(dx) > 0.08 && ds.stateTimer > 0) {
+        const moveStep = Math.min(Math.abs(dx), 0.62 * dt * (1 - ds.sitProgress * 0.8));
+        ds.x += Math.sign(dx) * moveStep;
+        ds.walkPhase += dt * 9.5;
+      } else {
+        ds.mode = 'sitting';
+        ds.stateTimer = 3.8 + Math.random() * 1.4;
+        if (ds.barkTimer <= 0) {
+          this.triggerDogBark(false);
+          ds.nextAutoBarkIn = 8.5 + Math.random() * 4.5;
+        }
+      }
+    } else {
+      ds.sitProgress = THREE.MathUtils.damp(ds.sitProgress, 1, 5.5, dt);
+      desiredRotY = -Math.PI * 0.42;
+      if (ds.stateTimer <= 0) {
+        ds.mode = 'walking';
+        ds.stateTimer = 6.8;
+        ds.targetX =
+          ds.x > 0
+            ? -2.2 + Math.random() * 0.9
+            : 1.15 + Math.random() * 1.1;
+      }
+    }
+
+    // Smooth shortest-angle turn
+    const curRot = this.dogRig.group.rotation.y;
+    const angleDiff = Math.atan2(Math.sin(desiredRotY - curRot), Math.cos(desiredRotY - curRot));
+    this.dogRig.group.rotation.y = curRot + angleDiff * Math.min(1, dt * 5.2);
+    this.dogRig.group.position.x = ds.x;
+
+    // Interpolate body & 4 legs cleanly between trotting and sitting
+    const s = ds.sitProgress;
+    const trotSwing = Math.sin(ds.walkPhase) * 0.48 * (1 - s);
+    const trotBob = Math.abs(Math.sin(ds.walkPhase)) * 0.012 * (1 - s);
+
+    this.dogRig.bodyPivot.position.y = THREE.MathUtils.lerp(0.21 + trotBob, 0.175, s);
+    this.dogRig.bodyPivot.rotation.z = THREE.MathUtils.lerp(
+      Math.sin(ds.walkPhase * 2) * 0.025,
+      0.54,
+      s
+    );
+
+    this.dogRig.frontLeftLeg.rotation.z = THREE.MathUtils.lerp(trotSwing, -0.58, s);
+    this.dogRig.frontRightLeg.rotation.z = THREE.MathUtils.lerp(-trotSwing, -0.56, s);
+    this.dogRig.backLeftLeg.rotation.z = THREE.MathUtils.lerp(-trotSwing, 0.84, s);
+    this.dogRig.backRightLeg.rotation.z = THREE.MathUtils.lerp(trotSwing, 0.84, s);
+
+    // Tail wag (faster when barking!)
+    const wagSpeed = ds.barkTimer > 0 ? 15 : 8.5;
+    this.dogRig.tail.rotation.y = Math.sin(this.elapsed * wagSpeed) * 0.48;
+    this.dogRig.tail.rotation.z = THREE.MathUtils.lerp(0.08, -0.22, s);
+
+    // Bark jaw snap + head perk
+    let barkWave = 0;
+    if (ds.barkTimer > 0) {
+      const barkElapsed = 1.25 - ds.barkTimer;
+      const snap1 = barkElapsed < 0.18 ? Math.sin((barkElapsed / 0.18) * Math.PI) : 0;
+      const snap2 =
+        barkElapsed >= 0.19 && barkElapsed < 0.37
+          ? Math.sin(((barkElapsed - 0.19) / 0.18) * Math.PI)
+          : 0;
+      barkWave = Math.max(snap1, snap2);
+    }
+
+    this.dogRig.jaw.rotation.z = -0.54 * barkWave;
+    this.dogRig.head.rotation.z =
+      THREE.MathUtils.lerp(0, -0.48, s) + 0.2 * barkWave + Math.sin(this.elapsed * 1.8) * 0.035;
+    this.dogRig.head.rotation.y =
+      ds.barkTimer > 0 ? Math.sin(this.elapsed * 4.5) * 0.08 : Math.sin(this.elapsed * 1.1) * 0.11;
   }
 
   public dispose() {

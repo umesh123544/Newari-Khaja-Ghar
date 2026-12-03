@@ -8,100 +8,91 @@ interface NepaliNoteProps {
 
 const NOTE_PALETTE: Record<
   RupeeDenomination,
-  { bg: string; border: string; accent: string; nepaliNum: string; motif: string }
+  { bg: string; border: string; oval: string; nepaliNum: string }
 > = {
   5: {
-    bg: '#F3E5D8',
-    border: '#9A3412',
-    accent: '#C2410C',
+    bg: '#b9746b',
+    border: '#7f3f38',
+    oval: '#d6978f',
     nepaliNum: '५',
-    motif: 'Yak',
   },
   10: {
-    bg: '#EFE1D1',
-    border: '#78350F',
-    accent: '#B45309',
+    bg: '#b5743c',
+    border: '#784419',
+    oval: '#d19864',
     nepaliNum: '१०',
-    motif: 'Blackbuck',
   },
   20: {
-    bg: '#FDE6D2',
-    border: '#C2410C',
-    accent: '#EA580C',
+    bg: '#d97c2b',
+    border: '#93480b',
+    oval: '#ec9f5b',
     nepaliNum: '२०',
-    motif: 'Swamp Deer',
   },
   50: {
-    bg: '#E2E8F0',
-    border: '#1E40AF',
-    accent: '#2563EB',
+    bg: '#5653b8',
+    border: '#32307a',
+    oval: '#7e7bd4',
     nepaliNum: '५०',
-    motif: 'Himalayan Thar',
   },
   100: {
-    bg: '#DCFCE7',
-    border: '#166534',
-    accent: '#15803D',
+    bg: '#3f8f54',
+    border: '#215930',
+    oval: '#68b37b',
     nepaliNum: '१००',
-    motif: 'One-Horned Rhino',
   },
   500: {
-    bg: '#FEF3C7',
-    border: '#92400E',
-    accent: '#B45309',
+    bg: '#9a8769',
+    border: '#5f513b',
+    oval: '#b7a68a',
     nepaliNum: '५००',
-    motif: 'Bengal Tiger',
   },
   1000: {
-    bg: '#FCE7F3',
-    border: '#9D174D',
-    accent: '#BE185D',
+    bg: '#6d6964',
+    border: '#44403c',
+    oval: '#8d8882',
     nepaliNum: '१०००',
-    motif: 'Asian Elephant',
   },
 };
 
-export function NepaliNote({ value, className = 'w-24 h-12', compact = false }: NepaliNoteProps) {
+export function NepaliNote({
+  value,
+  className = 'w-28 h-14',
+  compact = false,
+}: NepaliNoteProps) {
   const style = NOTE_PALETTE[value];
 
   return (
     <div
-      className={`relative rounded border-2 shadow-sm flex items-center justify-between px-2 py-1 select-none overflow-hidden ${className}`}
+      className={`relative rounded-md border-2 shadow-sm flex items-center justify-between px-2.5 py-1 select-none overflow-hidden text-white ${className}`}
       style={{
         backgroundColor: style.bg,
         borderColor: style.border,
-        color: '#1c1512',
       }}
     >
-      {/* Subtle watermark mountain silhouette */}
-      <svg
-        viewBox="0 0 100 40"
-        className="absolute inset-0 w-full h-full opacity-15 pointer-events-none"
-        preserveAspectRatio="none"
+      {/* Left oval security watermark */}
+      <div
+        className="relative z-10 w-5 h-8 rounded-full opacity-75 shrink-0"
+        style={{ backgroundColor: style.oval }}
         aria-hidden="true"
-      >
-        <polygon points="10,40 35,10 60,40" fill={style.accent} />
-        <polygon points="40,40 68,6 95,40" fill={style.accent} />
-      </svg>
+      />
 
-      <div className="relative z-10 flex flex-col leading-none">
+      {/* Center large denomination */}
+      <div className="relative z-10 flex-1 flex flex-col items-center justify-center leading-none">
         {!compact && (
-          <span className="text-[7px] font-bold tracking-tight opacity-80">
+          <span className="self-end text-[8px] font-semibold tracking-tight text-white/90 -mt-0.5 mb-0.5">
             नेपाल राष्ट्र बैंक
           </span>
         )}
-        <span className="text-xs font-extrabold font-mono-tabular" style={{ color: style.border }}>
-          रु. {style.nepaliNum}
+        <span
+          className={`${
+            compact ? 'text-sm' : 'text-lg'
+          } font-extrabold font-mono-tabular tracking-tight drop-shadow-sm`}
+        >
+          {value}
         </span>
-      </div>
-
-      <div className="relative z-10 flex flex-col items-end leading-none">
-        <span className="text-xs font-extrabold font-mono-tabular">
-          Rs.{value}
+        <span className="self-end text-[9px] font-bold text-white/95 leading-none mt-0.5">
+          रु {style.nepaliNum}
         </span>
-        {!compact && (
-          <span className="text-[7px] opacity-70">{style.motif}</span>
-        )}
       </div>
     </div>
   );
