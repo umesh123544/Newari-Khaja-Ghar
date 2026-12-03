@@ -17,7 +17,7 @@ export default defineConfig(() => {
           'favicon-32x32.png',
           'apple-touch-icon.png',
           'icon.svg',
-          'og-share-card.png',
+          'og-share-card.jpg',
         ],
         manifest: {
           id: '/',

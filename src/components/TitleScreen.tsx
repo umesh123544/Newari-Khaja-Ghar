@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { Volume2, VolumeX } from 'lucide-react';
-import { OfflineIndicator, PWAInstallButton } from './PWAInstallButton';
+import { OfflineIndicator, PWAInstallButton, ShareGameButton } from './PWAInstallButton';
 
 interface TitleScreenProps {
   hasSavedGame: boolean;
@@ -58,8 +58,9 @@ export function TitleScreen({
         aria-hidden="true"
       />
 
-      {/* Top right sound & PWA install controls */}
-      <div className="absolute top-6 right-8 z-20 flex items-center gap-3">
+      {/* Top right sound, share & PWA install controls */}
+      <div className="absolute top-6 right-8 z-20 flex flex-wrap items-center justify-end gap-3">
+        <ShareGameButton variant="header" />
         <PWAInstallButton variant="header" />
         <button
           onClick={onToggleMute}

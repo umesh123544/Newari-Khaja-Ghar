@@ -1,9 +1,160 @@
 import { useState } from 'react';
-import { Download, Share, Smartphone, WifiOff, X } from 'lucide-react';
+import { Check, Copy, Download, Share, Share2, Smartphone, WifiOff, X } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
 
 interface PWAInstallButtonProps {
   variant?: 'header' | 'menu';
+}
+
+const SHARED_APP_URL =
+  'https://ais-pre-uphxambgkgpztvw4xosz3f-593734341288.asia-southeast1.run.app/';
+
+function getShareUrl(): string {
+  if (typeof window === 'undefined') return SHARED_APP_URL;
+  const { origin, hostname } = window.location;
+  if (hostname.startsWith('ais-dev-') || hostname === 'localhost' || hostname === '127.0.0.1') {
+    return SHARED_APP_URL;
+  }
+  return origin + '/';
+}
+
+export function ShareGameButton({ variant = 'header' }: PWAInstallButtonProps) {
+  const [openMenu, setOpenMenu] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const shareTitle = 'Newari Khaja Ghar · नेवारी खाजा घर';
+  const shareText =
+    'नेवारी खाजा घर 3D खेल खेल्नुहोस्! बारा, छोइला, योमरी र जुजु धौ बनाएर ग्राहकलाई खुवाउनुहोस्:';
+  const shareUrl = getShareUrl();
+  const whatsappHref = `https://api.whatsapp.com/send?text=${encodeURIComponent(
+    `${shareText}\n${shareUrl}`
+  )}`;
+
+  const handleShareClick = async () => {
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        const res = await fetch('/og-share-card.jpg');
+        if (res.ok) {
+          const blob = await res.blob();
+          const imgFile = new File([blob], 'newari-khaja-ghar.jpg', {
+            type: 'image/jpeg',
+          });
+          if (navigator.canShare?.({ files: [imgFile] })) {
+            await navigator.share({
+              title: shareTitle,
+              text: shareText,
+              url: shareUrl,
+              files: [imgFile],
+            });
+            return;
+          }
+        }
+        await navigator.share({
+          title: shareTitle,
+          text: shareText,
+          url: shareUrl,
+        });
+        return;
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+      }
+    }
+    setOpenMenu((v) => !v);
+  };
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(`${shareText} ${shareUrl}`);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  return (
+    <div className="relative">
+      <button
+        onClick={() => void handleShareClick()}
+        aria-label="Share game on WhatsApp or social apps"
+        className={
+          variant === 'menu'
+            ? 'w-full py-2.5 px-4 rounded-lg bg-[#2c1f19] hover:bg-[#3b2a22] border border-amber-700/50 text-amber-100 font-medium text-sm transition-colors cursor-pointer flex items-center justify-center gap-2'
+            : 'flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#241914]/90 border border-amber-900/50 text-sm font-medium text-amber-100 hover:bg-[#32231c] transition-colors cursor-pointer whitespace-nowrap'
+        }
+      >
+        <Share2 className="w-4 h-4 text-amber-400 shrink-0" />
+        <span>Share · सेयर</span>
+      </button>
+
+      {openMenu && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="share-dialog-title"
+        >
+          <div className="w-full max-w-sm rounded-xl bg-[#1f1612] border border-amber-800/60 text-[#fbf6ee] p-5 shadow-2xl">
+            <div className="flex items-start justify-between gap-3 mb-3">
+              <div>
+                <h3
+                  id="share-dialog-title"
+                  className="font-display text-lg font-bold text-amber-200"
+                >
+                  Share Khaja Ghar · सेयर गर्नुहोस्
+                </h3>
+                <p className="text-xs text-stone-300 mt-0.5">
+                  Send the game link &amp; preview picture on WhatsApp.
+                </p>
+              </div>
+              <button
+                onClick={() => setOpenMenu(false)}
+                aria-label="Close share dialog"
+                className="p-1 rounded-lg text-stone-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <img
+              src="/og-share-card.jpg"
+              alt="Newari Khaja Ghar share preview card"
+              className="w-full h-auto rounded-lg border border-amber-900/50 mb-4"
+            />
+
+            <div className="flex flex-col gap-2">
+              <a
+                href={whatsappHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm transition-colors flex items-center justify-center gap-2"
+              >
+                <Share2 className="w-4 h-4" />
+                <span>WhatsApp मा सेयर गर्नुहोस्</span>
+              </a>
+
+              <button
+                onClick={() => void handleCopy()}
+                className="w-full py-2.5 px-4 rounded-lg bg-[#2c1f19] hover:bg-[#3b2a22] border border-amber-800/50 text-amber-100 font-medium text-sm transition-colors cursor-pointer flex items-center justify-center gap-2"
+              >
+                {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+                <span>{copied ? 'Link Copied!' : 'लिङ्क कपी गर्नुहोस्'}</span>
+              </button>
+
+              <a
+                href="/og-share-card.jpg"
+                download="newari-khaja-ghar.jpg"
+                className="w-full py-2 px-4 rounded-lg text-amber-300/90 hover:text-amber-200 hover:bg-[#2a1d17] text-xs font-medium transition-colors flex items-center justify-center gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Save Preview Image (.jpg)</span>
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) {

@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express, { type Request, type Response } from 'express';
@@ -46,6 +47,7 @@ function setCachedTts(key: string, audioBase64: string) {
 
 async function createServer() {
   const app = express();
+  const httpServer = http.createServer(app);
   app.use(express.json({ limit: '64kb' }));
 
   app.post('/api/tts', async (req: Request, res: Response) => {
@@ -192,6 +194,37 @@ async function createServer() {
     }
   });
 
+  const resolveShareOrigin = (req: Request): string => {
+    const host = req.headers['x-forwarded-host'] || req.headers.host;
+    if (typeof host === 'string' && host.length > 0) {
+      const cleanHost = host.split(',')[0].trim();
+      const isLocal = cleanHost.startsWith('localhost') || cleanHost.startsWith('127.0.0.1');
+      if (!isLocal) {
+        const forwardedProto = req.headers['x-forwarded-proto'];
+        const proto =
+          typeof forwardedProto === 'string' && forwardedProto.length > 0
+            ? forwardedProto.split(',')[0].trim()
+            : 'https';
+        return `${proto}://${cleanHost}`;
+      }
+    }
+    if (process.env.APP_URL) return process.env.APP_URL.replace(/\/+$/, '');
+    return '';
+  };
+
+  const rewriteShareMeta = (html: string, origin: string): string => {
+    if (!origin) return html;
+    return html
+      .replaceAll(
+        'https://ais-pre-uphxambgkgpztvw4xosz3f-593734341288.asia-southeast1.run.app/og-share-card.jpg',
+        `${origin}/og-share-card.jpg`
+      )
+      .replaceAll(
+        'https://ais-pre-uphxambgkgpztvw4xosz3f-593734341288.asia-southeast1.run.app/',
+        `${origin}/`
+      );
+  };
+
   const isProduction =
     process.env.NODE_ENV === 'production' &&
     fs.existsSync(path.resolve(__dirname, 'dist', 'index.html'));
@@ -199,9 +232,27 @@ async function createServer() {
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+        ws: { server: httpServer },
+      },
       appType: 'spa',
     });
+
+    app.get(['/', '/index.html'], async (req: Request, res: Response, next) => {
+      try {
+        const rawHtml = fs.readFileSync(path.resolve(__dirname, 'index.html'), 'utf-8');
+        const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
+        res
+          .status(200)
+          .set({ 'Content-Type': 'text/html' })
+          .send(rewriteShareMeta(transformed, resolveShareOrigin(req)));
+      } catch (err) {
+        next(err);
+      }
+    });
+
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
@@ -209,35 +260,24 @@ async function createServer() {
     const rawIndexHtml = fs.readFileSync(indexHtmlPath, 'utf-8');
 
     const sendResolvedHtml = (req: Request, res: Response) => {
-      const forwardedProto = req.headers['x-forwarded-proto'];
-      const proto =
-        typeof forwardedProto === 'string' && forwardedProto.length > 0
-          ? forwardedProto.split(',')[0].trim()
-          : req.protocol || 'https';
-      const host = req.headers['x-forwarded-host'] || req.headers.host;
-      const origin =
-        process.env.APP_URL ||
-        (typeof host === 'string' && host.length > 0 ? `${proto}://${host}` : '');
-
-      const html = origin
-        ? rawIndexHtml
-            .replaceAll('content="/og-share-card.png"', `content="${origin}/og-share-card.png"`)
-            .replace(
-              '<meta property="og:type" content="website" />',
-              `<meta property="og:type" content="website" />\n    <meta property="og:url" content="${origin}/" />`
-            )
-        : rawIndexHtml;
-
-      res.type('html').send(html);
+      res.type('html').send(rewriteShareMeta(rawIndexHtml, resolveShareOrigin(req)));
     };
 
     app.get(['/', '/index.html'], sendResolvedHtml);
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('og-share-card.jpg') || filePath.endsWith('.png')) {
+            res.setHeader('Cache-Control', 'public, max-age=86400');
+          }
+        },
+      })
+    );
     app.use(sendResolvedHtml);
   }
 
   const port = Number(process.env.PORT) || 3000;
-  app.listen(port, '0.0.0.0', () => {
+  httpServer.listen(port, '0.0.0.0', () => {
     console.log(`Newari Khaja Ghar server listening on http://0.0.0.0:${port}`);
   });
 }
