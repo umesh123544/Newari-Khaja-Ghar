@@ -5,11 +5,13 @@ import {
   makeBanknoteTexture,
   makeBrushedMetalBumpTexture,
   makeContactShadowTexture,
+  makeDesignedPlateTexture,
   makeDhakaTexture,
   makeFabricTexture,
   makeFaceTexture,
   makeFoodTexture,
   makeGarmentTexture,
+  makeGasCylinderLabelTexture,
   makeHammeredMetalBumpTexture,
   makeJarLabelTexture,
   makeLicensePlateTexture,
@@ -50,6 +52,136 @@ function getBrushedBump(maxAniso = 4): THREE.CanvasTexture {
     cachedBrushedBump = makeBrushedMetalBumpTexture(maxAniso);
   }
   return cachedBrushedBump;
+}
+
+const cachedPlateTextures: Partial<
+  Record<'brass_thal' | 'ceramic_mandala' | 'tapari_leaf', THREE.CanvasTexture>
+> = {};
+export function getPlateTexture(
+  variant: 'brass_thal' | 'ceramic_mandala' | 'tapari_leaf',
+  maxAniso = 4
+): THREE.CanvasTexture {
+  if (!cachedPlateTextures[variant]) {
+    cachedPlateTextures[variant] = makeDesignedPlateTexture(variant, maxAniso);
+  }
+  return cachedPlateTextures[variant]!;
+}
+
+export function createSculptedDesignedPlate(
+  variant: 'brass_thal' | 'ceramic_mandala' | 'tapari_leaf',
+  radius = 0.124,
+  depth = 0.024,
+  maxAniso = 4
+): THREE.Group {
+  const g = new THREE.Group();
+  const hammeredBump = getHammeredBump(maxAniso);
+  const innerR = radius * 0.72;
+  const footR = radius * 0.64;
+
+  // Solid 3D Lathe base (foot ring, tapered underside, rolled outer lip)
+  const plateProfile = [
+    new THREE.Vector2(0, 0),
+    new THREE.Vector2(footR, 0),
+    new THREE.Vector2(footR + 0.005, 0.004),
+    new THREE.Vector2(innerR, 0.006),
+    new THREE.Vector2(radius, depth),
+    new THREE.Vector2(radius * 0.96, depth + 0.003),
+    new THREE.Vector2(innerR * 0.96, 0.007),
+    new THREE.Vector2(0, 0.007),
+  ];
+
+  const baseMat =
+    variant === 'brass_thal'
+      ? new THREE.MeshStandardMaterial({
+          color: 0xd97706,
+          roughness: 0.24,
+          metalness: 0.88,
+          bumpMap: hammeredBump,
+          bumpScale: 0.0018,
+        })
+      : variant === 'ceramic_mandala'
+        ? new THREE.MeshPhysicalMaterial({
+            color: 0xfef8ec,
+            roughness: 0.16,
+            clearcoat: 0.85,
+            clearcoatRoughness: 0.12,
+          })
+        : new THREE.MeshStandardMaterial({
+            color: 0x365314,
+            roughness: 0.82,
+            metalness: 0.02,
+          });
+
+  const baseMesh = new THREE.Mesh(
+    new THREE.LatheGeometry(plateProfile, variant === 'tapari_leaf' ? 24 : 32),
+    baseMat
+  );
+  g.add(baseMesh);
+
+  // Radial-UV sculpted eating well + flared decorative rim liner
+  const linerGeo = new THREE.RingGeometry(0.0005, radius * 0.985, 36, 5);
+  const posAttr = linerGeo.attributes.position;
+  for (let i = 0; i < posAttr.count; i++) {
+    const vx = posAttr.getX(i);
+    const vy = posAttr.getY(i);
+    const r = Math.hypot(vx, vy);
+    const t = Math.min(1, r / (radius * 0.985));
+    let lift = 0.0085;
+    if (t > 0.7) {
+      const rimT = (t - 0.7) / 0.3;
+      lift += rimT * (depth - 0.0055);
+      if (variant === 'tapari_leaf') {
+        const angle = Math.atan2(vy, vx);
+        lift += Math.sin(angle * 8) * 0.0024 * rimT;
+      }
+    }
+    posAttr.setZ(i, lift);
+  }
+  linerGeo.rotateX(-Math.PI / 2);
+  linerGeo.computeVertexNormals();
+
+  const tex = getPlateTexture(variant, maxAniso);
+  const linerMat =
+    variant === 'brass_thal'
+      ? new THREE.MeshStandardMaterial({
+          map: tex,
+          roughness: 0.25,
+          metalness: 0.78,
+          bumpMap: hammeredBump,
+          bumpScale: 0.0014,
+        })
+      : variant === 'ceramic_mandala'
+        ? new THREE.MeshPhysicalMaterial({
+            map: tex,
+            roughness: 0.14,
+            clearcoat: 0.9,
+            clearcoatRoughness: 0.1,
+          })
+        : new THREE.MeshStandardMaterial({
+            map: tex,
+            roughness: 0.76,
+            metalness: 0.02,
+          });
+
+  const liner = new THREE.Mesh(linerGeo, linerMat);
+  g.add(liner);
+
+  // Decorative outer rim trim ring (gold on ceramic, bright brass on thal, bamboo rim on tapari)
+  const rimCol =
+    variant === 'tapari_leaf' ? 0xc29b59 : variant === 'ceramic_mandala' ? 0xd97706 : 0xfbbf24;
+  const rimMesh = new THREE.Mesh(
+    new THREE.TorusGeometry(radius * 0.985, variant === 'tapari_leaf' ? 0.003 : 0.0036, 8, 36),
+    new THREE.MeshStandardMaterial({
+      color: rimCol,
+      roughness: variant === 'tapari_leaf' ? 0.75 : 0.2,
+      metalness: variant === 'tapari_leaf' ? 0.05 : 0.9,
+    })
+  );
+  rimMesh.rotation.x = Math.PI / 2;
+  rimMesh.position.y = depth + 0.002;
+  g.add(rimMesh);
+
+  return g;
 }
 
 let cachedContactShadowTex: THREE.CanvasTexture | null = null;
@@ -345,44 +477,140 @@ export function createStoveAndTawa(isSoftwareGl: boolean): StoveRig {
   return { group, flameRing, knob, panGroup, contentsGroup };
 }
 
-export function createGasCylinderMesh(): THREE.Group {
+export function createGasCylinderMesh(maxAniso = 4): THREE.Group {
   const g = new THREE.Group();
-  g.add(createContactShadow(0.22, 0.22, 0.5));
+  g.add(createContactShadow(0.24, 0.24, 0.55));
 
   const redTankMat = new THREE.MeshPhysicalMaterial({
     color: 0xb91c1c,
-    roughness: 0.34,
-    metalness: 0.25,
-    clearcoat: 0.65,
+    roughness: 0.3,
+    metalness: 0.28,
+    clearcoat: 0.7,
+    clearcoatRoughness: 0.2,
   });
+  const darkRedMat = new THREE.MeshStandardMaterial({
+    color: 0x7f1d1d,
+    roughness: 0.42,
+    metalness: 0.35,
+  });
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: 0xd4d4d8,
+    roughness: 0.28,
+    metalness: 0.86,
+  });
+  const brassMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    roughness: 0.2,
+    metalness: 0.92,
+  });
+
+  // Solid base foot-ring + domed LPG cylinder tank
   const tankProfile = [
-    new THREE.Vector2(0, 0),
+    new THREE.Vector2(0.115, 0),
     new THREE.Vector2(0.145, 0),
-    new THREE.Vector2(0.145, 0.045),
-    new THREE.Vector2(0.155, 0.06),
-    new THREE.Vector2(0.155, 0.36),
-    new THREE.Vector2(0.138, 0.42),
-    new THREE.Vector2(0.05, 0.46),
-    new THREE.Vector2(0.03, 0.49),
-    new THREE.Vector2(0, 0.49),
+    new THREE.Vector2(0.145, 0.042),
+    new THREE.Vector2(0.132, 0.046),
+    new THREE.Vector2(0.162, 0.072),
+    new THREE.Vector2(0.162, 0.365),
+    new THREE.Vector2(0.144, 0.415),
+    new THREE.Vector2(0.056, 0.452),
+    new THREE.Vector2(0.032, 0.472),
+    new THREE.Vector2(0, 0.472),
   ];
-  const body = new THREE.Mesh(new THREE.LatheGeometry(tankProfile, 22), redTankMat);
+  const body = new THREE.Mesh(new THREE.LatheGeometry(tankProfile, 28), redTankMat);
   g.add(body);
 
-  // Protective top collar ring & carry handles
-  const collar = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.1, 0.1, 0.095, 16, 1, true),
-    redTankMat
-  );
-  collar.position.y = 0.51;
-  g.add(collar);
+  // Welded center belly seam ring
+  const seam = new THREE.Mesh(new THREE.TorusGeometry(0.163, 0.0042, 8, 28), darkRedMat);
+  seam.rotation.x = Math.PI / 2;
+  seam.position.y = 0.215;
+  g.add(seam);
 
-  const brassReg = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.025, 0.022, 0.05, 12),
-    new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.22, metalness: 0.9 })
+  // Wrapped "नेपाल ग्यास • NEPAL GAS" identification label band
+  const labelTex = makeGasCylinderLabelTexture(maxAniso);
+  const labelBand = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.164, 0.164, 0.112, 28, 1, true),
+    new THREE.MeshStandardMaterial({ map: labelTex, roughness: 0.35, metalness: 0.1 })
   );
-  brassReg.position.y = 0.49;
-  g.add(brassReg);
+  labelBand.position.y = 0.295;
+  labelBand.rotation.y = Math.PI * 0.22;
+  g.add(labelBand);
+
+  // Solid 3-strut sculpted safety guard collar (no single-sided open pipe!)
+  const shroudRingProfile = [
+    new THREE.Vector2(0.088, 0),
+    new THREE.Vector2(0.106, 0),
+    new THREE.Vector2(0.106, 0.026),
+    new THREE.Vector2(0.098, 0.032),
+    new THREE.Vector2(0.088, 0.026),
+    new THREE.Vector2(0.088, 0),
+  ];
+  const topShroudRing = new THREE.Mesh(new THREE.LatheGeometry(shroudRingProfile, 28), redTankMat);
+  topShroudRing.position.y = 0.525;
+  g.add(topShroudRing);
+
+  for (let i = 0; i < 3; i++) {
+    const a = (i * Math.PI * 2) / 3 + 0.4;
+    const strut = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.092, 0.016), redTankMat);
+    strut.position.set(Math.cos(a) * 0.096, 0.492, Math.sin(a) * 0.096);
+    strut.rotation.y = -a + Math.PI / 2;
+    g.add(strut);
+  }
+
+  // Brass tank valve + snap-on LPG regulator + red/black switch + pressure dial
+  const valveStem = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.036, 14), brassMat);
+  valveStem.position.y = 0.486;
+  g.add(valveStem);
+
+  const regBody = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.036, 0.032, 0.034, 18),
+    steelMat
+  );
+  regBody.position.y = 0.518;
+  g.add(regBody);
+
+  const regCap = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.033, 0.036, 0.016, 18),
+    new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.34, metalness: 0.2 })
+  );
+  regCap.position.y = 0.542;
+  g.add(regCap);
+
+  // Rotary ON/OFF regulator lever
+  const lever = new THREE.Mesh(
+    new THREE.BoxGeometry(0.044, 0.01, 0.014),
+    new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.45 })
+  );
+  lever.position.set(0, 0.553, 0.012);
+  lever.rotation.y = 0.42;
+  g.add(lever);
+
+  // Round pressure dial gauge facing front-right
+  const gaugeCase = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.021, 0.012, 16), brassMat);
+  gaugeCase.rotation.x = Math.PI / 2;
+  gaugeCase.position.set(0.024, 0.532, 0.036);
+  g.add(gaugeCase);
+
+  const gaugeFace = new THREE.Mesh(
+    new THREE.CircleGeometry(0.016, 16),
+    new THREE.MeshBasicMaterial({ color: 0xfefce8 })
+  );
+  gaugeFace.position.set(0.024, 0.532, 0.043);
+  g.add(gaugeFace);
+
+  const gaugeNeedle = new THREE.Mesh(
+    new THREE.BoxGeometry(0.0025, 0.012, 0.002),
+    new THREE.MeshBasicMaterial({ color: 0xdc2626 })
+  );
+  gaugeNeedle.position.set(0.026, 0.534, 0.044);
+  gaugeNeedle.rotation.z = -0.45;
+  g.add(gaugeNeedle);
+
+  // Brass hose barb pointing toward the stove (+X)
+  const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.011, 0.038, 10), brassMat);
+  nozzle.rotation.z = Math.PI / 2;
+  nozzle.position.set(0.052, 0.518, 0);
+  g.add(nozzle);
 
   return g;
 }
@@ -729,11 +957,15 @@ export function createIngredientProp(
   return group;
 }
 
-export function createDishMesh(dishId: DishId): THREE.Group {
+export function createDishMesh(dishId: DishId, maxAniso = 4): THREE.Group {
   const g = new THREE.Group();
-  const hammeredBump = getHammeredBump();
+  const hammeredBump = getHammeredBump(maxAniso);
 
   if (dishId === 'aalu_tama' || dishId === 'juju_dhau') {
+    // Small engraved brass coaster plate beneath the terracotta bowl
+    const underPlate = createSculptedDesignedPlate('brass_thal', 0.105, 0.014, maxAniso);
+    g.add(underPlate);
+
     const bowlProfile = [
       new THREE.Vector2(0, 0),
       new THREE.Vector2(0.048, 0),
@@ -746,22 +978,23 @@ export function createDishMesh(dishId: DishId): THREE.Group {
     const bowl = new THREE.Mesh(
       new THREE.LatheGeometry(bowlProfile, 24),
       new THREE.MeshPhysicalMaterial({
-        map: makeTerracottaTexture(dishId === 'juju_dhau' ? '#9a3412' : '#7c2d12'),
+        map: makeTerracottaTexture(dishId === 'juju_dhau' ? '#9a3412' : '#7c2d12', maxAniso),
         roughness: dishId === 'juju_dhau' ? 0.48 : 0.7,
         clearcoat: dishId === 'juju_dhau' ? 0.35 : 0,
       })
     );
+    bowl.position.y = 0.008;
     g.add(bowl);
 
     const contents = new THREE.Mesh(
       new THREE.CylinderGeometry(0.078, 0.076, 0.014, 20),
       new THREE.MeshPhysicalMaterial({
-        map: makeFoodTexture(dishId === 'aalu_tama' ? 'aalu_tama' : 'dhau'),
+        map: makeFoodTexture(dishId === 'aalu_tama' ? 'aalu_tama' : 'dhau', maxAniso),
         roughness: dishId === 'aalu_tama' ? 0.2 : 0.36,
         clearcoat: 0.55,
       })
     );
-    contents.position.y = 0.056;
+    contents.position.y = 0.064;
     g.add(contents);
 
     if (dishId === 'aalu_tama') {
@@ -778,7 +1011,7 @@ export function createDishMesh(dishId: DishId): THREE.Group {
             roughness: 0.62,
           })
         );
-        potato.position.set(px, 0.068, pz);
+        potato.position.set(px, 0.076, pz);
         g.add(potato);
       });
     } else {
@@ -792,7 +1025,7 @@ export function createDishMesh(dishId: DishId): THREE.Group {
           new THREE.MeshStandardMaterial({ color: col, roughness: 0.5 })
         );
         flake.scale.set(1.2, 0.45, 0.9);
-        flake.position.set(gx, 0.066, gz);
+        flake.position.set(gx, 0.074, gz);
         g.add(flake);
       });
     }
@@ -800,6 +1033,9 @@ export function createDishMesh(dishId: DishId): THREE.Group {
   }
 
   if (dishId === 'thwon_aila') {
+    const platter = createSculptedDesignedPlate('brass_thal', 0.128, 0.016, maxAniso);
+    g.add(platter);
+
     const cupProfile = [
       new THREE.Vector2(0, 0),
       new THREE.Vector2(0.028, 0),
@@ -811,18 +1047,18 @@ export function createDishMesh(dishId: DishId): THREE.Group {
     const cup = new THREE.Mesh(
       new THREE.LatheGeometry(cupProfile, 20),
       new THREE.MeshStandardMaterial({
-        map: makeTerracottaTexture('#9a3412'),
+        map: makeTerracottaTexture('#9a3412', maxAniso),
         roughness: 0.72,
       })
     );
-    cup.position.set(-0.036, 0, 0.01);
+    cup.position.set(-0.036, 0.009, 0.01);
     g.add(cup);
 
     const drink = new THREE.Mesh(
       new THREE.CylinderGeometry(0.048, 0.045, 0.01, 16),
       new THREE.MeshPhysicalMaterial({ color: 0xfafaf9, roughness: 0.12, clearcoat: 0.8 })
     );
-    drink.position.set(-0.036, 0.048, 0.01);
+    drink.position.set(-0.036, 0.057, 0.01);
     g.add(drink);
 
     const brassMat = new THREE.MeshStandardMaterial({
@@ -841,37 +1077,46 @@ export function createDishMesh(dishId: DishId): THREE.Group {
       new THREE.Vector2(0.028, 0.125),
     ];
     const anti = new THREE.Mesh(new THREE.LatheGeometry(antiProfile, 18), brassMat);
-    anti.position.set(0.052, 0, -0.012);
+    anti.position.set(0.046, 0.009, -0.012);
     g.add(anti);
 
     const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.008, 0.055, 8), brassMat);
-    spout.position.set(0.084, 0.082, -0.012);
+    spout.position.set(0.078, 0.091, -0.012);
     spout.rotation.z = -0.82;
     g.add(spout);
     return g;
   }
 
-  // Sal-leaf Tapari or Hammered Brass Thali
-  const isBrass = dishId === 'samay_baji' || dishId === 'bara';
-  const plateProfile = [
-    new THREE.Vector2(0, 0),
-    new THREE.Vector2(0.088, 0),
-    new THREE.Vector2(0.122, 0.024),
-    new THREE.Vector2(0.114, 0.027),
-    new THREE.Vector2(0.084, 0.008),
-    new THREE.Vector2(0, 0.008),
-  ];
-  const plate = new THREE.Mesh(
-    new THREE.LatheGeometry(plateProfile, isBrass ? 28 : 16),
-    new THREE.MeshStandardMaterial({
-      color: isBrass ? 0xd97706 : 0x4d7c0f,
-      roughness: isBrass ? 0.22 : 0.76,
-      metalness: isBrass ? 0.88 : 0.04,
-      bumpMap: isBrass ? hammeredBump : undefined,
-      bumpScale: 0.002,
-    })
+  // Ornate Designed Plates:
+  // - chiura_choila: stitched Sal-leaf Tapari inside a slim brass support rim
+  // - samay_baji: engraved Newari brass Thali with inner Sal-leaf liner
+  // - bara / chatamari / yomari: glazed Newari Mandala ceramic plate
+  const plateVariant =
+    dishId === 'chiura_choila'
+      ? 'tapari_leaf'
+      : dishId === 'samay_baji'
+        ? 'brass_thal'
+        : 'ceramic_mandala';
+  const plate = createSculptedDesignedPlate(
+    plateVariant,
+    dishId === 'samay_baji' ? 0.132 : 0.124,
+    0.024,
+    maxAniso
   );
   g.add(plate);
+
+  if (dishId === 'samay_baji') {
+    const innerLeafMat = new THREE.Mesh(
+      new THREE.CircleGeometry(0.076, 24),
+      new THREE.MeshStandardMaterial({
+        map: getPlateTexture('tapari_leaf', maxAniso),
+        roughness: 0.78,
+      })
+    );
+    innerLeafMat.rotation.x = -Math.PI / 2;
+    innerLeafMat.position.y = 0.01;
+    g.add(innerLeafMat);
+  }
 
   if (dishId === 'chiura_choila' || dishId === 'samay_baji') {
     const chiura = new THREE.Mesh(
@@ -1265,11 +1510,11 @@ export function createWashingBucket(): THREE.Group {
   return g;
 }
 
-export function createServingTray(): THREE.Group {
+export function createServingTray(maxAniso = 4): THREE.Group {
   const g = new THREE.Group();
-  g.add(createContactShadow(0.34, 0.18, 0.45));
+  g.add(createContactShadow(0.36, 0.2, 0.45));
 
-  const trayShape = makeRoundedBoxShape(0.62, 0.3, 0.035);
+  const trayShape = makeRoundedBoxShape(0.64, 0.31, 0.036);
   const baseGeo = new THREE.ExtrudeGeometry(trayShape, {
     depth: 0.016,
     bevelEnabled: true,
@@ -1281,10 +1526,10 @@ export function createServingTray(): THREE.Group {
 
   const steelMat = new THREE.MeshStandardMaterial({
     color: 0xe4e4e7,
-    roughness: 0.22,
-    metalness: 0.92,
-    bumpMap: getBrushedBump(),
-    bumpScale: 0.0015,
+    roughness: 0.2,
+    metalness: 0.9,
+    bumpMap: getBrushedBump(maxAniso),
+    bumpScale: 0.0014,
   });
   const base = new THREE.Mesh(baseGeo, steelMat);
   base.position.y = 0.02;
@@ -1292,23 +1537,55 @@ export function createServingTray(): THREE.Group {
 
   const brassMat = new THREE.MeshStandardMaterial({
     color: 0xd97706,
-    roughness: 0.24,
+    roughness: 0.22,
     metalness: 0.88,
+    bumpMap: getHammeredBump(maxAniso),
+    bumpScale: 0.0015,
   });
-  [-0.31, 0.31].forEach((hx) => {
-    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.04, 0.006, 8, 12, Math.PI), brassMat);
+
+  // Engraved brass inner trim border around tray deck
+  const trimShape = makeRoundedBoxShape(0.6, 0.275, 0.028);
+  const holePath = makeRoundedBoxShape(0.576, 0.252, 0.024);
+  trimShape.holes.push(holePath);
+  const trimGeo = new THREE.ExtrudeGeometry(trimShape, { depth: 0.003, bevelEnabled: false });
+  trimGeo.rotateX(Math.PI / 2);
+  const trim = new THREE.Mesh(trimGeo, brassMat);
+  trim.position.y = 0.024;
+  g.add(trim);
+
+  // Carved brass side handles
+  [-0.32, 0.32].forEach((hx) => {
+    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.042, 0.0065, 8, 14, Math.PI), brassMat);
     handle.rotation.z = hx < 0 ? Math.PI / 2 : -Math.PI / 2;
     handle.rotation.x = Math.PI / 2;
     handle.position.set(hx, 0.022, 0);
     g.add(handle);
   });
 
-  const mat = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.115, 0.115, 0.004, 26),
-    new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.4, metalness: 0.45 })
-  );
-  mat.position.y = 0.023;
-  g.add(mat);
+  // 3 inlaid ornamental Newari mandala & brass serving charger mats across the tray
+  [-0.185, 0, 0.185].forEach((cx, idx) => {
+    const chargerTex = getPlateTexture(idx === 1 ? 'brass_thal' : 'ceramic_mandala', maxAniso);
+    const charger = new THREE.Mesh(
+      new THREE.CircleGeometry(0.088, 28),
+      new THREE.MeshPhysicalMaterial({
+        map: chargerTex,
+        roughness: idx === 1 ? 0.26 : 0.18,
+        metalness: idx === 1 ? 0.72 : 0.08,
+        clearcoat: idx === 1 ? 0.25 : 0.75,
+      })
+    );
+    charger.rotation.x = -Math.PI / 2;
+    charger.position.set(cx, 0.0225, 0);
+    g.add(charger);
+
+    const chargerRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.089, 0.003, 6, 28),
+      brassMat
+    );
+    chargerRing.rotation.x = Math.PI / 2;
+    chargerRing.position.set(cx, 0.023, 0);
+    g.add(chargerRing);
+  });
 
   return g;
 }
@@ -1712,7 +1989,7 @@ export function createCustomerMesh(
     const vestMat = new THREE.MeshStandardMaterial({
       map:
         archetypeId === 'pasal_dai'
-          ? makeDhakaTexture(maxAniso)
+          ? makeDhakaTexture(maxAniso, 2, 2)
           : makeGarmentTexture(vestHex, 'wool', maxAniso),
       roughness: 0.78,
     });
@@ -2100,36 +2377,21 @@ export function createCustomerMesh(
       head.add(beanie);
     }
   } else {
+    const wearsTopi = archetypeId === 'pasal_dai' || archetypeId === 'bhaktapur_baje';
     const hair = new THREE.Mesh(
-      new THREE.SphereGeometry(0.145, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.42),
+      new THREE.SphereGeometry(wearsTopi ? 0.136 : 0.145, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.42),
       hairMat
     );
-    hair.position.set(0, 0.042, -0.01);
-    hair.rotation.x = -0.22;
+    hair.position.set(0, wearsTopi ? 0.026 : 0.042, wearsTopi ? -0.026 : -0.01);
+    hair.rotation.x = wearsTopi ? -0.38 : -0.22;
     head.add(hair);
 
-    if (archetypeId === 'pasal_dai') {
-      const dhakaTex = makeDhakaTexture(maxAniso);
-      const topi = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.118, 0.138, 0.098, 18),
-        new THREE.MeshStandardMaterial({ map: dhakaTex, roughness: 0.76 })
-      );
-      topi.scale.set(0.94, 1, 1.12);
-      topi.position.set(0, 0.118, -0.014);
-      topi.rotation.set(-0.14, 0, 0.06);
-      head.add(topi);
-    } else if (archetypeId === 'bhaktapur_baje') {
-      const topi = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.12, 0.14, 0.1, 18),
-        new THREE.MeshStandardMaterial({
-          map: makeFabricTexture('#1c1917', maxAniso),
-          roughness: 0.78,
-        })
-      );
-      topi.scale.set(0.94, 1, 1.12);
-      topi.position.set(0, 0.118, -0.014);
-      topi.rotation.x = -0.12;
-      head.add(topi);
+    if (archetypeId === 'pasal_dai' || archetypeId === 'bhaktapur_baje') {
+      const topiKind = archetypeId === 'pasal_dai' ? 'dhaka' : 'bhadgaaule';
+      const topiGroup = createNepaliTopiMesh(topiKind, maxAniso);
+      topiGroup.position.set(0, 0.104, -0.012);
+      topiGroup.rotation.set(-0.2, 0, topiKind === 'dhaka' ? 0.055 : 0);
+      head.add(topiGroup);
     }
   }
 
@@ -2140,6 +2402,84 @@ export function createCustomerMesh(
   group.add(anchor);
 
   return { group, leftLeg, rightLeg, leftArm, rightArm, head, anchor };
+}
+
+function createNepaliTopiMesh(
+  kind: 'dhaka' | 'bhadgaaule',
+  maxAniso = 4
+): THREE.Group {
+  const topi = new THREE.Group();
+  const isDhaka = kind === 'dhaka';
+
+  const outerMat = new THREE.MeshStandardMaterial({
+    map: isDhaka
+      ? makeDhakaTexture(maxAniso, 2, 1)
+      : makeFabricTexture('#1c1917', maxAniso),
+    roughness: 0.82,
+    side: THREE.DoubleSide,
+  });
+
+  const innerCrownMat = new THREE.MeshStandardMaterial({
+    color: isDhaka ? 0x3b0710 : 0x11100f,
+    roughness: 0.9,
+  });
+
+  // Tailored Nepali Topi wall: elliptical skull fit, side-creased crest & sloped front peak
+  const height = 0.096;
+  const wallGeo = new THREE.CylinderGeometry(1, 1, height, 44, 8, true);
+  const pos = wallGeo.attributes.position;
+
+  const shapePoint = (ux: number, uz: number, t: number) => {
+    const sideFactor = ux * ux;
+    const frontBack = uz;
+    const hemFlare = t < 0.14 ? (1 - t / 0.14) * 0.003 : 0;
+    const topPinch = t > 0.86 ? ((t - 0.86) / 0.14) * 0.004 : 0;
+    const rx = 0.13 * (1 - 0.15 * t - 0.06 * t * sideFactor) + hemFlare - topPinch;
+    const rz = 0.143 * (1 - 0.04 * t) + hemFlare - topPinch;
+    const yOffset =
+      t * (0.017 * frontBack + 0.005 * (frontBack * frontBack - sideFactor));
+    return {
+      x: ux * rx,
+      z: uz * rz,
+      yOffset,
+    };
+  };
+
+  for (let i = 0; i < pos.count; i++) {
+    const ux = pos.getX(i);
+    const y = pos.getY(i);
+    const uz = pos.getZ(i);
+    const t = Math.max(0, Math.min(1, (y + height / 2) / height));
+    const shaped = shapePoint(ux, uz, t);
+    pos.setXYZ(i, shaped.x, y + shaped.yOffset, shaped.z);
+  }
+  wallGeo.computeVertexNormals();
+  const wallMesh = new THREE.Mesh(wallGeo, outerMat);
+  topi.add(wallMesh);
+
+  // Recessed soft-creased fabric crown inside the top rim
+  const crownGeo = new THREE.CircleGeometry(1, 44);
+  crownGeo.rotateX(-Math.PI / 2);
+  const cPos = crownGeo.attributes.position;
+  for (let i = 0; i < cPos.count; i++) {
+    const cx = cPos.getX(i);
+    const cz = cPos.getZ(i);
+    const r = Math.hypot(cx, cz);
+    if (r < 0.0001) {
+      cPos.setY(i, height / 2 - 0.014);
+    } else {
+      const ux = cx / r;
+      const uz = cz / r;
+      const edge = shapePoint(ux, uz, 0.86);
+      const centerDip = -0.012 + (1 - r * r) * 0.004;
+      cPos.setXYZ(i, edge.x * r, height / 2 + edge.yOffset + centerDip, edge.z * r);
+    }
+  }
+  crownGeo.computeVertexNormals();
+  const crownMesh = new THREE.Mesh(crownGeo, innerCrownMat);
+  topi.add(crownMesh);
+
+  return topi;
 }
 
 // ============================================================================

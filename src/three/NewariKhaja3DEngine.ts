@@ -20,6 +20,7 @@ import {
   createKhataBook,
   createMarigoldGarlandMesh,
   createQRStandee,
+  createSculptedDesignedPlate,
   createServingTray,
   createStoveAndTawa,
   createStreetDog,
@@ -56,6 +57,7 @@ export type ClickAction =
   | { type: 'galla' }
   | { type: 'khata' }
   | { type: 'radio' }
+  | { type: 'radio_news' }
   | { type: 'dustbin' }
   | { type: 'bucket' }
   | { type: 'dog' };
@@ -70,6 +72,7 @@ export interface ProjectedPoint {
 export interface EngineSceneSync {
   flameOn: boolean;
   panOnStove: boolean;
+  radioOn?: boolean;
   unlockedDishes: DishId[];
   ownedDecor: DecorId[];
   ownedEquipment: EquipmentId[];
@@ -129,6 +132,7 @@ export class NewariKhaja3DEngine {
   private panOnStove = false;
   private panMoveProgress = 0;
   private gallaRig!: { group: THREE.Group; drawer: THREE.Mesh };
+  private radioDialMat: THREE.MeshStandardMaterial | null = null;
   private menuBoardMesh!: THREE.Mesh;
   private menuBoardTex: THREE.CanvasTexture | null = null;
   private trayGroup!: THREE.Group;
@@ -166,6 +170,13 @@ export class NewariKhaja3DEngine {
     x: number;
     z: number;
     speed: number;
+  }[] = [];
+  private pedestrianPool: {
+    rig: CustomerRig;
+    x: number;
+    z: number;
+    speed: number;
+    stridePhase: number;
   }[] = [];
 
   // Static label anchors
@@ -364,14 +375,21 @@ export class NewariKhaja3DEngine {
       roughness: 0.72,
     });
 
-    // 1. Lower Workbench Counter (deep & wide so all utensils have plenty of spacing)
+    // 1. Lower Workbench Counter (leaves clean left alcove for LPG Gas Cylinder & hose)
     const lowerCounter = new THREE.Mesh(
-      new THREE.BoxGeometry(5.2, 0.88, 1.42),
+      new THREE.BoxGeometry(4.44, 0.88, 1.42),
       woodMat
     );
-    lowerCounter.position.set(0, 0.44, 1.48);
+    lowerCounter.position.set(0.38, 0.44, 1.48);
     lowerCounter.receiveShadow = !this.isSoftwareGl;
     this.scene.add(lowerCounter);
+
+    const shopFloor = new THREE.Mesh(
+      new THREE.BoxGeometry(5.6, 0.08, 2.3),
+      new THREE.MeshStandardMaterial({ color: 0x57534e, roughness: 0.9 })
+    );
+    shopFloor.position.set(0, -0.04, 1.45);
+    this.scene.add(shopFloor);
 
     // 2. Upper Customer Serving Counter + carved front molding
     const upperCounterTop = new THREE.Mesh(
@@ -708,27 +726,33 @@ export class NewariKhaja3DEngine {
     this.registerAnchor('station_0', -1.26, benchY + 0.34, 1.12);
     this.registerAnchor('bhadha_stand', -0.70, benchY + 0.02, 1.32);
 
-    // 2. Second Prep Area (Tapari / Brass Assembly Board with stacked leaf plates)
-    const board = new THREE.Mesh(
-      new THREE.BoxGeometry(0.34, 0.026, 0.28),
-      new THREE.MeshStandardMaterial({ color: 0xd6d3d1, roughness: 0.32, metalness: 0.75 })
+    // 2. Second Prep Area (Carved Teak & Brass Prep Board with stacked Sal-leaf Tapari plates)
+    const boardFrame = new THREE.Mesh(
+      new THREE.BoxGeometry(0.36, 0.022, 0.3),
+      new THREE.MeshStandardMaterial({ color: 0x5c341d, roughness: 0.56 })
     );
-    board.position.set(-0.12, benchY + 0.013, 1.14);
+    boardFrame.position.set(-0.12, benchY + 0.011, 1.14);
+    this.scene.add(boardFrame);
+    const board = new THREE.Mesh(
+      new THREE.BoxGeometry(0.31, 0.008, 0.25),
+      new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.28, metalness: 0.86 })
+    );
+    board.position.set(-0.12, benchY + 0.024, 1.14);
     this.scene.add(board);
+
     this.boardStackGroup = new THREE.Group();
     this.boardStackGroup.position.set(-0.12, benchY, 1.14);
     for (let s = 0; s < 3; s++) {
-      const tapari = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.1, 0.08, 0.014, 16),
-        new THREE.MeshStandardMaterial({ color: 0x4d7c0f, roughness: 0.78 })
-      );
-      tapari.position.y = 0.034 + s * 0.012;
+      const tapari = createSculptedDesignedPlate('tapari_leaf', 0.114, 0.021, this.maxAniso);
+      tapari.position.y = 0.028 + s * 0.013;
+      tapari.rotation.y = s * 0.48;
       this.boardStackGroup.add(tapari);
     }
     this.boardContentsGroup = new THREE.Group();
-    this.boardContentsGroup.position.y = 0.06;
+    this.boardContentsGroup.position.y = 0.068;
     this.boardStackGroup.add(this.boardContentsGroup);
     this.scene.add(this.boardStackGroup);
+    this.registerClickable(boardFrame, { type: 'station', index: 1 });
     this.registerClickable(board, { type: 'station', index: 1 });
     this.registerClickable(this.boardStackGroup, { type: 'station', index: 1 });
     this.registerAnchor('station_1', -0.12, benchY + 0.26, 1.14);
@@ -784,14 +808,35 @@ export class NewariKhaja3DEngine {
       this.registerAnchor(`ing_${ing.id}`, ix, benchY, iz + 0.09);
     });
 
-    // Red Nepal Gas LPG Cylinder beside stove counter
-    const cylinder = createGasCylinderMesh();
-    cylinder.position.set(-1.95, 0.42, 0.96);
+    // Red Nepal Gas LPG Cylinder on raised alcove stand beside stove + orange LPG supply hose
+    const cylStand = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.185, 0.195, 0.52, 20),
+      new THREE.MeshStandardMaterial({ color: 0x3f2e21, roughness: 0.78 })
+    );
+    cylStand.position.set(-2.06, 0.26, 1.12);
+    this.enableShadows(cylStand);
+    this.scene.add(cylStand);
+
+    const cylinder = createGasCylinderMesh(this.maxAniso);
+    cylinder.position.set(-2.06, 0.52, 1.12);
     this.enableShadows(cylinder);
     this.scene.add(cylinder);
 
+    const hoseCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-1.99, 1.038, 1.12),
+      new THREE.Vector3(-1.84, 0.965, 1.03),
+      new THREE.Vector3(-1.62, 0.912, 0.99),
+      new THREE.Vector3(-1.42, 0.915, 1.08),
+    ]);
+    const gasHose = new THREE.Mesh(
+      new THREE.TubeGeometry(hoseCurve, 20, 0.0085, 8, false),
+      new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.45, metalness: 0.08 })
+    );
+    this.enableShadows(gasHose);
+    this.scene.add(gasHose);
+
     // 4. Right-Center Ready Serving Plate / Tray
-    this.trayGroup = createServingTray();
+    this.trayGroup = createServingTray(this.maxAniso);
     this.trayGroup.position.set(0.88, benchY, 1.72);
     this.enableShadows(this.trayGroup);
     this.scene.add(this.trayGroup);
@@ -818,6 +863,15 @@ export class NewariKhaja3DEngine {
     const radio = createVintageRadio();
     radio.position.set(1.52, benchY, 1.14);
     radio.rotation.y = -0.25;
+    radio.traverse((child) => {
+      if (
+        child instanceof THREE.Mesh &&
+        child.material instanceof THREE.MeshStandardMaterial &&
+        child.material.emissive.getHex() === 0xfde68a
+      ) {
+        this.radioDialMat = child.material;
+      }
+    });
     this.enableShadows(radio);
     this.scene.add(radio);
     this.registerClickable(radio, { type: 'radio' });
@@ -950,10 +1004,46 @@ export class NewariKhaja3DEngine {
     this.enableShadows(motorbike);
     this.scene.add(motorbike);
     this.trafficPool.push({ group: motorbike, x: 3.5, z: -3.55, speed: -2.55 });
+
+    // Background sidewalk pedestrians strolling past the opposite shops
+    const walkerSpecs: {
+      archetype: CustomerArchetypeId;
+      x: number;
+      z: number;
+      speed: number;
+      scale: number;
+      phase: number;
+    }[] = [
+      { archetype: 'college_didi', x: -3.2, z: -6.42, speed: 1.08, scale: 0.96, phase: 0.4 },
+      { archetype: 'pasal_dai', x: 1.8, z: -6.88, speed: -0.98, scale: 1.0, phase: 1.9 },
+      { archetype: 'office_kanchha', x: -8.4, z: -6.46, speed: 1.24, scale: 1.01, phase: 3.1 },
+      { archetype: 'mountain_trekker', x: 6.4, z: -6.92, speed: -1.14, scale: 0.97, phase: 4.5 },
+      { archetype: 'local_sahuji', x: 10.6, z: -6.48, speed: -0.92, scale: 1.02, phase: 2.3 },
+    ];
+
+    for (const spec of walkerSpecs) {
+      const rig = createCustomerMesh(spec.archetype, this.maxAniso);
+      rig.group.position.set(spec.x, 0.11, spec.z);
+      rig.group.rotation.y = spec.speed >= 0 ? Math.PI / 2 : -Math.PI / 2;
+      rig.group.scale.setScalar(spec.scale);
+      this.enableShadows(rig.group);
+      this.scene.add(rig.group);
+      this.pedestrianPool.push({
+        rig,
+        x: spec.x,
+        z: spec.z,
+        speed: spec.speed,
+        stridePhase: spec.phase,
+      });
+    }
   }
 
   public syncState(data: EngineSceneSync) {
     this.latestSync = data;
+
+    if (this.radioDialMat) {
+      this.radioDialMat.emissiveIntensity = data.radioOn === false ? 0.06 : 0.75;
+    }
 
     // 1. Update Stove Flame, Bhadha Position & Extra Stoves
     this.stoveRig.flameRing.visible = data.flameOn;
@@ -1052,7 +1142,7 @@ export class NewariKhaja3DEngine {
     data.readyTray.forEach((plate, idx) => {
       let mesh = this.readyPlateMeshes.get(plate.id);
       if (!mesh) {
-        mesh = createDishMesh(plate.dishId);
+        mesh = createDishMesh(plate.dishId, this.maxAniso);
         mesh.scale.setScalar(1.22);
         this.registerClickable(mesh, { type: 'ready_plate', plateId: plate.id });
         this.trayGroup.add(mesh);
@@ -1158,7 +1248,7 @@ export class NewariKhaja3DEngine {
         c.orders
           .filter((o) => o.served)
           .forEach((o, i) => {
-            const dish3d = createDishMesh(o.dishId);
+            const dish3d = createDishMesh(o.dishId, this.maxAniso);
             dish3d.position.set(targetX - 0.16 + i * 0.22, 1.168, 0.52);
             entry!.counterDishGroup.add(dish3d);
           });
@@ -1374,6 +1464,24 @@ export class NewariKhaja3DEngine {
       }
       if (this.dogRig) {
         this.updateDogBehavior(dt);
+      }
+
+      // Animate background sidewalk pedestrians
+      for (let i = 0; i < this.pedestrianPool.length; i++) {
+        const p = this.pedestrianPool[i];
+        p.x += p.speed * dt;
+        if (p.speed > 0 && p.x > 12) p.x = -12;
+        if (p.speed < 0 && p.x < -12) p.x = 12;
+
+        p.stridePhase += Math.abs(p.speed) * dt * 6.2;
+        const swing = Math.sin(p.stridePhase) * 0.52;
+        p.rig.group.position.x = p.x;
+        p.rig.group.position.y = 0.11 + Math.abs(Math.sin(p.stridePhase)) * 0.014;
+        p.rig.leftLeg.rotation.x = swing;
+        p.rig.rightLeg.rotation.x = -swing;
+        p.rig.leftArm.rotation.x = -swing * 0.72;
+        p.rig.rightArm.rotation.x = swing * 0.72;
+        p.rig.head.rotation.y = Math.sin(this.elapsed * 1.1 + i * 1.4) * 0.12;
       }
 
       // Flame pulse + cooking steam wisps

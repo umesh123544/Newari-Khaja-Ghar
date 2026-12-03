@@ -1,0 +1,223 @@
+import 'dotenv/config';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import express, { type Request, type Response } from 'express';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const ALLOWED_VOICES = new Set(['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr']);
+const MAX_CACHE_ENTRIES = 120;
+const ttsCache = new Map<string, string>();
+
+const geminiApiKey = process.env.GEMINI_API_KEY;
+const ai = geminiApiKey
+  ? new GoogleGenAI({
+      apiKey: geminiApiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    })
+  : null;
+
+const ttsAi = geminiApiKey
+  ? new GoogleGenAI({
+      apiKey: geminiApiKey,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    })
+  : null;
+
+function setCachedTts(key: string, audioBase64: string) {
+  if (ttsCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = ttsCache.keys().next().value;
+    if (oldestKey) ttsCache.delete(oldestKey);
+  }
+  ttsCache.set(key, audioBase64);
+}
+
+async function createServer() {
+  const app = express();
+  app.use(express.json({ limit: '64kb' }));
+
+  app.post('/api/tts', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as {
+      text?: unknown;
+      voiceName?: unknown;
+      style?: unknown;
+    };
+
+    const rawText = typeof body.text === 'string' ? body.text.trim() : '';
+    if (!rawText || rawText.length > 360) {
+      res.status(400).json({ error: 'Invalid text for speech synthesis.' });
+      return;
+    }
+
+    const requestedVoice = typeof body.voiceName === 'string' ? body.voiceName : 'Charon';
+    const voiceName = ALLOWED_VOICES.has(requestedVoice) ? requestedVoice : 'Charon';
+    const style =
+      typeof body.style === 'string' && body.style.trim().length > 0
+        ? body.style.trim().slice(0, 180)
+        : 'Warm, natural Nepali street eatery voice with clear Kathmandu pronunciation.';
+
+    const cacheKey = `${voiceName}::${style}::${rawText}`;
+    const cached = ttsCache.get(cacheKey);
+    if (cached) {
+      res.json({ audioBase64: cached, mimeType: 'audio/wav', cached: true });
+      return;
+    }
+
+    if (!process.env.GEMINI_API_KEY || !ttsAi) {
+      res.status(503).json({
+        error: 'GEMINI_API_KEY is not configured. Check Settings > Secrets.',
+      });
+      return;
+    }
+
+    try {
+      const response = await ttsAi.models.generateContent({
+        model: 'gemini-3.8-flash-lite-tts',
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: rawText,
+                speechMetadata: {
+                  style,
+                },
+              },
+            ],
+          },
+        ],
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName },
+            },
+          },
+        },
+      });
+
+      const base64Audio =
+        response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+
+      if (!base64Audio) {
+        res.status(502).json({ error: 'TTS model returned empty audio.' });
+        return;
+      }
+
+      setCachedTts(cacheKey, base64Audio);
+      res.json({ audioBase64: base64Audio, mimeType: 'audio/wav', cached: false });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Failed to generate AI voice audio.';
+      const status =
+        message.includes('429') || message.includes('RESOURCE_EXHAUSTED')
+          ? 429
+          : message.includes('403') || message.includes('PERMISSION_DENIED')
+          ? 403
+          : 500;
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.post('/api/radio-news', async (req: Request, res: Response) => {
+    if (!process.env.GEMINI_API_KEY || !ai) {
+      res.status(503).json({
+        error: 'GEMINI_API_KEY is not configured. Check Settings > Secrets.',
+      });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      day?: unknown;
+      shopLevel?: unknown;
+      topicSeed?: unknown;
+    };
+    const day = typeof body.day === 'number' ? body.day : 1;
+    const shopLevel = typeof body.shopLevel === 'number' ? body.shopLevel : 1;
+    const topicSeed =
+      typeof body.topicSeed === 'number' ? body.topicSeed : Math.floor(Math.random() * 100);
+
+    try {
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents:
+          `Generate 1 short, authentic Nepali Radio Nepal Samachar bulletin (max 190 characters in Devanagari) suitable for listening at a Kathmandu Newari Khaja Ghar on Day ${day}, Shop Level ${shopLevel}. Topic variation #${topicSeed}: pick one varied local angle such as Kathmandu Valley weather, Ason/Indrachowk bazaar rush, Sajha bus/road traffic, Bhaktapur Juju Dhau demand, or growing craze for fresh Newari Yomari/Choila/Bara. Start naturally with "रेडियो समाचार:" and end cleanly. Return JSON with "nepali" (Devanagari) and "roman" (concise Roman Nepali translation).`,
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              nepali: { type: Type.STRING },
+              roman: { type: Type.STRING },
+            },
+            required: ['nepali', 'roman'],
+          },
+        },
+      });
+
+      const raw = (response.text ?? '{}').trim();
+      const parsed = JSON.parse(raw) as { nepali?: string; roman?: string };
+      if (!parsed.nepali || !parsed.roman) {
+        res.status(502).json({ error: 'Radio news model returned incomplete bulletin.' });
+        return;
+      }
+
+      res.json({
+        nepali: parsed.nepali.trim().slice(0, 240),
+        roman: parsed.roman.trim().slice(0, 240),
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Failed to generate radio news bulletin.';
+      const status =
+        message.includes('429') || message.includes('RESOURCE_EXHAUSTED')
+          ? 429
+          : message.includes('403') || message.includes('PERMISSION_DENIED')
+          ? 403
+          : 500;
+      res.status(status).json({ error: message });
+    }
+  });
+
+  const isProduction =
+    process.env.NODE_ENV === 'production' &&
+    fs.existsSync(path.resolve(__dirname, 'dist', 'index.html'));
+
+  if (!isProduction) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.use((_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  const port = Number(process.env.PORT) || 3000;
+  app.listen(port, '0.0.0.0', () => {
+    console.log(`Newari Khaja Ghar server listening on http://0.0.0.0:${port}`);
+  });
+}
+
+createServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});

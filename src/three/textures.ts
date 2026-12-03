@@ -1060,34 +1060,182 @@ export function makeRoadTexture(maxAniso = 4): THREE.CanvasTexture {
   return tex;
 }
 
-export function makeDhakaTexture(maxAniso = 4): THREE.CanvasTexture {
+export function makeDhakaTexture(
+  maxAniso = 4,
+  repeatX = 2,
+  repeatY = 1
+): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 64;
+  canvas.width = 512;
+  canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#991b1b';
-  ctx.fillRect(0, 0, 128, 64);
+  // Rich crimson-maroon woven cotton base
+  ctx.fillStyle = '#8b141a';
+  ctx.fillRect(0, 0, 512, 256);
 
-  ctx.fillStyle = '#450a0a';
-  ctx.fillRect(0, 0, 128, 6);
-  ctx.fillRect(0, 58, 128, 6);
+  // Subtle horizontal & vertical handloom cotton thread slub texture
+  for (let y = 0; y < 256; y += 2) {
+    ctx.fillStyle = y % 4 === 0 ? 'rgba(69, 10, 10, 0.24)' : 'rgba(254, 226, 226, 0.06)';
+    ctx.fillRect(0, y, 512, 1);
+  }
+  for (let x = 0; x < 512; x += 3) {
+    ctx.fillStyle = x % 6 === 0 ? 'rgba(0, 0, 0, 0.12)' : 'rgba(255, 255, 255, 0.04)';
+    ctx.fillRect(x, 0, 1, 256);
+  }
 
-  const colors = ['#facc15', '#f8fafc', '#15803d', '#0f172a'];
-  for (let x = 0; x < 128; x += 16) {
-    ctx.fillStyle = colors[(x / 16) % colors.length];
+  // Top & Bottom traditional woven Patti border bands
+  const drawBorderBand = (yTop: number) => {
+    ctx.fillStyle = '#2b060a';
+    ctx.fillRect(0, yTop, 512, 30);
+
+    ctx.fillStyle = '#eab308';
+    ctx.fillRect(0, yTop + 4, 512, 3);
+    ctx.fillRect(0, yTop + 23, 512, 3);
+
+    // Fine ivory & green micro-sawtooth teeth along border
+    for (let x = 0; x < 512; x += 16) {
+      ctx.fillStyle = '#fef3c7';
+      ctx.beginPath();
+      ctx.moveTo(x, yTop + 15);
+      ctx.lineTo(x + 8, yTop + 8);
+      ctx.lineTo(x + 16, yTop + 15);
+      ctx.lineTo(x + 8, yTop + 22);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#15803d';
+      ctx.fillRect(x + 6, yTop + 13, 4, 4);
+    }
+  };
+
+  drawBorderBand(0);
+  drawBorderBand(226);
+
+  // 8 intricate Palpali Dhaka stepped geometric medallions across 512px (64px per motif)
+  const accentColors = ['#eab308', '#15803d', '#fef3c7', '#0284c7'];
+  const cellW = 64;
+  const cy = 128;
+
+  for (let i = 0; i < 8; i++) {
+    const cx = i * cellW + cellW / 2;
+    const primary = accentColors[i % accentColors.length];
+    const secondary = accentColors[(i + 2) % accentColors.length];
+
+    // Subtle diagonal X-lattice threads connecting neighboring motifs
+    ctx.strokeStyle = 'rgba(254, 243, 199, 0.45)';
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(x + 8, 8);
-    ctx.lineTo(x + 15, 32);
-    ctx.lineTo(x + 8, 56);
-    ctx.lineTo(x + 1, 32);
+    ctx.moveTo(cx - 32, 38);
+    ctx.lineTo(cx + 32, 218);
+    ctx.moveTo(cx + 32, 38);
+    ctx.lineTo(cx - 32, 218);
+    ctx.stroke();
+
+    // Outer charcoal outline diamond
+    ctx.fillStyle = '#18181b';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 76);
+    ctx.lineTo(cx + 28, cy);
+    ctx.lineTo(cx, cy + 76);
+    ctx.lineTo(cx - 28, cy);
     ctx.closePath();
     ctx.fill();
 
+    // Ivory stepped frame diamond
+    ctx.fillStyle = '#fef3c7';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 68);
+    ctx.lineTo(cx + 24, cy);
+    ctx.lineTo(cx, cy + 68);
+    ctx.lineTo(cx - 24, cy);
+    ctx.closePath();
+    ctx.fill();
+
+    // Vibrant colored middle diamond
+    ctx.fillStyle = primary;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 52);
+    ctx.lineTo(cx + 18, cy);
+    ctx.lineTo(cx, cy + 52);
+    ctx.lineTo(cx - 18, cy);
+    ctx.closePath();
+    ctx.fill();
+
+    // Inner dark & secondary accent core
     ctx.fillStyle = '#18181b';
     ctx.beginPath();
-    ctx.arc(x + 8, 32, 2.2, 0, Math.PI * 2);
+    ctx.moveTo(cx, cy - 30);
+    ctx.lineTo(cx + 10, cy);
+    ctx.lineTo(cx, cy + 30);
+    ctx.lineTo(cx - 10, cy);
+    ctx.closePath();
     ctx.fill();
+
+    ctx.fillStyle = secondary;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 16);
+    ctx.lineTo(cx + 5, cy);
+    ctx.lineTo(cx, cy + 16);
+    ctx.lineTo(cx - 5, cy);
+    ctx.closePath();
+    ctx.fill();
+
+    // Small crisp gold/white side chevrons between medallions
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(cx - 30, cy - 3, 5, 6);
+    ctx.fillRect(cx + 25, cy - 3, 5, 6);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+export function makeGasCylinderLabelTexture(maxAniso = 4): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#b91c1c';
+  ctx.fillRect(0, 0, 512, 128);
+
+  // Cream/white commercial LPG identification band
+  ctx.fillStyle = '#fef9c3';
+  ctx.fillRect(0, 20, 512, 88);
+
+  ctx.fillStyle = '#dc2626';
+  ctx.fillRect(0, 20, 512, 7);
+  ctx.fillRect(0, 101, 512, 7);
+
+  for (let i = 0; i < 2; i++) {
+    const ox = i * 256;
+    // Flame badge
+    ctx.fillStyle = '#b91c1c';
+    ctx.beginPath();
+    ctx.arc(ox + 42, 64, 21, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.moveTo(ox + 42, 46);
+    ctx.quadraticCurveTo(ox + 56, 62, ox + 42, 78);
+    ctx.quadraticCurveTo(ox + 28, 62, ox + 42, 46);
+    ctx.fill();
+
+    ctx.fillStyle = '#991b1b';
+    ctx.font = 'bold 26px "Noto Sans Devanagari", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('नेपाल ग्यास', ox + 72, 54);
+
+    ctx.fillStyle = '#1f2937';
+    ctx.font = 'bold 14px sans-serif';
+    ctx.fillText('NEPAL GAS • LPG 14.2 kg', ox + 72, 82);
   }
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -1096,3 +1244,305 @@ export function makeDhakaTexture(maxAniso = 4): THREE.CanvasTexture {
   tex.anisotropy = maxAniso;
   return tex;
 }
+
+export function makeDesignedPlateTexture(
+  variant: 'brass_thal' | 'ceramic_mandala' | 'tapari_leaf',
+  maxAniso = 4
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  const cx = 256;
+  const cy = 256;
+  const rand = seededRand(variant.length * 73 + 19);
+
+  if (variant === 'brass_thal') {
+    const bgGrad = ctx.createRadialGradient(cx - 24, cy - 24, 18, cx, cy, 256);
+    bgGrad.addColorStop(0, '#fde68a');
+    bgGrad.addColorStop(0.55, '#d97706');
+    bgGrad.addColorStop(0.84, '#b45309');
+    bgGrad.addColorStop(0.95, '#f59e0b');
+    bgGrad.addColorStop(1, '#78350f');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, 512, 512);
+
+    // Subtle concentric lathe-turned metal sheen rings
+    for (let r = 24; r < 252; r += 5) {
+      ctx.strokeStyle = r % 10 === 0 ? 'rgba(255,248,220,0.16)' : 'rgba(69,26,3,0.12)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Outer beaded rim
+    for (let i = 0; i < 48; i++) {
+      const a = (i / 48) * Math.PI * 2;
+      const bx = cx + Math.cos(a) * 242;
+      const by = cy + Math.sin(a) * 242;
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(bx, by, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#78350f';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    // Engraved lotus-petal Newari border ring (r = 186..230)
+    ctx.strokeStyle = '#451a03';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 232, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy, 184, 0, Math.PI * 2);
+    ctx.stroke();
+
+    const petalCount = 20;
+    for (let i = 0; i < petalCount; i++) {
+      const a = (i / petalCount) * Math.PI * 2;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(a);
+
+      ctx.fillStyle = i % 2 === 0 ? '#991b1b' : '#14532d';
+      ctx.beginPath();
+      ctx.moveTo(0, -186);
+      ctx.quadraticCurveTo(16, -206, 0, -228);
+      ctx.quadraticCurveTo(-16, -206, 0, -186);
+      ctx.fill();
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(0, -206, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Inner double filigree band & central 8-petal Ashtamangala mandala
+    ctx.strokeStyle = '#78350f';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 174, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy, 94, 0, Math.PI * 2);
+    ctx.stroke();
+
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(a);
+      ctx.fillStyle = 'rgba(120, 53, 15, 0.22)';
+      ctx.strokeStyle = '#78350f';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, -18);
+      ctx.quadraticCurveTo(22, -52, 0, -86);
+      ctx.quadraticCurveTo(-22, -52, 0, -18);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.fillStyle = '#b45309';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#fef08a';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+  } else if (variant === 'ceramic_mandala') {
+    const bgGrad = ctx.createRadialGradient(cx, cy, 20, cx, cy, 256);
+    bgGrad.addColorStop(0, '#fffdf7');
+    bgGrad.addColorStop(0.7, '#fef8eb');
+    bgGrad.addColorStop(0.88, '#f5ebd6');
+    bgGrad.addColorStop(1, '#e7d7b8');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, 512, 512);
+
+    // Outer scalloped cobalt & gold trim
+    ctx.strokeStyle = '#d97706';
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 248, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#1e3a8a';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 236, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Ornate Newari floral-vine & diamond lattice border (r = 174..232)
+    ctx.fillStyle = '#fef3c7';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 232, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 174, 0, Math.PI * 2, true);
+    ctx.fill();
+
+    const motifs = 16;
+    for (let i = 0; i < motifs; i++) {
+      const a = (i / motifs) * Math.PI * 2;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(a);
+
+      // Leaf vine arcs
+      ctx.strokeStyle = '#15803d';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(-22, -203);
+      ctx.quadraticCurveTo(0, -186, 22, -203);
+      ctx.stroke();
+
+      // Crimson & cobalt lotus medallion
+      ctx.fillStyle = i % 2 === 0 ? '#b91c1c' : '#1d4ed8';
+      ctx.beginPath();
+      ctx.moveTo(0, -182);
+      ctx.quadraticCurveTo(13, -202, 0, -224);
+      ctx.quadraticCurveTo(-13, -202, 0, -182);
+      ctx.fill();
+
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.arc(0, -203, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Gold diamond separator
+      ctx.fillStyle = '#b45309';
+      ctx.save();
+      ctx.translate(21, -203);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillRect(-4, -4, 8, 8);
+      ctx.restore();
+
+      ctx.restore();
+    }
+
+    // Inner border rings
+    ctx.strokeStyle = '#b91c1c';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 174, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = '#d97706';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 166, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Subtle delicate lotus rosette in plate center
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(a);
+      ctx.strokeStyle = 'rgba(30, 58, 138, 0.35)';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(0, -16);
+      ctx.quadraticCurveTo(14, -46, 0, -76);
+      ctx.quadraticCurveTo(-14, -46, 0, -16);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.strokeStyle = 'rgba(217, 119, 6, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 20, 0, Math.PI * 2);
+    ctx.stroke();
+  } else {
+    // Stitched Sal-leaf Tapari (टपरी)
+    ctx.fillStyle = '#365314';
+    ctx.fillRect(0, 0, 512, 512);
+
+    const leafCount = 8;
+    const leafColors = ['#4d7c0f', '#3f6212', '#5b8c15', '#446d0d'];
+    for (let i = 0; i < leafCount; i++) {
+      const a = (i / leafCount) * Math.PI * 2;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(a);
+
+      // Broad Sal leaf silhouette
+      ctx.fillStyle = leafColors[i % leafColors.length];
+      ctx.strokeStyle = '#1a2e05';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(0, -12);
+      ctx.bezierCurveTo(78, -68, 92, -182, 0, -244);
+      ctx.bezierCurveTo(-92, -182, -78, -68, 0, -12);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Central leaf midrib & natural curved veins
+      ctx.strokeStyle = '#a3e635';
+      ctx.globalAlpha = 0.48;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(0, -18);
+      ctx.lineTo(0, -236);
+      ctx.stroke();
+
+      ctx.lineWidth = 1.4;
+      for (let v = 48; v <= 204; v += 24) {
+        const span = Math.sin(((v - 20) / 220) * Math.PI) * 56;
+        ctx.beginPath();
+        ctx.moveTo(0, -v);
+        ctx.quadraticCurveTo(span * 0.5, -v - 8, span, -v - 18);
+        ctx.moveTo(0, -v);
+        ctx.quadraticCurveTo(-span * 0.5, -v - 8, -span, -v - 18);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      ctx.restore();
+    }
+
+    // Center Sal leaf base disc
+    ctx.fillStyle = '#4d7c0f';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 54, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#1a2e05';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // Subtle organic leaf speckles
+    for (let i = 0; i < 450; i++) {
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(190,242,100,0.08)' : 'rgba(20,40,5,0.12)';
+      ctx.fillRect(rand() * 512, rand() * 512, 2, 2);
+    }
+
+    // Authentic golden bamboo "sinka" stitch pins joining adjacent leaves
+    for (let i = 0; i < leafCount; i++) {
+      const seamAngle = ((i + 0.5) / leafCount) * Math.PI * 2;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(seamAngle);
+
+      for (const rPin of [158, 194]) {
+        ctx.fillStyle = '#d9b978';
+        ctx.strokeStyle = '#78350f';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.roundRect(-13, -rPin - 2.5, 26, 5, 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+

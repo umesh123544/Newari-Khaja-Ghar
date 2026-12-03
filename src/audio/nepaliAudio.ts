@@ -6,6 +6,56 @@ export interface NepaliSubtitleEvent {
 }
 
 type SubtitleListener = (event: NepaliSubtitleEvent) => void;
+type VoiceStatusListener = (errorMsg: string | null) => void;
+
+interface SpeakerVoiceProfile {
+  voiceName: 'Puck' | 'Charon' | 'Kore' | 'Fenrir' | 'Zephyr';
+  style: string;
+}
+
+function getSpeakerProfile(speaker: string): SpeakerVoiceProfile {
+  const s = speaker.toLowerCase();
+  if (s.includes('radio')) {
+    return {
+      voiceName: 'Kore',
+      style:
+        'Crisp, authoritative yet warm classic Nepali radio news anchor delivering Samachar clearly and naturally.',
+    };
+  }
+  if (s.includes('kaji')) {
+    return {
+      voiceName: 'Charon',
+      style:
+        'Warm, cheerful middle-aged Nepali shopkeeper speaking natural Kathmandu Nepali with welcoming hospitality.',
+    };
+  }
+  if (s.includes('srijana') || s.includes('maya')) {
+    return {
+      voiceName: 'Kore',
+      style:
+        'Friendly young Nepali woman speaking natural Kathmandu Nepali warmly at a local khaja shop.',
+    };
+  }
+  if (s.includes('baje')) {
+    return {
+      voiceName: 'Fenrir',
+      style:
+        'Kind, gentle elderly Nepali grandfather speaking naturally and warmly in Nepali.',
+    };
+  }
+  if (s.includes('sahuji')) {
+    return {
+      voiceName: 'Fenrir',
+      style:
+        'Polite, confident Nepali merchant speaking natural conversational Nepali.',
+    };
+  }
+  return {
+    voiceName: 'Puck',
+    style:
+      'Friendly everyday Nepali customer speaking natural Kathmandu Nepali at a lively street food counter.',
+  };
+}
 
 class NepaliAudioEngine {
   private ctx: AudioContext | null = null;
@@ -15,7 +65,19 @@ class NepaliAudioEngine {
   private musicTimer: number | null = null;
   private lastSpeechAt = 0;
   private subtitleId = 0;
+  private speechSeq = 0;
   private listeners = new Set<SubtitleListener>();
+  private voiceErrorListeners = new Set<VoiceStatusListener>();
+
+  // Gemini Natural AI TTS playback & cache
+  private ttsCache = new Map<string, string>();
+  private ttsInFlight = new Map<string, Promise<string | null>>();
+  private activeAudioEl: HTMLAudioElement | null = null;
+
+  // Continuous natural frying oil sizzle nodes
+  private sizzleActive = false;
+  private sizzleSource: AudioBufferSourceNode | null = null;
+  private sizzleGain: GainNode | null = null;
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -41,11 +103,12 @@ class NepaliAudioEngine {
   public setMuted(sfxMuted: boolean, voiceMuted: boolean) {
     this.sfxMuted = sfxMuted;
     this.voiceMuted = voiceMuted;
-    if (sfxMuted && this.musicPlaying) {
-      this.stopFolkMusic();
+    if (sfxMuted) {
+      if (this.musicPlaying) this.stopFolkMusic();
+      this.setCookingSizzle(false);
     }
-    if (voiceMuted && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
+    if (voiceMuted) {
+      this.stopActiveVoice();
     }
   }
 
@@ -64,6 +127,17 @@ class NepaliAudioEngine {
     };
   }
 
+  public subscribeVoiceError(fn: VoiceStatusListener): () => void {
+    this.voiceErrorListeners.add(fn);
+    return () => {
+      this.voiceErrorListeners.delete(fn);
+    };
+  }
+
+  private notifyVoiceError(msg: string | null) {
+    this.voiceErrorListeners.forEach((fn) => fn(msg));
+  }
+
   private emitSubtitle(speaker: string, nepali: string, roman: string) {
     const evt: NepaliSubtitleEvent = {
       id: ++this.subtitleId,
@@ -72,6 +146,87 @@ class NepaliAudioEngine {
       roman,
     };
     this.listeners.forEach((fn) => fn(evt));
+  }
+
+  private stopActiveVoice() {
+    if (this.activeAudioEl) {
+      try {
+        this.activeAudioEl.pause();
+        this.activeAudioEl.src = '';
+      } catch {
+        // ignore
+      }
+      this.activeAudioEl = null;
+    }
+  }
+
+  private async fetchGeminiTts(
+    text: string,
+    profile: SpeakerVoiceProfile
+  ): Promise<string | null> {
+    const cacheKey = `${profile.voiceName}::${text}`;
+    const existing = this.ttsCache.get(cacheKey);
+    if (existing) return existing;
+
+    const inflight = this.ttsInFlight.get(cacheKey);
+    if (inflight) return inflight;
+
+    const task = (async () => {
+      try {
+        const res = await fetch('/api/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text,
+            voiceName: profile.voiceName,
+            style: profile.style,
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          audioBase64?: string;
+          error?: string;
+        };
+        if (!res.ok || !data.audioBase64) {
+          this.notifyVoiceError(
+            data.error ?? `AI Voice unavailable (${res.status}).`
+          );
+          return null;
+        }
+        this.notifyVoiceError(null);
+        if (this.ttsCache.size >= 80) {
+          const oldest = this.ttsCache.keys().next().value;
+          if (oldest) this.ttsCache.delete(oldest);
+        }
+        this.ttsCache.set(cacheKey, data.audioBase64);
+        return data.audioBase64;
+      } catch {
+        this.notifyVoiceError('Could not connect to AI Voice server.');
+        return null;
+      } finally {
+        this.ttsInFlight.delete(cacheKey);
+      }
+    })();
+
+    this.ttsInFlight.set(cacheKey, task);
+    return task;
+  }
+
+  private playBase64Wav(base64Audio: string, onEnded?: () => void) {
+    if (this.voiceMuted || typeof window === 'undefined') {
+      onEnded?.();
+      return;
+    }
+    this.stopActiveVoice();
+    const audio = new Audio(`data:audio/wav;base64,${base64Audio}`);
+    audio.volume = 0.92;
+    if (onEnded) {
+      audio.addEventListener('ended', onEnded, { once: true });
+      audio.addEventListener('error', onEnded, { once: true });
+    }
+    this.activeAudioEl = audio;
+    audio.play().catch(() => {
+      onEnded?.();
+    });
   }
 
   public speakNepali(
@@ -85,66 +240,157 @@ class NepaliAudioEngine {
     if (this.voiceMuted || typeof window === 'undefined') return;
 
     const now = Date.now();
-    if (!options?.priority && now - this.lastSpeechAt < 2300) {
+    if (!options?.priority && now - this.lastSpeechAt < 2800) {
       return;
     }
     this.lastSpeechAt = now;
 
-    // Gentle melodic Nepali vocal chime cue so voice feedback always feels alive
-    if (!this.sfxMuted) {
-      this.playVocalCadence(options?.pitch ?? 1.0);
+    const seq = ++this.speechSeq;
+    const profile = getSpeakerProfile(speaker);
+
+    // Non-priority lines wait cleanly if another AI voice clip is currently playing
+    if (!options?.priority && this.activeAudioEl && !this.activeAudioEl.paused) {
+      return;
     }
 
-    if ('speechSynthesis' in window) {
-      try {
-        if (options?.priority) {
-          window.speechSynthesis.cancel();
-        } else if (window.speechSynthesis.speaking) {
-          return;
-        }
-        const utter = new SpeechSynthesisUtterance(nepali);
-        const voices = window.speechSynthesis.getVoices();
-        const nepaliVoice =
-          voices.find((v) => v.lang.toLowerCase().startsWith('ne')) ||
-          voices.find((v) => v.lang.toLowerCase().startsWith('hi')) ||
-          voices.find((v) => v.lang.toLowerCase().includes('in'));
-
-        if (nepaliVoice) {
-          utter.voice = nepaliVoice;
-          utter.lang = nepaliVoice.lang;
-        } else {
-          utter.lang = 'ne-NP';
-          // Fallback roman text if no Devanagari speech voice exists
-          utter.text = roman;
-        }
-        utter.rate = options?.rate ?? 1.02;
-        utter.pitch = options?.pitch ?? 1.05;
-        utter.volume = 0.85;
-        window.speechSynthesis.speak(utter);
-      } catch {
-        // Ignore browser speech synthesis restrictions silently
-      }
+    if (options?.priority) {
+      this.stopActiveVoice();
     }
+
+    void this.fetchGeminiTts(nepali, profile).then((base64Audio) => {
+      if (!base64Audio || this.voiceMuted || seq !== this.speechSeq) return;
+      this.playBase64Wav(base64Audio);
+    });
   }
 
-  private playVocalCadence(pitchScale = 1.0) {
+  public playRadioTune() {
     const ctx = this.ensureContext();
     if (!ctx || this.sfxMuted) return;
     const now = ctx.currentTime;
-    const notes = [392 * pitchScale, 440 * pitchScale, 523.25 * pitchScale];
-    notes.forEach((freq, idx) => {
+
+    // Brief analog AM/FM tuning crackle swoosh
+    const bufferSize = Math.floor(ctx.sampleRate * 0.24);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * (1 - i / bufferSize) * 0.7;
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1400, now);
+    filter.frequency.exponentialRampToValueAtTime(2400, now + 0.22);
+    filter.Q.setValueAtTime(2.5, now);
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.08, now);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    noise.connect(filter);
+    filter.connect(noiseGain);
+    noiseGain.connect(ctx.destination);
+    noise.start(now);
+
+    // Classic 2-tone Radio bulletin chime
+    [659.25, 880].forEach((freq, i) => {
+      const t = now + 0.14 + i * 0.09;
       const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
+      const g = ctx.createGain();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, now + idx * 0.055);
-      gain.gain.setValueAtTime(0.0001, now + idx * 0.055);
-      gain.gain.exponentialRampToValueAtTime(0.035, now + idx * 0.055 + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.055 + 0.14);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + idx * 0.055);
-      osc.stop(now + idx * 0.055 + 0.15);
+      osc.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.exponentialRampToValueAtTime(0.08, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.3);
     });
+  }
+
+  public speakRadioNews(nepali: string, roman: string, onDone?: () => void) {
+    this.emitSubtitle('Radio Nepal', nepali, roman);
+    if (this.voiceMuted || typeof window === 'undefined') {
+      onDone?.();
+      return;
+    }
+    const seq = ++this.speechSeq;
+    this.lastSpeechAt = Date.now();
+    this.stopActiveVoice();
+
+    const profile = getSpeakerProfile('Radio Nepal');
+    void this.fetchGeminiTts(nepali, profile).then((base64Audio) => {
+      if (!base64Audio || this.voiceMuted || seq !== this.speechSeq) {
+        onDone?.();
+        return;
+      }
+      this.playBase64Wav(base64Audio, onDone);
+    });
+  }
+
+  public setCookingSizzle(active: boolean) {
+    if (typeof window === 'undefined') return;
+    const shouldRun = active && !this.sfxMuted;
+    if (shouldRun === this.sizzleActive) return;
+
+    if (!shouldRun) {
+      this.sizzleActive = false;
+      if (this.sizzleGain && this.ctx) {
+        const now = this.ctx.currentTime;
+        this.sizzleGain.gain.setTargetAtTime(0.0001, now, 0.08);
+      }
+      if (this.sizzleSource) {
+        const src = this.sizzleSource;
+        this.sizzleSource = null;
+        window.setTimeout(() => {
+          try {
+            src.stop();
+          } catch {
+            // ignore
+          }
+        }, 250);
+      }
+      return;
+    }
+
+    const ctx = this.ensureContext();
+    if (!ctx || ctx.state !== 'running') return;
+    this.sizzleActive = true;
+
+    const duration = 2.0;
+    const bufferSize = Math.floor(ctx.sampleRate * duration);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    // Warm frying-oil pink crackle noise
+    let b0 = 0;
+    let b1 = 0;
+    for (let i = 0; i < bufferSize; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.92 * b0 + white * 0.08;
+      b1 = 0.72 * b1 + white * 0.28;
+      const pop = Math.random() < 0.0018 ? (Math.random() * 2 - 1) * 1.4 : 0;
+      data[i] = Math.max(-1, Math.min(1, (white - b0) * 0.45 + b1 * 0.15 + pop));
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(2900, ctx.currentTime);
+    filter.Q.setValueAtTime(0.85, ctx.currentTime);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+    gain.gain.linearRampToValueAtTime(0.032, ctx.currentTime + 0.25);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start();
+
+    this.sizzleSource = src;
+    this.sizzleGain = gain;
   }
 
   public playSizzle() {
@@ -152,12 +398,12 @@ class NepaliAudioEngine {
     if (!ctx || this.sfxMuted) return;
     const now = ctx.currentTime;
 
-    // Short filtered noise burst for hot tawa sizzle
-    const bufferSize = Math.floor(ctx.sampleRate * 0.24);
+    const bufferSize = Math.floor(ctx.sampleRate * 0.28);
     const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < bufferSize; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.45));
+      const pop = Math.random() < 0.01 ? (Math.random() * 2 - 1) * 1.5 : 0;
+      data[i] = ((Math.random() * 2 - 1) + pop) * Math.exp(-i / (bufferSize * 0.48));
     }
 
     const noise = ctx.createBufferSource();
@@ -165,19 +411,18 @@ class NepaliAudioEngine {
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(3200, now);
-    filter.Q.setValueAtTime(1.4, now);
+    filter.frequency.setValueAtTime(3100, now);
+    filter.Q.setValueAtTime(1.2, now);
 
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.14, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
 
     noise.connect(filter);
     filter.connect(gain);
     gain.connect(ctx.destination);
     noise.start(now);
 
-    // Subtle wooden tap
     const tap = ctx.createOscillator();
     const tapGain = ctx.createGain();
     tap.type = 'triangle';
@@ -196,7 +441,6 @@ class NepaliAudioEngine {
     if (!ctx || this.sfxMuted) return;
     const now = ctx.currentTime;
 
-    // Warm brass kansa bell chime
     const freqs = [880, 1318.5];
     freqs.forEach((f, i) => {
       const osc = ctx.createOscillator();
@@ -238,7 +482,6 @@ class NepaliAudioEngine {
     if (!ctx || this.sfxMuted) return;
     const now = ctx.currentTime;
 
-    // Madal bass thump + celebratory Ghanti bell chord
     this.triggerMadalBeat(now, 115, 0.16);
     this.triggerMadalBeat(now + 0.14, 155, 0.13);
 
@@ -254,6 +497,46 @@ class NepaliAudioEngine {
       gain.connect(ctx.destination);
       osc.start(now + idx * 0.07);
       osc.stop(now + idx * 0.07 + 0.46);
+    });
+  }
+
+  public playLevelUp() {
+    const ctx = this.ensureContext();
+    if (!ctx || this.sfxMuted) return;
+    const now = ctx.currentTime;
+
+    // Festive Madal rhythm + Temple Ghanti & Sarangi/Bansuri triumphant arpeggio
+    this.triggerMadalBeat(now, 108, 0.17);
+    this.triggerMadalBeat(now + 0.14, 150, 0.14);
+    this.triggerMadalBeat(now + 0.28, 118, 0.16);
+
+    const chord = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+    chord.forEach((freq, idx) => {
+      const t = now + idx * 0.075;
+      const osc = ctx.createOscillator();
+      const harmonic = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      harmonic.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      harmonic.frequency.setValueAtTime(freq * 2, t);
+
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.exponentialRampToValueAtTime(0.11, t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.65);
+
+      const harmGain = ctx.createGain();
+      harmGain.gain.setValueAtTime(0.25, t);
+
+      osc.connect(gain);
+      harmonic.connect(harmGain);
+      harmGain.connect(gain);
+      gain.connect(ctx.destination);
+
+      osc.start(t);
+      harmonic.start(t);
+      osc.stop(t + 0.68);
+      harmonic.stop(t + 0.68);
     });
   }
 
@@ -296,7 +579,6 @@ class NepaliAudioEngine {
     const ctx = this.ensureContext();
     if (!ctx || this.sfxMuted) return;
     const now = ctx.currentTime;
-    // Wooden Galla drawer slide + crisp bell
     this.triggerMadalBeat(now, 160, 0.09);
     [1318.5, 1975.5].forEach((freq, idx) => {
       const osc = ctx.createOscillator();
@@ -339,7 +621,6 @@ class NepaliAudioEngine {
     const ctx = this.ensureContext();
     if (!ctx || this.sfxMuted) return;
     const now = ctx.currentTime;
-    // Nepali pentatonic Mangaldhun phrase (Sa Re Ga Pa Dha Sa)
     const melody = [523.25, 587.33, 659.25, 783.99, 880, 1046.5];
     melody.forEach((freq, i) => {
       const osc = ctx.createOscillator();
@@ -380,7 +661,7 @@ class NepaliAudioEngine {
     if (!ctx) return;
 
     this.musicPlaying = true;
-    // Gentle Resham Firiri / Nepali pentatonic Bansuri & soft Madal loop
+    // Expressive Resham Firiri / Nepali pentatonic Bansuri flute (with natural vibrato & breath) + Madal
     const scale = [392.0, 440.0, 523.25, 587.33, 659.25, 587.33, 523.25, 440.0];
     let step = 0;
 
@@ -388,27 +669,42 @@ class NepaliAudioEngine {
       if (!this.musicPlaying || this.sfxMuted || !this.ctx) return;
       const now = this.ctx.currentTime;
 
-      // Soft Bansuri flute note every 2 steps or alternating
       if (step % 2 === 0 || step % 7 === 0) {
         const freq = scale[step % scale.length];
         const osc = this.ctx.createOscillator();
+        const lfo = this.ctx.createOscillator();
+        const lfoGain = this.ctx.createGain();
         const filter = this.ctx.createBiquadFilter();
         const gain = this.ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq, now);
+
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq * 0.985, now);
+        osc.frequency.exponentialRampToValueAtTime(freq, now + 0.06);
+
+        // Gentle Bansuri breath vibrato
+        lfo.type = 'sine';
+        lfo.frequency.setValueAtTime(5.2, now);
+        lfoGain.gain.setValueAtTime(4.5, now);
+        lfo.connect(lfoGain);
+        lfoGain.connect(osc.frequency);
+
         filter.type = 'lowpass';
-        filter.frequency.setValueAtTime(1100, now);
+        filter.frequency.setValueAtTime(1050, now);
+        filter.Q.setValueAtTime(0.9, now);
+
         gain.gain.setValueAtTime(0.0001, now);
-        gain.gain.exponentialRampToValueAtTime(0.022, now + 0.08);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.52);
+        gain.gain.exponentialRampToValueAtTime(0.02, now + 0.09);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.54);
+
         osc.connect(filter);
         filter.connect(gain);
         gain.connect(this.ctx.destination);
         osc.start(now);
-        osc.stop(now + 0.55);
+        lfo.start(now);
+        osc.stop(now + 0.56);
+        lfo.stop(now + 0.56);
       }
 
-      // Soft Madal pulse on 8-beat Jhyaure groove
       const beat = step % 8;
       if (beat === 0) {
         this.triggerMadalBeat(now, 105, 0.045);
@@ -475,7 +771,6 @@ class NepaliAudioEngine {
       osc1.stop(start + 0.14);
       osc2.stop(start + 0.14);
 
-      // Short breathy throat puff
       const bufferSize = Math.floor(ctx.sampleRate * 0.07);
       const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
       const data = buffer.getChannelData(0);

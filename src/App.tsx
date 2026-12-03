@@ -35,6 +35,7 @@ type GameState = 'TITLE_MENU' | 'PLAYING' | 'PAUSED' | 'DAY_SUMMARY';
 interface PersistentSave {
   money: number;
   day: number;
+  xp: number;
   unlockedDishes: DishId[];
   ownedDecor: DecorId[];
   ownedEquipment: EquipmentId[];
@@ -47,6 +48,7 @@ const DAY_DURATION_SEC = 90;
 const INITIAL_SAVE: PersistentSave = {
   money: 200,
   day: 1,
+  xp: 0,
   unlockedDishes: ['chiura_choila', 'bara', 'aalu_tama'],
   ownedDecor: [],
   ownedEquipment: [],
@@ -64,6 +66,7 @@ function loadSave(): PersistentSave | null {
     return {
       money: parsed.money,
       day: parsed.day ?? 1,
+      xp: parsed.xp ?? 0,
       unlockedDishes: parsed.unlockedDishes,
       ownedDecor: parsed.ownedDecor ?? [],
       ownedEquipment: parsed.ownedEquipment ?? [],
@@ -118,6 +121,7 @@ export default function App() {
   // Career state
   const [money, setMoney] = useState<number>(existingSave?.money ?? INITIAL_SAVE.money);
   const [day, setDay] = useState<number>(existingSave?.day ?? INITIAL_SAVE.day);
+  const [xp, setXp] = useState<number>(existingSave?.xp ?? INITIAL_SAVE.xp);
   const [unlockedDishes, setUnlockedDishes] = useState<DishId[]>(
     existingSave?.unlockedDishes ?? INITIAL_SAVE.unlockedDishes
   );
@@ -132,8 +136,8 @@ export default function App() {
   );
 
   const bonuses = useMemo(
-    () => getShopBonuses(ownedDecor, ownedEquipment),
-    [ownedDecor, ownedEquipment]
+    () => getShopBonuses(ownedDecor, ownedEquipment, xp),
+    [ownedDecor, ownedEquipment, xp]
   );
 
   // Day runtime state
@@ -160,13 +164,31 @@ export default function App() {
     ...INITIAL_GALLA_COUNTS,
   }));
 
-  // Audio & Nepali Voice
+  // Audio, Radio News & Nepali AI Voice
   const [muted, setMuted] = useState(false);
   const [musicEnabled, setMusicEnabled] = useState(true);
+  const [radioSpeaking, setRadioSpeaking] = useState(false);
+  const [radioNewsBusy, setRadioNewsBusy] = useState(false);
+  const [radioNews, setRadioNews] = useState<{
+    id: number;
+    nepali: string;
+    roman: string;
+  } | null>(null);
   const [subtitle, setSubtitle] = useState<NepaliSubtitleEvent | null>(null);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
   const [earnPopup, setEarnPopup] = useState<{ id: number; amount: number; tip: number } | null>(
     null
   );
+  const [levelUpBanner, setLevelUpBanner] = useState<{
+    level: number;
+    title: string;
+    nepaliTitle: string;
+    rewardRs: number;
+    nepaliUnlockSummary: string;
+  } | null>(null);
+
+  const prevLevelRef = useRef<number>(bonuses.tier.level);
+  const radioNewsBusyRef = useRef(false);
 
   const spawnTimerRef = useRef<number>(0.8);
   const uidCounterRef = useRef<number>(1);
@@ -206,6 +228,7 @@ export default function App() {
     const payload: PersistentSave = {
       money,
       day,
+      xp,
       unlockedDishes,
       ownedDecor,
       ownedEquipment,
@@ -216,9 +239,9 @@ export default function App() {
     } catch {
       // ignore
     }
-  }, [money, day, unlockedDishes, ownedDecor, ownedEquipment, totalServed, gameState, existingSave]);
+  }, [money, day, xp, unlockedDishes, ownedDecor, ownedEquipment, totalServed, gameState, existingSave]);
 
-  // Subtitles
+  // Subtitles & AI Voice status
   useEffect(() => {
     let timer: number | undefined;
     const unsub = nepaliAudio.subscribeSubtitles((evt) => {
@@ -226,13 +249,63 @@ export default function App() {
       if (timer) window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         setSubtitle((curr) => (curr?.id === evt.id ? null : curr));
-      }, 3200);
+      }, 3600);
+    });
+    const unsubErr = nepaliAudio.subscribeVoiceError((err) => {
+      setVoiceError(err);
     });
     return () => {
       unsub();
+      unsubErr();
       if (timer) window.clearTimeout(timer);
     };
   }, []);
+
+  // Level-up reward & celebration
+  useEffect(() => {
+    const newLevel = bonuses.tier.level;
+    if (gameState === 'TITLE_MENU') {
+      prevLevelRef.current = newLevel;
+      return;
+    }
+    if (newLevel > prevLevelRef.current) {
+      prevLevelRef.current = newLevel;
+      const tier = bonuses.tier;
+      if (tier.rewardRs > 0) {
+        setMoney((m) => m + tier.rewardRs);
+      }
+      setLevelUpBanner({
+        level: tier.level,
+        title: tier.title,
+        nepaliTitle: tier.nepaliTitle,
+        rewardRs: tier.rewardRs,
+        nepaliUnlockSummary: tier.nepaliUnlockSummary,
+      });
+      nepaliAudio.playLevelUp();
+      nepaliAudio.speakNepali(
+        'Kaji Dai',
+        `बधाई छ साहुजी! अब तपाईंको पसल लेभल ${tier.level} मा पुग्यो!`,
+        `Badhai chha Sahuji! Aba tapai ko pasal Level ${tier.level} ma pugyo!`,
+        { priority: true }
+      );
+      const t = window.setTimeout(() => {
+        setLevelUpBanner((curr) => (curr?.level === tier.level ? null : curr));
+      }, 5200);
+      return () => window.clearTimeout(t);
+    }
+  }, [bonuses.tier, gameState]);
+
+  // Continuous natural frying oil sizzle while flame + cooking
+  useEffect(() => {
+    const anyCooking =
+      gameState === 'PLAYING' &&
+      !bazaarOpen &&
+      !muted &&
+      flameOn &&
+      stations.some((s) => s.cooking && !s.ready && (s.slotIndex !== 0 || panOnStove));
+    nepaliAudio.setCookingSizzle(anyCooking);
+    return () => nepaliAudio.setCookingSizzle(false);
+  }, [gameState, bazaarOpen, muted, flameOn, panOnStove, stations]);
 
   // Match stations to burner count
   useEffect(() => {
@@ -257,15 +330,76 @@ export default function App() {
     });
   }, [bonuses.burnerCount]);
 
-  // Folk music
+  const triggerRadioNews = useCallback(async () => {
+    if (radioNewsBusyRef.current) return;
+    radioNewsBusyRef.current = true;
+    setRadioNewsBusy(true);
+    setRadioSpeaking(true);
+    nepaliAudio.playRadioTune();
+
+    try {
+      const res = await fetch('/api/radio-news', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          day: stateRef.current.day,
+          shopLevel: stateRef.current.bonuses.tier.level,
+          topicSeed: Math.floor(Math.random() * 1000),
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        nepali?: string;
+        roman?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.nepali || !data.roman) {
+        setVoiceError(data.error ?? `Radio Samachar error (${res.status}).`);
+        setRadioSpeaking(false);
+        return;
+      }
+
+      setVoiceError(null);
+      const newsId = Date.now();
+      setRadioNews({ id: newsId, nepali: data.nepali, roman: data.roman });
+      nepaliAudio.speakRadioNews(data.nepali, data.roman, () => {
+        setRadioSpeaking(false);
+      });
+      window.setTimeout(() => {
+        setRadioNews((curr) => (curr?.id === newsId ? null : curr));
+      }, 9500);
+    } catch {
+      setVoiceError('Could not connect to Radio Samachar server.');
+      setRadioSpeaking(false);
+    } finally {
+      radioNewsBusyRef.current = false;
+      setRadioNewsBusy(false);
+    }
+  }, []);
+
+  // Folk music (pauses cleanly while Radio Samachar anchor is speaking)
   useEffect(() => {
-    if (gameState === 'PLAYING' && !muted && musicEnabled && !bazaarOpen) {
+    if (gameState === 'PLAYING' && !muted && musicEnabled && !bazaarOpen && !radioSpeaking) {
       nepaliAudio.startFolkMusic();
     } else {
       nepaliAudio.stopFolkMusic();
     }
     return () => nepaliAudio.stopFolkMusic();
-  }, [gameState, muted, musicEnabled, bazaarOpen]);
+  }, [gameState, muted, musicEnabled, bazaarOpen, radioSpeaking]);
+
+  // Periodic Radio Samachar while radio stays ON
+  useEffect(() => {
+    if (gameState !== 'PLAYING' || muted || !musicEnabled || bazaarOpen) return;
+    const initialTimer = window.setTimeout(() => {
+      void triggerRadioNews();
+    }, 6500);
+    const interval = window.setInterval(() => {
+      void triggerRadioNews();
+    }, 38000);
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(interval);
+    };
+  }, [gameState, muted, musicEnabled, bazaarOpen, triggerRadioNews]);
 
   const toggleMute = useCallback(() => {
     setMuted((prev) => {
@@ -296,8 +430,11 @@ export default function App() {
 
   const startNewCareer = useCallback(() => {
     nepaliAudio.unlock();
+    prevLevelRef.current = 1;
     setMoney(INITIAL_SAVE.money);
     setDay(1);
+    setXp(0);
+    setLevelUpBanner(null);
     setUnlockedDishes([...INITIAL_SAVE.unlockedDishes]);
     setOwnedDecor([]);
     setOwnedEquipment([]);
@@ -592,6 +729,7 @@ export default function App() {
       // 5. End of day check
       const stillAtCounter = currCustomers.some((c) => c.phase !== 'walking_out');
       if (nextTimeLeft <= 0 && !stillAtCounter) {
+        setXp((prevXp) => prevXp + 60);
         setGameState('DAY_SUMMARY');
         nepaliAudio.playDayComplete();
         nepaliAudio.speakNepali(
@@ -884,20 +1022,21 @@ export default function App() {
       if (target.phase !== 'ordering') return;
 
       const nextTray = [...readyTray];
-      let servedAny = false;
+      let servedCount = 0;
       const updatedOrders = target.orders.map((order) => {
         if (order.served) return order;
         const idx = nextTray.findIndex((p) => p.dishId === order.dishId);
         if (idx !== -1) {
           nextTray.splice(idx, 1);
-          servedAny = true;
+          servedCount++;
           return { ...order, served: true };
         }
         return order;
       });
 
-      if (!servedAny) return;
+      if (servedCount === 0) return;
       setReadyTray(nextTray);
+      setXp((prev) => prev + servedCount * 20);
       nepaliAudio.playIngredientDrop();
 
       const allServed = updatedOrders.every((o) => o.served);
@@ -955,6 +1094,7 @@ export default function App() {
       const target = candidates[0];
 
       setReadyTray((prev) => prev.filter((p) => p.id !== plateId));
+      setXp((prev) => prev + 20);
       nepaliAudio.playIngredientDrop();
 
       let marked = false;
@@ -1091,8 +1231,19 @@ export default function App() {
           setBazaarOpen(true);
           break;
         case 'radio':
-          setMusicEnabled((m) => !m);
-          nepaliAudio.playIngredientDrop();
+          if (!musicEnabled) {
+            setMusicEnabled(true);
+            void triggerRadioNews();
+          } else {
+            setMusicEnabled(false);
+            setRadioSpeaking(false);
+            setRadioNews(null);
+            nepaliAudio.playIngredientDrop();
+          }
+          break;
+        case 'radio_news':
+          setMusicEnabled(true);
+          void triggerRadioNews();
           break;
         case 'dustbin':
           // Discard active station or last ready plate
@@ -1131,6 +1282,8 @@ export default function App() {
       handleServeCustomer,
       customers,
       selectedStationIndex,
+      musicEnabled,
+      triggerRadioNews,
     ]
   );
 
@@ -1159,6 +1312,7 @@ export default function App() {
     setDayTips((t) => t + tip);
     setCustomersServedToday((n) => n + 1);
     setTotalServed((n) => n + 1);
+    setXp((prev) => prev + 35 + (tip > 0 ? 15 : 0));
     setGallaCounts((prev) => {
       const next = { ...prev };
       for (const note of target.paidNotes) {
@@ -1260,6 +1414,7 @@ export default function App() {
       if (money < dish.unlockCost || bonuses.tier.level < dish.requiredShopLevel) return;
       setMoney((m) => m - dish.unlockCost);
       setUnlockedDishes((prev) => [...prev, id]);
+      setXp((prev) => prev + 35);
       nepaliAudio.playShopUpgrade();
       nepaliAudio.speakNepali(
         'Kaji Dai',
@@ -1277,6 +1432,7 @@ export default function App() {
       if (!decor || ownedDecor.includes(id) || money < decor.cost) return;
       setMoney((m) => m - decor.cost);
       setOwnedDecor((prev) => [...prev, id]);
+      setXp((prev) => prev + 45);
       nepaliAudio.playShopUpgrade();
       nepaliAudio.speakNepali(
         'Kaji Dai',
@@ -1295,6 +1451,7 @@ export default function App() {
       if (id === 'extra_stove_4' && !ownedEquipment.includes('extra_stove_3')) return;
       setMoney((m) => m - equip.cost);
       setOwnedEquipment((prev) => [...prev, id]);
+      setXp((prev) => prev + 45);
       nepaliAudio.playShopUpgrade();
       nepaliAudio.speakNepali(
         'Kaji Dai',
@@ -1409,13 +1566,13 @@ export default function App() {
   }, [dayTimeLeft]);
 
   if (gameState === 'TITLE_MENU') {
-    const savedTier = getShopBonuses(ownedDecor, ownedEquipment).tier;
+    const savedTier = getShopBonuses(ownedDecor, ownedEquipment, xp).tier;
     return (
       <TitleScreen
         hasSavedGame={Boolean(existingSave)}
         savedDay={day}
         savedMoney={money}
-        savedShopTitle={savedTier.title}
+        savedShopTitle={`Lv.${savedTier.level} · ${savedTier.title}`}
         muted={muted}
         onToggleMute={toggleMute}
         onStartNew={startNewCareer}
@@ -1431,6 +1588,8 @@ export default function App() {
       <Khaja3DViewport
         flameOn={flameOn}
         panOnStove={panOnStove}
+        radioOn={musicEnabled && !muted}
+        radioNewsBusy={radioNewsBusy}
         unlockedDishes={unlockedDishes}
         ownedDecor={ownedDecor}
         ownedEquipment={ownedEquipment}
@@ -1465,14 +1624,34 @@ export default function App() {
         onCloseGallaDrawer={() => setActivePayingCustomerId(null)}
       />
 
-      {/* TOP-LEFT PILL (Matches reference screenshot: दिन १ · बिहान ६:००) */}
+      {/* TOP-LEFT PILL (Day + Level + XP Bar + Clock) */}
       <div className="pointer-events-none fixed top-3 left-3 z-20">
-        <div className="pointer-events-auto flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-[#382315]/95 border border-amber-800/70 shadow-lg text-xs font-semibold text-amber-100">
-          <span className="text-amber-300">दिन {toNepaliDigits(day)}</span>
-          <span aria-hidden="true">·</span>
-          <span>Lv.{bonuses.tier.level}</span>
-          <span aria-hidden="true">·</span>
-          <span className="font-mono-tabular">{clockLabel}</span>
+        <div className="pointer-events-auto flex flex-col gap-1 px-3.5 py-2 rounded-xl bg-[#382315]/95 border border-amber-800/70 shadow-lg text-xs font-semibold text-amber-100">
+          <div className="flex items-center gap-2">
+            <span className="text-amber-300">दिन {toNepaliDigits(day)}</span>
+            <span aria-hidden="true">·</span>
+            <span className="px-1.5 py-0.5 rounded bg-amber-500 text-[#140e0b] font-extrabold text-[11px]">
+              Lv.{bonuses.tier.level}
+            </span>
+            <span className="hidden md:inline text-amber-200/90 text-[11px]">
+              {bonuses.tier.nepaliTitle}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono-tabular">{clockLabel}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <div className="flex-1 h-1.5 min-w-[110px] rounded-full bg-[#1e120a] overflow-hidden border border-amber-900/60">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-amber-500 to-emerald-400 transition-all duration-300"
+                style={{ width: `${bonuses.levelProgress.progressPct}%` }}
+              />
+            </div>
+            <span className="text-[10px] font-mono-tabular text-amber-200/85">
+              {bonuses.levelProgress.nextTier
+                ? `${bonuses.levelProgress.effectiveXp}/${bonuses.levelProgress.nextTargetXp} XP`
+                : 'MAX LV'}
+            </span>
+          </div>
         </div>
       </div>
 
@@ -1540,7 +1719,43 @@ export default function App() {
         )}
       </div>
 
-      {/* SUBTLE NEPALI VOICE SUBTITLE TOAST */}
+      {/* RETRO RADIO SAMACHAR TICKER BANNER */}
+      {radioNews && !muted && (
+        <div
+          key={radioNews.id}
+          className="pointer-events-none fixed top-14 left-1/2 -translate-x-1/2 z-20 max-w-xl px-4"
+        >
+          <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-[#1e293b]/95 border border-amber-400/70 shadow-xl text-xs text-amber-100">
+            <span className="px-1.5 py-0.5 rounded bg-red-600 text-white text-[10px] font-extrabold shrink-0 animate-pulse">
+              📻 रेडियो समाचार
+            </span>
+            <span className="font-semibold text-amber-50">{radioNews.nepali}</span>
+          </div>
+        </div>
+      )}
+
+      {/* LEVEL-UP CELEBRATION BANNER */}
+      {levelUpBanner && (
+        <div className="pointer-events-auto fixed top-20 left-1/2 -translate-x-1/2 z-30 w-max max-w-[90vw]">
+          <button
+            onClick={() => setLevelUpBanner(null)}
+            className="flex flex-col items-center px-6 py-3 rounded-2xl bg-gradient-to-r from-[#b45309] via-[#d97706] to-[#b45309] text-white border-2 border-amber-200 shadow-2xl cursor-pointer animate-bounce"
+          >
+            <span className="text-xs font-bold uppercase tracking-wider text-amber-100">
+              🎉 Level Up! · {levelUpBanner.nepaliTitle}
+            </span>
+            <span className="text-lg font-extrabold text-white">
+              Level {levelUpBanner.level} Unlocked
+              {levelUpBanner.rewardRs > 0 ? ` · +रु ${levelUpBanner.rewardRs} Bonus!` : ''}
+            </span>
+            <span className="text-xs font-medium text-amber-50 mt-0.5">
+              {levelUpBanner.nepaliUnlockSummary}
+            </span>
+          </button>
+        </div>
+      )}
+
+      {/* SUBTLE NEPALI AI VOICE SUBTITLE TOAST */}
       {subtitle && (
         <div
           key={subtitle.id}
@@ -1550,6 +1765,19 @@ export default function App() {
           <span className="text-[11px] text-stone-300">
             ({subtitle.speaker}: {subtitle.roman})
           </span>
+        </div>
+      )}
+
+      {/* AI VOICE CONFIG/API ERROR TOAST (Only shown if /api/tts reports an issue) */}
+      {voiceError && !muted && (
+        <div className="pointer-events-auto fixed bottom-3 right-3 z-20 max-w-xs px-3 py-1.5 rounded-lg bg-red-950/95 border border-red-600/70 text-[11px] text-red-100 shadow-lg flex items-center gap-2">
+          <span className="flex-1">AI Voice: {voiceError}</span>
+          <button
+            onClick={() => setVoiceError(null)}
+            className="text-red-300 hover:text-white font-bold cursor-pointer"
+          >
+            ×
+          </button>
         </div>
       )}
 
@@ -1564,6 +1792,10 @@ export default function App() {
           customersLost={customersLostToday}
           shopLevelTitle={bonuses.tier.title}
           shopLevel={bonuses.tier.level}
+          xpProgressPct={bonuses.levelProgress.progressPct}
+          effectiveXp={bonuses.levelProgress.effectiveXp}
+          nextTargetXp={bonuses.levelProgress.nextTargetXp}
+          nextLevelTitle={bonuses.levelProgress.nextTier?.nepaliTitle ?? null}
           totalMoney={money}
           onOpenBazaar={() => setBazaarOpen(true)}
           onNextDay={startNextDay}
@@ -1586,6 +1818,10 @@ export default function App() {
         <BazaarShopModal
           money={money}
           shopLevel={bonuses.tier.level}
+          shopLevelTitle={bonuses.tier.nepaliTitle}
+          xpProgressPct={bonuses.levelProgress.progressPct}
+          effectiveXp={bonuses.levelProgress.effectiveXp}
+          nextTargetXp={bonuses.levelProgress.nextTargetXp}
           decorScore={bonuses.decorScore}
           unlockedDishes={unlockedDishes}
           ownedDecor={ownedDecor}

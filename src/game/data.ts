@@ -118,8 +118,14 @@ export interface ShopLevelTier {
   title: string;
   nepaliTitle: string;
   minDecor: number;
+  xpRequired: number;
+  rewardRs: number;
+  unlockSummary: string;
+  nepaliUnlockSummary: string;
   maxOrderItems: number;
   trafficMultiplier: number;
+  speedBonusPct: number;
+  tipBonusPct: number;
 }
 
 export const INGREDIENTS: IngredientDefinition[] = [
@@ -278,7 +284,7 @@ export const DISHES: DishDefinition[] = [
     basePrice: 150,
     cookTimeSec: 2.4,
     unlockCost: 300,
-    requiredShopLevel: 1,
+    requiredShopLevel: 2,
     station: 'steamer',
     recipe: ['yomari_dough'],
     needsHeat: true,
@@ -292,7 +298,7 @@ export const DISHES: DishDefinition[] = [
     basePrice: 185,
     cookTimeSec: 2.4,
     unlockCost: 480,
-    requiredShopLevel: 1,
+    requiredShopLevel: 2,
     station: 'tawa',
     recipe: ['rice_batter', 'choila_meat', 'egg'],
     needsHeat: true,
@@ -306,7 +312,7 @@ export const DISHES: DishDefinition[] = [
     basePrice: 125,
     cookTimeSec: 0.9,
     unlockCost: 650,
-    requiredShopLevel: 1,
+    requiredShopLevel: 3,
     station: 'plate',
     recipe: ['kataro_curd', 'mustard_achar'],
     needsHeat: false,
@@ -321,7 +327,7 @@ export const DISHES: DishDefinition[] = [
     basePrice: 155,
     cookTimeSec: 1.0,
     unlockCost: 900,
-    requiredShopLevel: 1,
+    requiredShopLevel: 3,
     station: 'plate',
     recipe: ['salicha_cup', 'aila_pour'],
     needsHeat: false,
@@ -336,7 +342,7 @@ export const DISHES: DishDefinition[] = [
     basePrice: 320,
     cookTimeSec: 2.5,
     unlockCost: 1300,
-    requiredShopLevel: 1,
+    requiredShopLevel: 4,
     station: 'plate',
     recipe: ['chiura', 'choila_meat', 'egg', 'mustard_achar'],
     needsHeat: false,
@@ -493,42 +499,86 @@ export const SHOP_LEVEL_TIERS: ShopLevelTier[] = [
   {
     level: 1,
     title: 'Roadside Khaja Stall',
-    nepaliTitle: 'सडक छेउको खाजा पसल',
+    nepaliTitle: 'सुरुवाती खाजा पसल',
     minDecor: 0,
+    xpRequired: 0,
+    rewardRs: 0,
+    unlockSummary: 'Chiura Choila, Egg Bara & Aalu Tama',
+    nepaliUnlockSummary: 'चिउरा छोइला, बारा र आलु तामा सुरु',
     maxOrderItems: 2,
     trafficMultiplier: 1.0,
+    speedBonusPct: 0,
+    tipBonusPct: 0,
   },
   {
     level: 2,
     title: 'Cozy Newari Pasal',
     nepaliTitle: 'रमाइलो नेवारी पसल',
     minDecor: 25,
+    xpRequired: 120,
+    rewardRs: 150,
+    unlockSummary: 'Yomari, Chatamari & Office Guests',
+    nepaliUnlockSummary: 'योमरी, चतामरी र नयाँ ग्राहक खुल्यो',
     maxOrderItems: 2,
     trafficMultiplier: 1.18,
+    speedBonusPct: 5,
+    tipBonusPct: 5,
   },
   {
     level: 3,
     title: 'Popular Gali Khaja Ghar',
-    nepaliTitle: 'प्रसिद्ध गल्ली खाजा घर',
+    nepaliTitle: 'लोकप्रिय गल्ली खाजा घर',
     minDecor: 55,
+    xpRequired: 300,
+    rewardRs: 250,
+    unlockSummary: 'Juju Dhau, Aila & Local Sahuji',
+    nepaliUnlockSummary: 'जुजु धौ, ऐला र साहुजी पाहुना खुल्यो',
     maxOrderItems: 2,
     trafficMultiplier: 1.35,
+    speedBonusPct: 10,
+    tipBonusPct: 10,
   },
   {
     level: 4,
     title: 'Heritage Bhaktapur Kitchen',
     nepaliTitle: 'सम्पदा नेवारी खाजा घर',
     minDecor: 90,
+    xpRequired: 560,
+    rewardRs: 400,
+    unlockSummary: 'Samay Baji Platter & 3-Dish Orders',
+    nepaliUnlockSummary: 'समय बजी सेट र ठूला अर्डर खुल्यो',
     maxOrderItems: 3,
     trafficMultiplier: 1.52,
+    speedBonusPct: 15,
+    tipBonusPct: 15,
   },
   {
     level: 5,
-    title: 'Royal Newari Khaja Ghar',
-    nepaliTitle: 'शाही नेवारी खाजा घर',
-    minDecor: 130,
+    title: 'Ason Heritage Khaja House',
+    nepaliTitle: 'प्रसिद्ध असन खाजा घर',
+    minDecor: 120,
+    xpRequired: 900,
+    rewardRs: 600,
+    unlockSummary: '+20% Cooking Speed & +20% Tips',
+    nepaliUnlockSummary: 'छिटो पाक्ने सुविधा र धेरै टिप्स',
     maxOrderItems: 3,
     trafficMultiplier: 1.72,
+    speedBonusPct: 20,
+    tipBonusPct: 20,
+  },
+  {
+    level: 6,
+    title: 'Royal Newari Khaja Ghar',
+    nepaliTitle: 'शाही नेवारी खाजा घर',
+    minDecor: 155,
+    xpRequired: 1350,
+    rewardRs: 900,
+    unlockSummary: 'Master Chef Status · Max Tips & Crowd',
+    nepaliUnlockSummary: 'मास्टर सेफ दर्जा र अधिकतम ग्राहक',
+    maxOrderItems: 3,
+    trafficMultiplier: 1.9,
+    speedBonusPct: 25,
+    tipBonusPct: 28,
   },
 ];
 
@@ -637,19 +687,52 @@ export function computeDecorScore(ownedDecor: DecorId[]): number {
   }, 0);
 }
 
-export function getShopLevelTier(decorScore: number): ShopLevelTier {
+export function getShopLevelTier(decorScore: number, xp = 0): ShopLevelTier {
+  const effectiveXp = xp + decorScore * 2;
   let current = SHOP_LEVEL_TIERS[0];
   for (const tier of SHOP_LEVEL_TIERS) {
-    if (decorScore >= tier.minDecor) {
+    if (effectiveXp >= tier.xpRequired || decorScore >= tier.minDecor) {
       current = tier;
     }
   }
   return current;
 }
 
+export function getShopLevelProgress(xp: number, decorScore: number) {
+  const effectiveXp = xp + decorScore * 2;
+  const tier = getShopLevelTier(decorScore, xp);
+  const nextTier =
+    SHOP_LEVEL_TIERS.find((t) => t.level === tier.level + 1) ?? null;
+
+  if (!nextTier) {
+    return {
+      tier,
+      nextTier: null,
+      effectiveXp,
+      currentFloorXp: tier.xpRequired,
+      nextTargetXp: tier.xpRequired,
+      progressPct: 100,
+    };
+  }
+
+  const span = Math.max(1, nextTier.xpRequired - tier.xpRequired);
+  const gained = Math.max(0, effectiveXp - tier.xpRequired);
+  const progressPct = Math.min(100, Math.round((gained / span) * 100));
+
+  return {
+    tier,
+    nextTier,
+    effectiveXp,
+    currentFloorXp: tier.xpRequired,
+    nextTargetXp: nextTier.xpRequired,
+    progressPct,
+  };
+}
+
 export function getShopBonuses(
   ownedDecor: DecorId[],
-  ownedEquipment: EquipmentId[]
+  ownedEquipment: EquipmentId[],
+  xp = 0
 ) {
   let tipBonusPct = 0;
   let patienceBonusPct = 0;
@@ -683,11 +766,16 @@ export function getShopBonuses(
   }
 
   const decorScore = computeDecorScore(ownedDecor);
-  const tier = getShopLevelTier(decorScore);
+  const levelProgress = getShopLevelProgress(xp, decorScore);
+  const tier = levelProgress.tier;
+
+  tipBonusPct += tier.tipBonusPct;
+  speedBonusPct += tier.speedBonusPct;
 
   return {
     decorScore,
     tier,
+    levelProgress,
     maxCustomers: 3 + extraCustomerSlots,
     burnerCount: 2 + extraBurners,
     trayCapacity: 4 + extraTraySlots,

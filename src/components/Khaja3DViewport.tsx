@@ -57,6 +57,8 @@ export interface ReadyPlate3D {
 interface Khaja3DViewportProps {
   flameOn: boolean;
   panOnStove: boolean;
+  radioOn: boolean;
+  radioNewsBusy: boolean;
   unlockedDishes: DishId[];
   ownedDecor: DecorId[];
   ownedEquipment: EquipmentId[];
@@ -85,6 +87,8 @@ interface Khaja3DViewportProps {
 export function Khaja3DViewport({
   flameOn,
   panOnStove,
+  radioOn,
+  radioNewsBusy,
   unlockedDishes,
   ownedDecor,
   ownedEquipment,
@@ -151,6 +155,7 @@ export function Khaja3DViewport({
     const payload: EngineSceneSync = {
       flameOn,
       panOnStove,
+      radioOn,
       unlockedDishes,
       ownedDecor,
       ownedEquipment,
@@ -165,6 +170,7 @@ export function Khaja3DViewport({
   }, [
     flameOn,
     panOnStove,
+    radioOn,
     unlockedDishes,
     ownedDecor,
     ownedEquipment,
@@ -591,13 +597,30 @@ export function Khaja3DViewport({
         )}
 
         {radioPos && radioPos.visible && (
-          <button
-            onClick={() => onActionRef.current({ type: 'radio' })}
-            className="pointer-events-auto absolute -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-[#2a1a10]/95 hover:bg-[#3c2618] text-amber-200 text-[11px] font-semibold border border-amber-800/70 shadow cursor-pointer whitespace-nowrap"
+          <div
+            className="pointer-events-auto absolute -translate-x-1/2 flex items-center gap-1"
             style={{ left: `${radioPos.x}px`, top: `${radioPos.y}px` }}
           >
-            रेडियो
-          </button>
+            <button
+              onClick={() => onActionRef.current({ type: 'radio' })}
+              className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border shadow cursor-pointer whitespace-nowrap ${
+                radioOn
+                  ? 'bg-emerald-700 hover:bg-emerald-600 text-white border-emerald-300'
+                  : 'bg-[#2a1a10]/95 hover:bg-[#3c2618] text-amber-200 border-amber-800/70'
+              }`}
+            >
+              {radioOn ? '📻 रेडियो ON' : '📻 रेडियो OFF'}
+            </button>
+            {radioOn && (
+              <button
+                onClick={() => onActionRef.current({ type: 'radio_news' })}
+                disabled={radioNewsBusy}
+                className="px-2 py-0.5 rounded-full bg-amber-500 hover:bg-amber-400 text-[#140e0b] text-[10px] font-bold border border-amber-200 shadow cursor-pointer whitespace-nowrap disabled:opacity-60"
+              >
+                {radioNewsBusy ? 'समाचार...' : '📰 समाचार'}
+              </button>
+            )}
+          </div>
         )}
 
         {dustbinPos && dustbinPos.visible && (

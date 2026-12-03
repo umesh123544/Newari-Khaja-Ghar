@@ -15,6 +15,10 @@ type BazaarTab = 'dishes' | 'decor' | 'equipment';
 interface BazaarShopModalProps {
   money: number;
   shopLevel: number;
+  shopLevelTitle: string;
+  xpProgressPct: number;
+  effectiveXp: number;
+  nextTargetXp: number;
   decorScore: number;
   unlockedDishes: DishId[];
   ownedDecor: DecorId[];
@@ -28,6 +32,10 @@ interface BazaarShopModalProps {
 export function BazaarShopModal({
   money,
   shopLevel,
+  shopLevelTitle,
+  xpProgressPct,
+  effectiveXp,
+  nextTargetXp,
   decorScore,
   unlockedDishes,
   ownedDecor,
@@ -54,15 +62,17 @@ export function BazaarShopModal({
               Ason Bazaar Shop · असन बजार
             </h2>
             <p className="text-sm text-stone-300 mt-0.5 flex flex-wrap items-center gap-2">
-              <span>Shop Level {shopLevel}</span>
+              <span className="px-2 py-0.5 rounded bg-amber-500 text-[#140e0b] text-xs font-extrabold">
+                Lv.{shopLevel} · {shopLevelTitle}
+              </span>
+              <span className="font-mono-tabular text-xs text-emerald-300">
+                {effectiveXp}/{nextTargetXp} XP ({xpProgressPct}%)
+              </span>
               <span aria-hidden="true">·</span>
               <span className="font-mono-tabular">Decor {decorScore} pts</span>
               <span aria-hidden="true">·</span>
               <span className="font-mono-tabular text-amber-300 font-semibold">
                 Balance: Rs. {money.toLocaleString()}
-              </span>
-              <span className="text-xs text-emerald-300">
-                (कमाएको पैसाले नयाँ डिश, सजावट र सामान किन्नुस्)
               </span>
             </p>
           </div>

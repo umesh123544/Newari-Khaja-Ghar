@@ -7,6 +7,10 @@ interface DaySummaryModalProps {
   customersLost: number;
   shopLevelTitle: string;
   shopLevel: number;
+  xpProgressPct: number;
+  effectiveXp: number;
+  nextTargetXp: number;
+  nextLevelTitle: string | null;
   totalMoney: number;
   onOpenBazaar: () => void;
   onNextDay: () => void;
@@ -21,6 +25,10 @@ export function DaySummaryModal({
   customersLost,
   shopLevelTitle,
   shopLevel,
+  xpProgressPct,
+  effectiveXp,
+  nextTargetXp,
+  nextLevelTitle,
   totalMoney,
   onOpenBazaar,
   onNextDay,
@@ -35,14 +43,14 @@ export function DaySummaryModal({
       aria-labelledby="day-summary-title"
     >
       <div className="w-full max-w-lg rounded-xl bg-[#1f1612] border border-amber-900/50 text-[#fbf6ee] p-6 sm:p-8 shadow-2xl">
-        <div className="flex items-start gap-4 mb-6">
+        <div className="flex items-start gap-4 mb-5">
           <img
             src="/src/assets/images/shop_owner_dai_1796187021777.jpg"
             alt="Newari Khaja Ghar owner portrait"
             referrerPolicy="no-referrer"
             className="w-16 h-16 rounded-lg object-cover border border-amber-700/50 shrink-0"
           />
-          <div>
+          <div className="flex-1 min-w-0">
             <p className="text-xs font-medium text-amber-300">
               Day {day} Closed · दिन {day} समाप्त
             </p>
@@ -52,6 +60,19 @@ export function DaySummaryModal({
             <p className="text-xs text-stone-300 mt-1">
               Level {shopLevel}: {shopLevelTitle}
             </p>
+            <div className="mt-2">
+              <div className="h-2 w-full rounded-full bg-[#140e0b] overflow-hidden border border-amber-900/50">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-amber-500 to-emerald-400"
+                  style={{ width: `${xpProgressPct}%` }}
+                />
+              </div>
+              <p className="text-[11px] text-amber-200/80 mt-1 font-mono-tabular">
+                {nextLevelTitle
+                  ? `XP ${effectiveXp}/${nextTargetXp} → Next: ${nextLevelTitle}`
+                  : `MAX LEVEL REACHED (${effectiveXp} XP)`}
+              </p>
+            </div>
           </div>
         </div>
 
