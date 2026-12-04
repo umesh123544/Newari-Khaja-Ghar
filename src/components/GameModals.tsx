@@ -1,4 +1,4 @@
-import { CheckCircle2, Target, XCircle } from 'lucide-react';
+import { CheckCircle2, Flame, Target, XCircle } from 'lucide-react';
 import { PWAInstallButton, ShareGameButton } from './PWAInstallButton';
 
 interface DaySummaryMission {
@@ -13,6 +13,17 @@ interface DaySummaryMission {
   rewardXp: number;
 }
 
+interface DaySummaryStreak {
+  streakCount: number;
+  bestStreak: number;
+  multiplier: number;
+  bonusPct: number;
+  nextMultiplier: number;
+  nextBonusPct: number;
+  earnedBonusRs: number;
+  earnedBonusXp: number;
+}
+
 interface DaySummaryModalProps {
   day: number;
   daySales: number;
@@ -21,6 +32,7 @@ interface DaySummaryModalProps {
   customersServed: number;
   customersLost: number;
   bestCombo?: number;
+  dailyStreak?: DaySummaryStreak;
   dailyMission?: DaySummaryMission;
   shopLevelTitle: string;
   shopLevel: number;
@@ -41,6 +53,7 @@ export function DaySummaryModal({
   customersServed,
   customersLost,
   bestCombo = 0,
+  dailyStreak,
   dailyMission,
   shopLevelTitle,
   shopLevel,
@@ -61,7 +74,7 @@ export function DaySummaryModal({
       aria-modal="true"
       aria-labelledby="day-summary-title"
     >
-      <div className="w-full max-w-lg rounded-xl bg-[#1f1612] border border-amber-900/50 text-[#fbf6ee] p-6 sm:p-8 shadow-2xl">
+      <div className="w-full max-w-lg max-h-[92dvh] overflow-y-auto rounded-xl bg-[#1f1612] border border-amber-900/50 text-[#fbf6ee] p-5 sm:p-8 shadow-2xl">
         <div className="flex items-start gap-4 mb-5">
           <img
             src="/src/assets/images/shop_owner_dai_1796187021777.jpg"
@@ -95,7 +108,7 @@ export function DaySummaryModal({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 mb-6">
+        <div className="grid grid-cols-2 gap-3 mb-4">
           <div className="p-3.5 rounded-lg bg-[#16100d] border border-amber-900/30">
             <p className="text-xs text-stone-400">Today&apos;s Sales</p>
             <p className="text-xl font-bold font-mono-tabular text-amber-300 mt-0.5">
@@ -121,7 +134,7 @@ export function DaySummaryModal({
             </p>
             {bestCombo >= 2 && (
               <p className="text-xs text-amber-400 mt-0.5 font-mono-tabular">
-                Best Streak: 🔥 {bestCombo}× Combo
+                Best Streak: ⚡ {bestCombo}× Combo
               </p>
             )}
           </div>
@@ -132,6 +145,41 @@ export function DaySummaryModal({
             </p>
           </div>
         </div>
+
+        {dailyStreak && (
+          <div className="mb-3 p-3.5 rounded-lg bg-[#16100d] border border-orange-700/45 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-orange-200">
+                <Flame className="w-4 h-4 text-orange-400 shrink-0" />
+                <span>
+                  Daily Return Streak · {dailyStreak.streakCount} Day
+                  {dailyStreak.streakCount === 1 ? '' : 's'}
+                </span>
+              </div>
+              <p className="text-xs text-stone-300 mt-0.5 font-mono-tabular">
+                {dailyStreak.bonusPct > 0
+                  ? `${dailyStreak.multiplier}× Revenue & XP Active (+${dailyStreak.bonusPct}%)`
+                  : 'Play again tomorrow to unlock 1.1× Revenue & XP (+10%)'}
+              </p>
+            </div>
+            <div className="text-right shrink-0 font-mono-tabular">
+              {dailyStreak.bonusPct > 0 ? (
+                <>
+                  <p className="text-xs font-bold text-emerald-400">
+                    +रु {dailyStreak.earnedBonusRs.toLocaleString()} · +{dailyStreak.earnedBonusXp} XP
+                  </p>
+                  <p className="text-[11px] text-amber-300/80">
+                    Tomorrow: {dailyStreak.nextMultiplier}×
+                  </p>
+                </>
+              ) : (
+                <p className="text-xs font-semibold text-amber-300">
+                  Best: {dailyStreak.bestStreak}d
+                </p>
+              )}
+            </div>
+          </div>
+        )}
 
         {dailyMission && (
           <div className="mb-6 p-3.5 rounded-lg bg-[#16100d] border border-amber-900/40 flex items-center justify-between gap-3">
@@ -186,6 +234,9 @@ export function DaySummaryModal({
 }
 
 interface PauseModalProps {
+  streakCount: number;
+  streakMultiplier: number;
+  streakBonusPct: number;
   onResume: () => void;
   onOpenBazaar: () => void;
   onExitToTitle: () => void;
@@ -193,6 +244,9 @@ interface PauseModalProps {
 }
 
 export function PauseModal({
+  streakCount,
+  streakMultiplier,
+  streakBonusPct,
   onResume,
   onOpenBazaar,
   onExitToTitle,
@@ -205,12 +259,19 @@ export function PauseModal({
       aria-modal="true"
       aria-labelledby="pause-title"
     >
-      <div className="w-full max-w-sm rounded-xl bg-[#1f1612] border border-amber-900/50 text-[#fbf6ee] p-6 shadow-2xl">
+      <div className="w-full max-w-sm max-h-[92dvh] overflow-y-auto rounded-xl bg-[#1f1612] border border-amber-900/50 text-[#fbf6ee] p-6 shadow-2xl">
         <h2 id="pause-title" className="font-display text-2xl font-bold text-amber-100">
           Shop Paused · पसल रोकियो
         </h2>
-        <p className="text-sm text-stone-300 mt-1 mb-6">
+        <p className="text-sm text-stone-300 mt-1">
           Take a sip of chiya or visit Ason Bazaar to upgrade your Khaja Ghar.
+        </p>
+        <p className="mt-2 mb-5 flex items-center gap-1.5 text-xs font-mono-tabular text-orange-200">
+          <Flame className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+          <span>
+            Daily Streak: {streakCount}d · {streakMultiplier}× Revenue &amp; XP
+            {streakBonusPct > 0 ? ` (+${streakBonusPct}%)` : ''}
+          </span>
         </p>
 
         <div className="flex flex-col gap-2.5">

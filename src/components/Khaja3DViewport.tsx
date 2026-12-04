@@ -307,9 +307,9 @@ export function Khaja3DViewport({
   }
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-[#1a120d]">
+    <div className="relative w-full h-full overflow-hidden bg-[#1a120d] touch-none">
       {/* ISOLATED 3D WEBGL CANVAS CONTAINER */}
-      <div ref={mountRef} className="absolute inset-0 w-full h-full" />
+      <div ref={mountRef} className="absolute inset-0 w-full h-full touch-none" />
 
       {/* PROJECTED 3D SCENE OVERLAYS (Zero backdrop-filter!) */}
       <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
@@ -372,7 +372,7 @@ export function Khaja3DViewport({
                                 ? onActionRef.current({ type: 'customer', customerId: c.instanceId })
                                 : onStartDishOnStation(order.dishId)
                             }
-                            className={`flex items-center justify-between gap-1 px-1.5 py-0.5 rounded text-[10px] sm:text-[11px] font-semibold cursor-pointer ${
+                            className={`flex items-center justify-between gap-1 px-2 py-1 rounded text-[10px] sm:text-[11px] font-semibold cursor-pointer ${
                               order.served
                                 ? 'opacity-35 line-through bg-stone-200'
                                 : readyMatch
@@ -459,12 +459,12 @@ export function Khaja3DViewport({
         {stovePos && stovePos.visible && (
           <div
             className="absolute -translate-x-1/2 -translate-y-full flex flex-col items-center"
-            style={{ left: `${Math.max(26, stovePos.x - 60)}px`, top: `${stovePos.y + 40}px` }}
+            style={{ left: `${Math.max(22, stovePos.x - 50)}px`, top: `${stovePos.y + 34}px` }}
           >
             <span className="text-[10px] font-bold text-[#fbf6ee] bg-[#2a1a10]/85 px-1.5 rounded mb-0.5">
               तातो
             </span>
-            <div className="w-3 h-20 rounded-full bg-[#241812] border border-amber-700/70 p-0.5 flex flex-col justify-end overflow-hidden">
+            <div className="w-2.5 sm:w-3 h-14 sm:h-20 rounded-full bg-[#241812] border border-amber-700/70 p-0.5 flex flex-col justify-end overflow-hidden">
               <div
                 className="w-full rounded-full transition-all duration-100"
                 style={{
@@ -496,7 +496,7 @@ export function Khaja3DViewport({
         {flamePos && flamePos.visible && (
           <button
             onClick={() => onActionRef.current({ type: 'toggle_flame' })}
-            className={`pointer-events-auto absolute -translate-x-1/2 px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-semibold border shadow cursor-pointer whitespace-nowrap ${
+            className={`pointer-events-auto absolute -translate-x-1/2 min-h-[28px] px-2.5 py-1 rounded-full text-[11px] font-semibold border shadow cursor-pointer whitespace-nowrap ${
               flameOn
                 ? 'bg-orange-600 text-white border-amber-300'
                 : 'bg-[#2a1a10]/95 text-amber-100 border-amber-800/70'
@@ -511,7 +511,7 @@ export function Khaja3DViewport({
         {!panOnStove && bhadhaPos && bhadhaPos.visible && (
           <button
             onClick={() => onActionRef.current({ type: 'place_pan' })}
-            className="pointer-events-auto absolute -translate-x-1/2 px-2 py-0.5 rounded-full bg-amber-400 hover:bg-amber-300 text-[#140e0b] text-[10px] sm:text-[11px] font-bold border-2 border-white shadow-lg cursor-pointer whitespace-nowrap animate-bounce"
+            className="pointer-events-auto absolute -translate-x-1/2 min-h-[28px] px-2.5 py-1 rounded-full bg-amber-400 hover:bg-amber-300 text-[#140e0b] text-[11px] font-bold border-2 border-white shadow-lg cursor-pointer whitespace-nowrap animate-bounce"
             style={{ left: `${bhadhaPos.x}px`, top: `${bhadhaPos.y}px` }}
           >
             भाँडा राख्नुस्
@@ -539,10 +539,10 @@ export function Khaja3DViewport({
             <button
               key={ing.id}
               onClick={() => onActionRef.current({ type: 'ingredient', id: ing.id })}
-              className={`pointer-events-auto absolute -translate-x-1/2 px-2 py-0.5 rounded-full text-[11px] font-semibold border shadow cursor-pointer whitespace-nowrap transition-transform ${
+              className={`pointer-events-auto absolute -translate-x-1/2 min-h-[28px] px-2.5 py-1 sm:py-0.5 rounded-full text-[11px] font-semibold border shadow cursor-pointer whitespace-nowrap transition-transform ${
                 isNeeded
-                  ? 'bg-amber-400 text-[#140e0b] border-white scale-110'
-                  : 'bg-[#2a1a10]/90 text-amber-100 border-amber-800/60 hover:bg-[#3c2618]'
+                  ? 'bg-amber-400 text-[#140e0b] border-white scale-105'
+                  : 'bg-[#2a1a10]/92 text-amber-100 border-amber-800/60 hover:bg-[#3c2618]'
               }`}
               style={{ left: `${pt.x}px`, top: `${pt.y}px` }}
             >
@@ -558,7 +558,7 @@ export function Khaja3DViewport({
             style={{ left: `${trayPos.x}px`, top: `${trayPos.y + 2}px` }}
           >
             {readyTray.length === 0 ? (
-              <span className="px-2 py-0.5 rounded-full bg-[#2a1a10]/85 text-amber-200/85 text-[10px] font-semibold border border-amber-800/50 whitespace-nowrap">
+              <span className="px-2.5 py-1 rounded-full bg-[#2a1a10]/85 text-amber-200/85 text-[11px] font-semibold border border-amber-800/50 whitespace-nowrap">
                 प्लेट
               </span>
             ) : (
@@ -575,7 +575,7 @@ export function Khaja3DViewport({
                     onClick={() =>
                       onActionRef.current({ type: 'ready_plate', plateId: plate.id })
                     }
-                    className={`px-2.5 py-0.5 rounded-full text-white text-[10px] font-bold border shadow cursor-pointer whitespace-nowrap ${
+                    className={`min-h-[28px] px-2.5 py-1 rounded-full text-white text-[11px] font-bold border shadow cursor-pointer whitespace-nowrap ${
                       waitingCust
                         ? 'bg-emerald-600 hover:bg-emerald-500 border-white ring-2 ring-emerald-300'
                         : 'bg-emerald-800 hover:bg-emerald-700 border-emerald-300'
@@ -595,7 +595,7 @@ export function Khaja3DViewport({
         {gallaPos && gallaPos.visible && (
           <button
             onClick={() => onActionRef.current({ type: 'galla' })}
-            className="pointer-events-auto absolute -translate-x-1/2 px-2 py-0.5 rounded-full bg-[#2a1a10]/95 hover:bg-[#3c2618] text-amber-200 text-[10px] sm:text-[11px] font-semibold border border-amber-800/70 shadow cursor-pointer whitespace-nowrap"
+            className="pointer-events-auto absolute -translate-x-1/2 min-h-[28px] px-2.5 py-1 sm:py-0.5 rounded-full bg-[#2a1a10]/95 hover:bg-[#3c2618] text-amber-200 text-[11px] font-semibold border border-amber-800/70 shadow cursor-pointer whitespace-nowrap"
             style={{ left: `${gallaPos.x}px`, top: `${gallaPos.y}px` }}
           >
             गल्ला
@@ -605,7 +605,7 @@ export function Khaja3DViewport({
         {khataPos && khataPos.visible && (
           <button
             onClick={() => onActionRef.current({ type: 'khata' })}
-            className="pointer-events-auto absolute -translate-x-1/2 px-2 py-0.5 rounded-full bg-[#2a1a10]/95 hover:bg-[#3c2618] text-amber-200 text-[10px] sm:text-[11px] font-semibold border border-amber-800/70 shadow cursor-pointer whitespace-nowrap"
+            className="pointer-events-auto absolute -translate-x-1/2 min-h-[28px] px-2.5 py-1 sm:py-0.5 rounded-full bg-[#2a1a10]/95 hover:bg-[#3c2618] text-amber-200 text-[11px] font-semibold border border-amber-800/70 shadow cursor-pointer whitespace-nowrap"
             style={{ left: `${khataPos.x}px`, top: `${khataPos.y}px` }}
           >
             खाता
@@ -619,7 +619,7 @@ export function Khaja3DViewport({
           >
             <button
               onClick={() => onActionRef.current({ type: 'radio' })}
-              className={`px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-semibold border shadow cursor-pointer whitespace-nowrap ${
+              className={`min-h-[28px] px-2.5 py-1 sm:py-0.5 rounded-full text-[11px] font-semibold border shadow cursor-pointer whitespace-nowrap ${
                 radioOn
                   ? 'bg-emerald-700 hover:bg-emerald-600 text-white border-emerald-300'
                   : 'bg-[#2a1a10]/95 hover:bg-[#3c2618] text-amber-200 border-amber-800/70'
@@ -631,7 +631,7 @@ export function Khaja3DViewport({
               <button
                 onClick={() => onActionRef.current({ type: 'radio_news' })}
                 disabled={radioNewsBusy}
-                className="px-1.5 py-0.5 rounded-full bg-amber-500 hover:bg-amber-400 text-[#140e0b] text-[9px] sm:text-[10px] font-bold border border-amber-200 shadow cursor-pointer whitespace-nowrap disabled:opacity-60"
+                className="min-h-[28px] px-2 py-1 sm:py-0.5 rounded-full bg-amber-500 hover:bg-amber-400 text-[#140e0b] text-[10px] font-bold border border-amber-200 shadow cursor-pointer whitespace-nowrap disabled:opacity-60"
               >
                 {radioNewsBusy ? '...' : '📰'}
               </button>
@@ -642,7 +642,7 @@ export function Khaja3DViewport({
         {dustbinPos && dustbinPos.visible && (
           <button
             onClick={() => onActionRef.current({ type: 'dustbin' })}
-            className="pointer-events-auto absolute -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-[#2a1a10]/95 hover:bg-[#3c2618] text-stone-200 text-[11px] font-semibold border border-amber-800/70 shadow cursor-pointer whitespace-nowrap"
+            className="pointer-events-auto absolute -translate-x-1/2 min-h-[28px] px-2.5 py-1 sm:py-0.5 rounded-full bg-[#2a1a10]/95 hover:bg-[#3c2618] text-stone-200 text-[11px] font-semibold border border-amber-800/70 shadow cursor-pointer whitespace-nowrap"
             style={{ left: `${dustbinPos.x}px`, top: `${dustbinPos.y}px` }}
           >
             फोहोर
@@ -652,7 +652,7 @@ export function Khaja3DViewport({
         {bucketPos && bucketPos.visible && (
           <button
             onClick={() => onActionRef.current({ type: 'bucket' })}
-            className="pointer-events-auto absolute -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-[#2a1a10]/95 hover:bg-[#3c2618] text-sky-200 text-[11px] font-semibold border border-amber-800/70 shadow cursor-pointer whitespace-nowrap"
+            className="pointer-events-auto absolute -translate-x-1/2 min-h-[28px] px-2.5 py-1 sm:py-0.5 rounded-full bg-[#2a1a10]/95 hover:bg-[#3c2618] text-sky-200 text-[11px] font-semibold border border-amber-800/70 shadow cursor-pointer whitespace-nowrap"
             style={{ left: `${bucketPos.x}px`, top: `${bucketPos.y}px` }}
           >
             धुनु
@@ -719,7 +719,7 @@ export function Khaja3DViewport({
 
         <button
           onClick={() => setMobileCookOpen((o) => !o)}
-          className="lg:hidden flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1c120d]/92 hover:bg-[#2c1d15] border border-amber-700/70 text-[10px] font-bold text-amber-200 shadow-lg cursor-pointer whitespace-nowrap"
+          className="lg:hidden flex items-center gap-1 min-h-[30px] px-2.5 py-1 rounded-lg bg-[#1c120d]/92 hover:bg-[#2c1d15] border border-amber-700/70 text-[11px] font-bold text-amber-200 shadow-lg cursor-pointer whitespace-nowrap"
         >
           <span>🍳 Cook</span>
           <span>{mobileCookOpen ? '▾' : '▴'}</span>

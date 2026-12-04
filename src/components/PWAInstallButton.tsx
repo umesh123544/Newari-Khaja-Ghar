@@ -22,9 +22,9 @@ export function ShareGameButton({ variant = 'header' }: PWAInstallButtonProps) {
   const [openMenu, setOpenMenu] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const shareTitle = 'Newari Khaja Ghar · नेवारी खाजा घर';
+  const shareTitle = 'नेवारी खाजा घर · Newari Khaja Ghar — aafnai khaja pasal chalaunus';
   const shareText =
-    'नेवारी खाजा घर 3D खेल खेल्नुहोस्! बारा, छोइला, योमरी र जुजु धौ बनाएर ग्राहकलाई खुवाउनुहोस्:';
+    'Bara, Choila, Yomari pakaunus, paisa linus, galla ko hisab milaunus! Phone ra computer duitai ma free khelnus:';
   const shareUrl = getShareUrl();
   const combinedShareMessage = `${shareText}\n${shareUrl}`;
   const whatsappHref = `https://api.whatsapp.com/send?text=${encodeURIComponent(
@@ -33,31 +33,8 @@ export function ShareGameButton({ variant = 'header' }: PWAInstallButtonProps) {
 
   const handleShareClick = async () => {
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-      const isIOS =
-        /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-
       try {
-        if (!isIOS) {
-          const res = await fetch('/og-share-card.jpg');
-          if (res.ok) {
-            const blob = await res.blob();
-            const imgFile = new File([blob], 'newari-khaja-ghar.jpg', {
-              type: 'image/jpeg',
-            });
-            // Put the link directly inside `text` (and omit separate `url`) so Android/WhatsApp
-            // keeps the photo + message + clickable link together in a single message.
-            if (navigator.canShare?.({ files: [imgFile], text: combinedShareMessage })) {
-              await navigator.share({
-                title: shareTitle,
-                text: combinedShareMessage,
-                files: [imgFile],
-              });
-              return;
-            }
-          }
-        }
-
+        // Share the URL directly (without `files`) so WhatsApp renders the rich OpenGraph link preview card
         await navigator.share({
           title: shareTitle,
           text: shareText,

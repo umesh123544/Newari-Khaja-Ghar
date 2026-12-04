@@ -6,6 +6,8 @@ import {
   Cloud,
   CloudRain,
   Flame,
+  Maximize2,
+  Minimize2,
   Pause,
   ShoppingBag,
   Star,
@@ -15,6 +17,16 @@ import {
   VolumeX,
   XCircle,
 } from 'lucide-react';
+import {
+  getDailyStreakReward,
+  getLocalDateKey,
+  loadStoredStreak,
+  previewDailyStreak,
+  recordDailyVisit,
+  saveStoredStreak,
+  type DailyStreakState,
+  type StreakVisitStatus,
+} from './game/streak';
 import {
   COMBO_WINDOW_SEC,
   CUSTOMER_ARCHETYPES,
@@ -57,6 +69,13 @@ import { BazaarShopModal } from './components/BazaarShopModal';
 import { DaySummaryModal, PauseModal } from './components/GameModals';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { useLocalDateTime } from './utils/localDateTime';
+import {
+  enterFullscreen,
+  isFullscreenSupported,
+  isInFullscreen,
+  isMobileViewport,
+  toggleFullscreen,
+} from './utils/fullscreen';
 
 type GameState = 'TITLE_MENU' | 'PLAYING' | 'PAUSED' | 'DAY_SUMMARY';
 
@@ -68,6 +87,7 @@ interface PersistentSave {
   ownedDecor: DecorId[];
   ownedEquipment: EquipmentId[];
   totalServed: number;
+  streak?: DailyStreakState;
 }
 
 const SAVE_KEY = 'newari_khaja_ghar_3d_v1';
@@ -100,6 +120,7 @@ function loadSave(): PersistentSave | null {
       ownedDecor: parsed.ownedDecor ?? [],
       ownedEquipment: parsed.ownedEquipment ?? [],
       totalServed: parsed.totalServed ?? 0,
+      streak: parsed.streak,
     };
   } catch {
     return null;
@@ -164,6 +185,13 @@ export default function App() {
   const [totalServed, setTotalServed] = useState<number>(
     existingSave?.totalServed ?? INITIAL_SAVE.totalServed
   );
+  const [streakState, setStreakState] = useState<DailyStreakState>(() =>
+    loadStoredStreak(existingSave?.streak)
+  );
+  const streakReward = useMemo(
+    () => getDailyStreakReward(Math.max(1, streakState.streakCount)),
+    [streakState.streakCount]
+  );
 
   const bonuses = useMemo(
     () => getShopBonuses(ownedDecor, ownedEquipment, xp),
@@ -174,12 +202,22 @@ export default function App() {
   const [dayTimeLeft, setDayTimeLeft] = useState<number>(DAY_DURATION_SEC);
   const [daySales, setDaySales] = useState<number>(0);
   const [dayTips, setDayTips] = useState<number>(0);
+  const [dayStreakBonusRs, setDayStreakBonusRs] = useState<number>(0);
+  const [dayStreakBonusXp, setDayStreakBonusXp] = useState<number>(0);
   const [customersServedToday, setCustomersServedToday] = useState<number>(0);
   const [customersLostToday, setCustomersLostToday] = useState<number>(0);
   const [reputation, setReputation] = useState<number>(5);
   const [comboCount, setComboCount] = useState<number>(0);
   const [comboTimeLeft, setComboTimeLeft] = useState<number>(0);
   const [bestComboToday, setBestComboToday] = useState<number>(0);
+  const [streakBanner, setStreakBanner] = useState<{
+    id: number;
+    status: StreakVisitStatus;
+    streakCount: number;
+    previousStreak: number;
+    bonusPct: number;
+    multiplier: number;
+  } | null>(null);
 
   const [dailyMission, setDailyMission] = useState<DailyMissionDefinition>(() =>
     getDailyMissionForDay(
@@ -232,8 +270,10 @@ export default function App() {
     ...INITIAL_GALLA_COUNTS,
   }));
 
-  // Audio, Radio News & Nepali AI Voice
+  // Audio, Radio News, Fullscreen & Nepali AI Voice
   const [muted, setMuted] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() => isInFullscreen());
+  const canFullscreen = isFullscreenSupported();
   const [musicEnabled, setMusicEnabled] = useState(false);
   const [radioSpeaking, setRadioSpeaking] = useState(false);
   const [radioNewsBusy, setRadioNewsBusy] = useState(false);
@@ -248,6 +288,8 @@ export default function App() {
     id: number;
     amount: number;
     tip: number;
+    streakBonusRs?: number;
+    streakDays?: number;
     combo?: number;
     xpMultiplier?: number;
     reason?: string | null;
@@ -289,6 +331,8 @@ export default function App() {
     activePayingCustomerId,
     dailyMissionTargetDishId: dailyMission.targetDishId,
     weather,
+    streakState,
+    streakReward,
   });
 
   stateRef.current = {
@@ -310,6 +354,8 @@ export default function App() {
     activePayingCustomerId,
     dailyMissionTargetDishId: dailyMission.targetDishId,
     weather,
+    streakState,
+    streakReward,
   };
 
   // Persist progress
@@ -323,13 +369,26 @@ export default function App() {
       ownedDecor,
       ownedEquipment,
       totalServed,
+      streak: streakState,
     };
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(payload));
     } catch {
       // ignore
     }
-  }, [money, day, xp, unlockedDishes, ownedDecor, ownedEquipment, totalServed, gameState, existingSave]);
+    saveStoredStreak(streakState);
+  }, [
+    money,
+    day,
+    xp,
+    unlockedDishes,
+    ownedDecor,
+    ownedEquipment,
+    totalServed,
+    streakState,
+    gameState,
+    existingSave,
+  ]);
 
   // Ensure mobile browsers / installed PWAs allow free portrait <-> landscape auto-rotation
   useEffect(() => {
@@ -548,9 +607,14 @@ export default function App() {
     };
     window.addEventListener('popstate', handlePopState);
     window.addEventListener('pagehide', handlePageHide);
+    const handleFsChange = () => setIsFullscreen(isInFullscreen());
+    document.addEventListener('fullscreenchange', handleFsChange);
+    document.addEventListener('webkitfullscreenchange', handleFsChange);
     return () => {
       window.removeEventListener('popstate', handlePopState);
       window.removeEventListener('pagehide', handlePageHide);
+      document.removeEventListener('fullscreenchange', handleFsChange);
+      document.removeEventListener('webkitfullscreenchange', handleFsChange);
     };
   }, [exitToTitleMenu, turnRadioOff]);
 
@@ -594,10 +658,52 @@ export default function App() {
     });
   }, []);
 
+  const commitDailyStreakVisit = useCallback((announceFirstDay = false) => {
+    const { nextState, status, previousStreak } = recordDailyVisit(
+      stateRef.current.streakState,
+      new Date()
+    );
+    stateRef.current.streakState = nextState;
+    stateRef.current.streakReward = getDailyStreakReward(Math.max(1, nextState.streakCount));
+    setStreakState(nextState);
+    saveStoredStreak(nextState);
+
+    if (
+      status === 'continued' ||
+      status === 'reset' ||
+      (status === 'started' && announceFirstDay)
+    ) {
+      const reward = getDailyStreakReward(nextState.streakCount);
+      const bannerId = Date.now();
+      setStreakBanner({
+        id: bannerId,
+        status,
+        streakCount: nextState.streakCount,
+        previousStreak,
+        bonusPct: reward.bonusPct,
+        multiplier: reward.revenueMultiplier,
+      });
+      window.setTimeout(() => {
+        setStreakBanner((curr) => (curr?.id === bannerId ? null : curr));
+      }, 5200);
+    }
+  }, []);
+
+  // Automatically record streak progression if midnight crosses while playing
+  useEffect(() => {
+    if (gameState !== 'PLAYING') return;
+    const todayKey = getLocalDateKey();
+    if (streakState.lastPlayedDate && streakState.lastPlayedDate !== todayKey) {
+      commitDailyStreakVisit(false);
+    }
+  }, [gameState, localClock.dateText, streakState.lastPlayedDate, commitDailyStreakVisit]);
+
   const resetDayBoard = useCallback((burnerCount: number) => {
     setDayTimeLeft(DAY_DURATION_SEC);
     setDaySales(0);
     setDayTips(0);
+    setDayStreakBonusRs(0);
+    setDayStreakBonusXp(0);
     setCustomersServedToday(0);
     setCustomersLostToday(0);
     setReputation(5);
@@ -627,6 +733,10 @@ export default function App() {
 
   const startNewCareer = useCallback(() => {
     nepaliAudio.unlock();
+    if (isMobileViewport()) {
+      void enterFullscreen(true);
+    }
+    commitDailyStreakVisit(true);
     prevLevelRef.current = 1;
     setMoney(INITIAL_SAVE.money);
     setDay(1);
@@ -649,10 +759,14 @@ export default function App() {
       'Jojolapa! Newari Khaja Ghar khulyo hai!',
       { priority: true }
     );
-  }, [resetDayBoard]);
+  }, [commitDailyStreakVisit, resetDayBoard]);
 
   const continueCareer = useCallback(() => {
     nepaliAudio.unlock();
+    if (isMobileViewport()) {
+      void enterFullscreen(true);
+    }
+    commitDailyStreakVisit(false);
     setWeather(getStartingWeatherForDay(day));
     setDailyMission(getDailyMissionForDay(day, bonuses.tier.level, unlockedDishes));
     resetDayBoard(bonuses.burnerCount);
@@ -665,10 +779,18 @@ export default function App() {
       'Jojolapa! Aaja pani mitho khaja bechau!',
       { priority: true }
     );
-  }, [day, bonuses.tier.level, bonuses.burnerCount, unlockedDishes, resetDayBoard]);
+  }, [
+    commitDailyStreakVisit,
+    day,
+    bonuses.tier.level,
+    bonuses.burnerCount,
+    unlockedDishes,
+    resetDayBoard,
+  ]);
 
   const startNextDay = useCallback(() => {
     nepaliAudio.unlock();
+    commitDailyStreakVisit(false);
     const nextDay = day + 1;
     setDay(nextDay);
     setWeather(getStartingWeatherForDay(nextDay));
@@ -682,7 +804,14 @@ export default function App() {
       'Naya din suru bhayo! Swagatam!',
       { priority: true }
     );
-  }, [day, bonuses.tier.level, bonuses.burnerCount, unlockedDishes, resetDayBoard]);
+  }, [
+    commitDailyStreakVisit,
+    day,
+    bonuses.tier.level,
+    bonuses.burnerCount,
+    unlockedDishes,
+    resetDayBoard,
+  ]);
 
   const spawnCustomer = useCallback(() => {
     const {
@@ -1006,7 +1135,13 @@ export default function App() {
       // 5. End of day check
       const stillAtCounter = currCustomers.some((c) => c.phase !== 'walking_out');
       if (nextTimeLeft <= 0 && !stillAtCounter) {
-        setXp((prevXp) => prevXp + 60);
+        const baseEndXp = 60;
+        const endDayXp = Math.round(baseEndXp * stateRef.current.streakReward.xpMultiplier);
+        const bonusXp = Math.max(0, endDayXp - baseEndXp);
+        setXp((prevXp) => prevXp + endDayXp);
+        if (bonusXp > 0) {
+          setDayStreakBonusXp((prev) => prev + bonusXp);
+        }
         setGameState('DAY_SUMMARY');
         nepaliAudio.playDayComplete();
         nepaliAudio.speakNepali(
@@ -1377,8 +1512,13 @@ export default function App() {
     if (targetDishServedCount > 0) {
       setMissionDishServedCount((n) => n + targetDishServedCount);
     }
-    const serveXp = Math.round(servedCount * 20 * stateRef.current.comboBoost.xpMultiplier);
+    const baseServeXp = Math.round(servedCount * 20 * stateRef.current.comboBoost.xpMultiplier);
+    const serveXp = Math.round(baseServeXp * stateRef.current.streakReward.xpMultiplier);
+    const serveStreakXp = Math.max(0, serveXp - baseServeXp);
     setXp((prev) => prev + serveXp);
+    if (serveStreakXp > 0) {
+      setDayStreakBonusXp((prev) => prev + serveStreakXp);
+    }
     nepaliAudio.playIngredientDrop();
 
     const allServed = updatedOrders.every((o) => o.served);
@@ -1444,8 +1584,13 @@ export default function App() {
     if (stateRef.current.dailyMissionTargetDishId === plate.dishId) {
       setMissionDishServedCount((n) => n + 1);
     }
-    const serveXp = Math.round(20 * stateRef.current.comboBoost.xpMultiplier);
+    const baseServeXp = Math.round(20 * stateRef.current.comboBoost.xpMultiplier);
+    const serveXp = Math.round(baseServeXp * stateRef.current.streakReward.xpMultiplier);
+    const serveStreakXp = Math.max(0, serveXp - baseServeXp);
     setXp((prev) => prev + serveXp);
+    if (serveStreakXp > 0) {
+      setDayStreakBonusXp((prev) => prev + serveStreakXp);
+    }
     nepaliAudio.playIngredientDrop();
 
     let marked = false;
@@ -1668,12 +1813,26 @@ export default function App() {
       bonuses.tipMultiplier * nextComboBoost.tipBonusMultiplier
     );
     const tip = tipResult.tip;
-    const netEarned = target.billAmount + tip;
-    const gainedXp = Math.round((35 + tipResult.xpBonus) * nextComboBoost.xpMultiplier);
+    const baseEarned = target.billAmount + tip;
+    const activeStreak = stateRef.current.streakReward;
+    const streakRevenueBonus =
+      activeStreak.revenueMultiplier > 1
+        ? Math.max(1, Math.round(baseEarned * (activeStreak.revenueMultiplier - 1)))
+        : 0;
+    const netEarned = baseEarned + streakRevenueBonus;
+    const baseXp = Math.round((35 + tipResult.xpBonus) * nextComboBoost.xpMultiplier);
+    const gainedXp = Math.round(baseXp * activeStreak.xpMultiplier);
+    const streakXpBonus = Math.max(0, gainedXp - baseXp);
 
     setMoney((m) => m + netEarned);
     setDaySales((s) => s + netEarned);
     setDayTips((t) => t + tip);
+    if (streakRevenueBonus > 0) {
+      setDayStreakBonusRs((s) => s + streakRevenueBonus);
+    }
+    if (streakXpBonus > 0) {
+      setDayStreakBonusXp((x) => x + streakXpBonus);
+    }
     setCustomersServedToday((n) => n + 1);
     setTotalServed((n) => n + 1);
     setXp((prev) => prev + gainedXp);
@@ -1692,6 +1851,8 @@ export default function App() {
       id: popupId,
       amount: netEarned,
       tip,
+      streakBonusRs: streakRevenueBonus,
+      streakDays: activeStreak.streakCount,
       combo: nextCombo >= 2 ? nextCombo : 0,
       xpMultiplier: nextComboBoost.xpMultiplier,
       reason: tipResult.reasonNepali,
@@ -1840,11 +2001,20 @@ export default function App() {
   );
 
   const handleResetProgress = useCallback(() => {
+    const freshStreak: DailyStreakState = {
+      streakCount: 0,
+      lastPlayedDate: null,
+      bestStreak: 0,
+    };
+    stateRef.current.streakState = freshStreak;
+    stateRef.current.streakReward = getDailyStreakReward(1);
+    setStreakState(freshStreak);
     try {
       localStorage.removeItem(SAVE_KEY);
     } catch {
       // ignore
     }
+    saveStoredStreak(freshStreak);
     startNewCareer();
   }, [startNewCareer]);
 
@@ -1945,12 +2115,17 @@ export default function App() {
 
   if (gameState === 'TITLE_MENU') {
     const savedTier = getShopBonuses(ownedDecor, ownedEquipment, xp).tier;
+    const streakPreview = previewDailyStreak(streakState);
     return (
       <TitleScreen
         hasSavedGame={Boolean(existingSave)}
         savedDay={day}
         savedMoney={money}
         savedShopTitle={`Lv.${savedTier.level} · ${savedTier.title}`}
+        streakCount={streakPreview.displayStreakCount}
+        bestStreak={streakState.bestStreak}
+        streakStatus={streakPreview.status}
+        streakReward={streakPreview.reward}
         muted={muted}
         onToggleMute={toggleMute}
         onStartNew={startNewCareer}
@@ -1963,7 +2138,7 @@ export default function App() {
   const weatherDef = getWeatherDefinition(weather);
 
   return (
-    <div className="relative w-full h-dvh overflow-hidden bg-[#140e0b] text-[#fbf6ee]">
+    <div className="fixed inset-0 w-screen h-dvh overflow-hidden bg-[#140e0b] text-[#fbf6ee] touch-none">
       <Khaja3DViewport
         flameOn={flameOn}
         panOnStove={panOnStove}
@@ -2005,7 +2180,7 @@ export default function App() {
       />
 
       {/* UNIFIED COMPACT TOP HUD BAR (prevents left/right pill collisions on mobile landscape) */}
-      <div className="pointer-events-none fixed top-0 inset-x-0 z-20 px-2 pt-1.5 sm:px-3 sm:pt-2 flex items-start justify-between gap-2">
+      <div className="pointer-events-none fixed top-0 inset-x-0 z-20 pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] pt-1.5 sm:px-3 sm:pt-2 flex items-start justify-between gap-2">
         {/* LEFT STATUS PILL (Day · Lv · Local Time · Weather) */}
         <div
           title={weatherDef.effectSummary}
@@ -2049,6 +2224,19 @@ export default function App() {
                 <Sun className="w-3.5 h-3.5 shrink-0" />
               )}
               <span>{weatherDef.label}</span>
+            </span>
+            <span aria-hidden="true" className="text-amber-500/70">·</span>
+            <span
+              className="inline-flex items-center gap-1 text-orange-300 shrink-0 font-mono-tabular"
+              title={`Daily Streak: ${streakReward.streakCount} consecutive day(s) · ${streakReward.revenueMultiplier}× Revenue & XP (+${streakReward.bonusPct}%)`}
+            >
+              <Flame className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+              <span>{streakReward.streakCount}d</span>
+              {streakReward.bonusPct > 0 && (
+                <span className="hidden sm:inline text-emerald-300">
+                  · {streakReward.revenueMultiplier}×
+                </span>
+              )}
             </span>
           </div>
 
@@ -2122,6 +2310,23 @@ export default function App() {
             {muted ? <VolumeX className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : <Volume2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
           </button>
 
+          {canFullscreen && (
+            <button
+              onClick={() => {
+                void toggleFullscreen().then(setIsFullscreen);
+              }}
+              aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+              title={isFullscreen ? 'Exit Fullscreen' : 'Full Screen'}
+              className="p-1.5 rounded-full bg-[#4e321e] hover:bg-[#613f26] text-amber-200 cursor-pointer shrink-0"
+            >
+              {isFullscreen ? (
+                <Minimize2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              ) : (
+                <Maximize2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              )}
+            </button>
+          )}
+
           <button
             onClick={() => setGameState((s) => (s === 'PAUSED' ? 'PLAYING' : 'PAUSED'))}
             aria-label="Pause game"
@@ -2143,8 +2348,11 @@ export default function App() {
           {earnPopup.tip > 0
             ? `(Tip +रु ${earnPopup.tip}${earnPopup.reason ? ` · ${earnPopup.reason}` : ''})`
             : ''}
+          {earnPopup.streakBonusRs && earnPopup.streakBonusRs > 0
+            ? ` · 🔥${earnPopup.streakDays}d +रु ${earnPopup.streakBonusRs}`
+            : ''}
           {earnPopup.combo && earnPopup.combo >= 2
-            ? ` · 🔥${earnPopup.combo}× (${earnPopup.xpMultiplier}× XP)`
+            ? ` · ⚡${earnPopup.combo}× (${earnPopup.xpMultiplier}× XP)`
             : ''}
         </div>
       )}
@@ -2308,8 +2516,34 @@ export default function App() {
         </div>
       )}
 
+      {/* DAILY STREAK WELCOME / MULTIPLIER TOAST BANNER */}
+      {streakBanner && !missionBanner && (
+        <div className="pointer-events-auto fixed top-14 lg:top-20 left-1/2 -translate-x-1/2 z-30 w-max max-w-[90vw]">
+          <button
+            onClick={() => setStreakBanner(null)}
+            className="flex flex-col items-center px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#7c2d12] via-[#b45309] to-[#7c2d12] border border-amber-300 text-amber-50 shadow-2xl cursor-pointer"
+          >
+            <span className="text-xs font-bold text-amber-200 flex items-center gap-1.5">
+              <Flame className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              <span>
+                {streakBanner.status === 'continued'
+                  ? `Daily Streak Day ${streakBanner.streakCount} · लगातार ${toNepaliDigits(streakBanner.streakCount)} दिन!`
+                  : streakBanner.status === 'reset'
+                    ? `Streak Reset (was ${streakBanner.previousStreak}d) · नयाँ सुरुवात!`
+                    : 'Day 1 Streak Started · पहिलो दिन!'}
+              </span>
+            </span>
+            <span className="text-sm font-extrabold font-mono-tabular">
+              {streakBanner.bonusPct > 0
+                ? `${streakBanner.multiplier}× Revenue & XP Active (+${streakBanner.bonusPct}%)`
+                : 'Return tomorrow to unlock 1.1× Revenue & XP!'}
+            </span>
+          </button>
+        </div>
+      )}
+
       {/* WEATHER CHANGE TOAST BANNER */}
-      {weatherBanner && !missionBanner && (
+      {weatherBanner && !missionBanner && !streakBanner && (
         <div className="pointer-events-none fixed top-12 lg:top-20 left-1/2 -translate-x-1/2 z-20 w-max max-w-[90vw]">
           <div className="flex items-center gap-2 px-4 py-1.5 rounded-xl bg-[#1e293b]/95 border border-sky-400/60 text-sky-100 shadow-xl text-xs font-semibold">
             {weatherBanner.weather === 'rainy' ? (
@@ -2399,6 +2633,16 @@ export default function App() {
           customersServed={customersServedToday}
           customersLost={customersLostToday}
           bestCombo={bestComboToday}
+          dailyStreak={{
+            streakCount: streakReward.streakCount,
+            bestStreak: streakState.bestStreak,
+            multiplier: streakReward.revenueMultiplier,
+            bonusPct: streakReward.bonusPct,
+            nextMultiplier: streakReward.nextRevenueMultiplier,
+            nextBonusPct: streakReward.nextBonusPct,
+            earnedBonusRs: dayStreakBonusRs,
+            earnedBonusXp: dayStreakBonusXp,
+          }}
           dailyMission={{
             title: dailyMission.title,
             nepaliTitle: dailyMission.nepaliTitle,
@@ -2424,6 +2668,9 @@ export default function App() {
 
       {gameState === 'PAUSED' && !bazaarOpen && (
         <PauseModal
+          streakCount={streakReward.streakCount}
+          streakMultiplier={streakReward.revenueMultiplier}
+          streakBonusPct={streakReward.bonusPct}
           onResume={() => setGameState('PLAYING')}
           onOpenBazaar={() => setBazaarOpen(true)}
           onExitToTitle={() => {
