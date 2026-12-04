@@ -3,14 +3,18 @@ import { X } from 'lucide-react';
 import {
   DISHES,
   GALLA_DENOMINATIONS,
+  calculateCustomerTip,
+  getCustomerArchetype,
   getDishEffectivePrice,
 } from '../game/data';
+import { CustomerSprite } from './CustomerSprite';
 import type { ActiveCustomer3D } from './Khaja3DViewport';
 import { NepaliNote, type RupeeDenomination } from './NepaliNote';
 
 interface GallaModalProps {
   customer: ActiveCustomer3D;
   priceMultiplier: number;
+  tipMultiplier: number;
   drinkBonusRs: number;
   gallaCounts: Record<RupeeDenomination, number>;
   changeGivenNotes: RupeeDenomination[];
@@ -25,6 +29,7 @@ interface GallaModalProps {
 export function GallaModal({
   customer,
   priceMultiplier,
+  tipMultiplier,
   drinkBonusRs,
   gallaCounts,
   changeGivenNotes,
@@ -36,6 +41,16 @@ export function GallaModal({
   onClose,
 }: GallaModalProps) {
   const [hisabHelpOpen, setHisabHelpOpen] = useState(true);
+
+  const archetype = getCustomerArchetype(customer.archetypeId);
+  const patienceRatio = customer.patienceLeft / customer.maxPatience;
+  const tipPreview = calculateCustomerTip(
+    customer.archetypeId,
+    customer.billAmount,
+    customer.orders,
+    patienceRatio,
+    tipMultiplier
+  );
 
   const changeDue = Math.max(0, customer.paidTotal - customer.billAmount);
   const selectedTotal = changeGivenNotes.reduce((a, b) => a + b, 0);
@@ -145,9 +160,21 @@ export function GallaModal({
             <div className="md:col-span-4 flex flex-col gap-3">
               {/* Receipt Card */}
               <div className="rounded-xl bg-[#fffdf8] border border-[#e5d5b5] shadow-sm p-3.5">
-                <h3 className="text-center text-sm font-bold text-[#6b3b1a] border-b border-[#efe2c9] pb-1.5 mb-2">
-                  बिल — {customer.nepaliName}
-                </h3>
+                <div className="flex items-center gap-2.5 border-b border-[#efe2c9] pb-2 mb-2">
+                  <CustomerSprite
+                    archetypeId={customer.archetypeId}
+                    mood={patienceRatio > 0.5 ? 'happy' : patienceRatio > 0.25 ? 'waiting' : 'urgent'}
+                    className="w-11 h-13 shrink-0 rounded-lg bg-[#f6ead0] border border-[#dfc8a0] p-0.5"
+                  />
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-bold text-[#6b3b1a] truncate">
+                      बिल — {customer.nepaliName}
+                    </h3>
+                    <span className="inline-block px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-[10px] font-bold text-[#78350f]">
+                      {archetype.behaviorBadgeNepali}
+                    </span>
+                  </div>
+                </div>
                 <div className="space-y-1 text-xs text-[#3b2618]">
                   {receiptRows.map((row) => (
                     <div
@@ -168,6 +195,15 @@ export function GallaModal({
                   <span>जम्मा</span>
                   <span className="font-mono-tabular">Rs {customer.billAmount}</span>
                 </div>
+                <div className="mt-1.5 pt-1.5 border-t border-[#efe2c9] flex items-center justify-between text-xs font-bold text-emerald-800">
+                  <span>{tipPreview.reasonNepali ?? 'टिप (Tip)'}</span>
+                  <span className="font-mono-tabular">
+                    {tipPreview.tip > 0 ? `+Rs ${tipPreview.tip}` : 'Rs 0'}
+                  </span>
+                </div>
+                <p className="mt-1 text-[10px] text-[#7c5a3a] leading-snug">
+                  {archetype.behaviorHintNepali}
+                </p>
               </div>
 
               {/* Cash Given by Customer */}

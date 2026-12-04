@@ -1,4 +1,17 @@
+import { CheckCircle2, Target, XCircle } from 'lucide-react';
 import { PWAInstallButton, ShareGameButton } from './PWAInstallButton';
+
+interface DaySummaryMission {
+  title: string;
+  nepaliTitle: string;
+  description: string;
+  progress: number;
+  target: number;
+  completed: boolean;
+  failed: boolean;
+  rewardRs: number;
+  rewardXp: number;
+}
 
 interface DaySummaryModalProps {
   day: number;
@@ -7,6 +20,8 @@ interface DaySummaryModalProps {
   dayTips: number;
   customersServed: number;
   customersLost: number;
+  bestCombo?: number;
+  dailyMission?: DaySummaryMission;
   shopLevelTitle: string;
   shopLevel: number;
   xpProgressPct: number;
@@ -25,6 +40,8 @@ export function DaySummaryModal({
   dayTips,
   customersServed,
   customersLost,
+  bestCombo = 0,
+  dailyMission,
   shopLevelTitle,
   shopLevel,
   xpProgressPct,
@@ -102,6 +119,11 @@ export function DaySummaryModal({
             <p className="text-lg font-semibold font-mono-tabular text-stone-100 mt-0.5">
               {customersServed} Happy
             </p>
+            {bestCombo >= 2 && (
+              <p className="text-xs text-amber-400 mt-0.5 font-mono-tabular">
+                Best Streak: 🔥 {bestCombo}× Combo
+              </p>
+            )}
           </div>
           <div className="p-3.5 rounded-lg bg-[#16100d] border border-amber-900/30">
             <p className="text-xs text-stone-400">Walked Away</p>
@@ -110,6 +132,39 @@ export function DaySummaryModal({
             </p>
           </div>
         </div>
+
+        {dailyMission && (
+          <div className="mb-6 p-3.5 rounded-lg bg-[#16100d] border border-amber-900/40 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-200">
+                {dailyMission.completed ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                ) : dailyMission.failed ? (
+                  <XCircle className="w-4 h-4 text-red-400 shrink-0" />
+                ) : (
+                  <Target className="w-4 h-4 text-amber-400 shrink-0" />
+                )}
+                <span className="truncate">
+                  Daily Mission · {dailyMission.nepaliTitle}
+                </span>
+              </div>
+              <p className="text-xs text-stone-300 mt-0.5">{dailyMission.description}</p>
+            </div>
+            <div className="text-right shrink-0">
+              {dailyMission.completed ? (
+                <p className="text-xs font-bold text-emerald-400 font-mono-tabular">
+                  Cleared · +रु {dailyMission.rewardRs} · +{dailyMission.rewardXp} XP
+                </p>
+              ) : dailyMission.failed ? (
+                <p className="text-xs font-semibold text-red-400">Failed</p>
+              ) : (
+                <p className="text-xs font-semibold text-amber-300 font-mono-tabular">
+                  {Math.min(dailyMission.progress, dailyMission.target)}/{dailyMission.target}
+                </p>
+              )}
+            </div>
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center justify-end gap-3">
           <button

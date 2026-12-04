@@ -44,9 +44,24 @@ export type CustomerArchetypeId =
   | 'pasal_dai'
   | 'college_didi'
   | 'bhaktapur_baje'
+  | 'sarangi_artist'
   | 'office_kanchha'
   | 'mountain_trekker'
-  | 'local_sahuji';
+  | 'doctor_didi'
+  | 'festive_aama'
+  | 'local_sahuji'
+  | 'food_critic';
+
+export type TipBehaviorType =
+  | 'balanced'
+  | 'budget_exact'
+  | 'favorite_lover'
+  | 'speed_rush'
+  | 'steady_blessing'
+  | 'generous_big_note'
+  | 'vip_combo';
+
+export type PaymentStyle = 'small_notes' | 'mixed' | 'big_notes';
 
 export interface IngredientDefinition {
   id: IngredientId;
@@ -111,6 +126,11 @@ export interface CustomerArchetype {
   tipMultiplier: number;
   minShopLevel: number;
   favorites: DishId[];
+  tipBehavior: TipBehaviorType;
+  paymentStyle: PaymentStyle;
+  minOrderItems?: number;
+  behaviorBadgeNepali: string;
+  behaviorHintNepali: string;
 }
 
 export interface ShopLevelTier {
@@ -517,7 +537,7 @@ export const SHOP_LEVEL_TIERS: ShopLevelTier[] = [
     minDecor: 25,
     xpRequired: 120,
     rewardRs: 150,
-    unlockSummary: 'Yomari, Chatamari & Office Guests',
+    unlockSummary: 'Yomari, Chatamari, Dr. Anjali & Laxmi Aama',
     nepaliUnlockSummary: 'योमरी, चतामरी र नयाँ ग्राहक खुल्यो',
     maxOrderItems: 2,
     trafficMultiplier: 1.18,
@@ -531,8 +551,8 @@ export const SHOP_LEVEL_TIERS: ShopLevelTier[] = [
     minDecor: 55,
     xpRequired: 300,
     rewardRs: 250,
-    unlockSummary: 'Juju Dhau, Aila & Local Sahuji',
-    nepaliUnlockSummary: 'जुजु धौ, ऐला र साहुजी पाहुना खुल्यो',
+    unlockSummary: 'Juju Dhau, Aila, Sahuji & Food Vlogger',
+    nepaliUnlockSummary: 'जुजु धौ, ऐला, साहुजी र फुड भ्लगर खुल्यो',
     maxOrderItems: 2,
     trafficMultiplier: 1.35,
     speedBonusPct: 10,
@@ -591,15 +611,23 @@ export const CUSTOMER_ARCHETYPES: CustomerArchetype[] = [
     tipMultiplier: 1.0,
     minShopLevel: 1,
     favorites: ['chiura_choila', 'bara', 'aalu_tama'],
+    tipBehavior: 'balanced',
+    paymentStyle: 'mixed',
+    behaviorBadgeNepali: 'सन्तुलित टिप',
+    behaviorHintNepali: 'छरछिमेकी · समयमै सेवा गरे राम्रो टिप',
   },
   {
     id: 'college_didi',
     label: 'Srijana',
     nepaliLabel: 'सिर्जना बहिनी',
-    patienceSec: 33,
-    tipMultiplier: 1.1,
+    patienceSec: 34,
+    tipMultiplier: 0.88,
     minShopLevel: 1,
     favorites: ['bara', 'yomari', 'chatamari'],
+    tipBehavior: 'budget_exact',
+    paymentStyle: 'small_notes',
+    behaviorBadgeNepali: 'खुद्रा पैसा',
+    behaviorHintNepali: 'प्रायः मिल्ने खुद्रा तिर्छिन् · फेभरेटमा +टिप',
   },
   {
     id: 'bhaktapur_baje',
@@ -609,15 +637,36 @@ export const CUSTOMER_ARCHETYPES: CustomerArchetype[] = [
     tipMultiplier: 1.25,
     minShopLevel: 1,
     favorites: ['chiura_choila', 'juju_dhau', 'samay_baji'],
+    tipBehavior: 'favorite_lover',
+    paymentStyle: 'mixed',
+    behaviorBadgeNepali: 'फेभरेट प्रेमी',
+    behaviorHintNepali: 'मनपर्ने परम्परागत खाजामा +४५% बोनस टिप',
+  },
+  {
+    id: 'sarangi_artist',
+    label: 'Kiran (Sarangi)',
+    nepaliLabel: 'किरण (सारङ्गी)',
+    patienceSec: 42,
+    tipMultiplier: 1.05,
+    minShopLevel: 1,
+    favorites: ['bara', 'aalu_tama', 'thwon_aila'],
+    tipBehavior: 'favorite_lover',
+    paymentStyle: 'small_notes',
+    behaviorBadgeNepali: 'साना नोट · +फेभरेट',
+    behaviorHintNepali: 'गल्लामा खुद्रा नोट थप्छन् · फेभरेटमा +६०% टिप',
   },
   {
     id: 'office_kanchha',
     label: 'Bikram',
     nepaliLabel: 'बिक्रम जी',
-    patienceSec: 30,
+    patienceSec: 29,
     tipMultiplier: 1.3,
     minShopLevel: 2,
     favorites: ['chatamari', 'aalu_tama', 'thwon_aila'],
+    tipBehavior: 'speed_rush',
+    paymentStyle: 'mixed',
+    behaviorBadgeNepali: '⚡ छिटो सेवा टिप',
+    behaviorHintNepali: 'छिटो पस्के भारी टिप · ढिलो भए टिप शून्य',
   },
   {
     id: 'mountain_trekker',
@@ -627,6 +676,36 @@ export const CUSTOMER_ARCHETYPES: CustomerArchetype[] = [
     tipMultiplier: 1.55,
     minShopLevel: 2,
     favorites: ['yomari', 'juju_dhau', 'samay_baji'],
+    tipBehavior: 'generous_big_note',
+    paymentStyle: 'big_notes',
+    behaviorBadgeNepali: '🏔️ ठूलो नोट · उदार',
+    behaviorHintNepali: 'रु ५००/१००० नोट र उदार बोनस टिप',
+  },
+  {
+    id: 'doctor_didi',
+    label: 'Dr. Anjali',
+    nepaliLabel: 'डा. अञ्जली',
+    patienceSec: 28,
+    tipMultiplier: 1.35,
+    minShopLevel: 2,
+    favorites: ['aalu_tama', 'yomari', 'juju_dhau'],
+    tipBehavior: 'speed_rush',
+    paymentStyle: 'mixed',
+    behaviorBadgeNepali: '⚡ तुरुन्त टिप',
+    behaviorHintNepali: 'हस्पिटल ब्रेक: छिटो पस्के २.१x बोनस टिप',
+  },
+  {
+    id: 'festive_aama',
+    label: 'Laxmi Aama',
+    nepaliLabel: 'लक्ष्मी आमा',
+    patienceSec: 45,
+    tipMultiplier: 1.2,
+    minShopLevel: 2,
+    favorites: ['yomari', 'juju_dhau', 'samay_baji'],
+    tipBehavior: 'steady_blessing',
+    paymentStyle: 'small_notes',
+    behaviorBadgeNepali: '🙏 आशिर्वाद टिप',
+    behaviorHintNepali: 'पक्का न्यूनतम टिप · २+ अर्डरमा +३५% बोनस',
   },
   {
     id: 'local_sahuji',
@@ -636,8 +715,153 @@ export const CUSTOMER_ARCHETYPES: CustomerArchetype[] = [
     tipMultiplier: 1.65,
     minShopLevel: 3,
     favorites: ['samay_baji', 'thwon_aila', 'chiura_choila'],
+    tipBehavior: 'vip_combo',
+    paymentStyle: 'big_notes',
+    minOrderItems: 2,
+    behaviorBadgeNepali: '👑 साहुजी कम्बो',
+    behaviorHintNepali: 'ठूलो अर्डर र फेभरेटमा उच्च टिप',
+  },
+  {
+    id: 'food_critic',
+    label: 'Rohan (Vlogger)',
+    nepaliLabel: 'रोहन (फुड भ्लगर)',
+    patienceSec: 34,
+    tipMultiplier: 1.5,
+    minShopLevel: 3,
+    favorites: ['chatamari', 'samay_baji', 'thwon_aila', 'yomari'],
+    tipBehavior: 'vip_combo',
+    paymentStyle: 'big_notes',
+    minOrderItems: 2,
+    behaviorBadgeNepali: '⭐ VIP रिभ्यु +XP',
+    behaviorHintNepali: '२–३ डिश अर्डर · कम्बोमा +XP र भारी टिप',
   },
 ];
+
+export function getCustomerArchetype(id: CustomerArchetypeId): CustomerArchetype {
+  return CUSTOMER_ARCHETYPES.find((a) => a.id === id) ?? CUSTOMER_ARCHETYPES[0];
+}
+
+export interface TipCalculationResult {
+  tip: number;
+  xpBonus: number;
+  favoriteMatchCount: number;
+  reasonNepali: string | null;
+}
+
+export function calculateCustomerTip(
+  archetypeId: CustomerArchetypeId,
+  billAmount: number,
+  orders: { dishId: DishId }[],
+  patienceRatio: number,
+  shopTipMultiplier: number
+): TipCalculationResult {
+  const archetype = getCustomerArchetype(archetypeId);
+  const favoriteMatchCount = orders.filter((o) =>
+    archetype.favorites.includes(o.dishId)
+  ).length;
+
+  let rate = 0;
+  let xpBonus = 0;
+  let reasonNepali: string | null = null;
+
+  switch (archetype.tipBehavior) {
+    case 'speed_rush':
+      if (patienceRatio >= 0.65) {
+        rate = archetypeId === 'doctor_didi' ? 0.34 : 0.3;
+        xpBonus = 20;
+        reasonNepali = '⚡ छिटो सेवा बोनस!';
+      } else if (patienceRatio >= 0.45) {
+        rate = 0.12;
+        xpBonus = 10;
+        reasonNepali = '⏱️ समयमै सेवा';
+      }
+      break;
+
+    case 'favorite_lover': {
+      rate = patienceRatio > 0.5 ? 0.18 : patienceRatio > 0.25 ? 0.1 : 0.04;
+      if (favoriteMatchCount > 0) {
+        const favBoost = archetypeId === 'sarangi_artist' ? 0.6 : 0.45;
+        rate *= 1 + favBoost * Math.min(2, favoriteMatchCount);
+        xpBonus = 15 + favoriteMatchCount * 5;
+        reasonNepali = '❤️ मनपर्ने खाजा बोनस!';
+      } else if (rate > 0.05) {
+        xpBonus = 10;
+      }
+      break;
+    }
+
+    case 'steady_blessing':
+      rate = patienceRatio > 0.5 ? 0.2 : patienceRatio > 0.12 ? 0.12 : 0.06;
+      if (orders.length >= 2) {
+        rate *= 1.35;
+        reasonNepali = '🙏 आशिर्वाद र कम्बो टिप!';
+      } else if (favoriteMatchCount > 0) {
+        rate *= 1.2;
+        reasonNepali = '🙏 मनपर्ने प्रसाद टिप!';
+      } else {
+        reasonNepali = '🙏 आशिर्वाद टिप';
+      }
+      xpBonus = 15;
+      break;
+
+    case 'budget_exact':
+      rate = patienceRatio > 0.55 ? 0.12 : patienceRatio > 0.3 ? 0.06 : 0;
+      if (favoriteMatchCount > 0 && rate > 0) {
+        rate *= 1.45;
+        reasonNepali = '✨ मनपर्ने खाजा टिप!';
+      }
+      xpBonus = rate > 0 ? 12 : 0;
+      break;
+
+    case 'generous_big_note':
+      rate = patienceRatio > 0.5 ? 0.24 : patienceRatio > 0.25 ? 0.14 : 0.06;
+      if (favoriteMatchCount > 0) {
+        rate *= 1.25;
+        reasonNepali = '🏔️ पाहुनाको उदार टिप!';
+      } else if (patienceRatio > 0.5) {
+        reasonNepali = '🏔️ उदार टिप!';
+      }
+      xpBonus = rate > 0 ? 15 : 0;
+      break;
+
+    case 'vip_combo': {
+      rate = patienceRatio > 0.55 ? 0.24 : patienceRatio > 0.3 ? 0.13 : 0.05;
+      const allFav = orders.length > 0 && favoriteMatchCount === orders.length;
+      if (orders.length >= 2 || allFav) {
+        rate *= 1.45;
+        xpBonus = archetypeId === 'food_critic' ? 30 : 20;
+        reasonNepali =
+          archetypeId === 'food_critic' ? '⭐ फुड भ्लग रिभ्यु +XP!' : '👑 साहुजी कम्बो बोनस!';
+      } else {
+        xpBonus = rate > 0 ? 15 : 0;
+      }
+      break;
+    }
+
+    case 'balanced':
+    default:
+      rate = patienceRatio > 0.5 ? 0.2 : patienceRatio > 0.25 ? 0.1 : 0;
+      if (favoriteMatchCount > 0 && rate > 0) {
+        rate *= 1.15;
+        reasonNepali = '👍 मनपर्ने छरछिमेकी टिप';
+      }
+      xpBonus = rate > 0 ? 15 : 0;
+      break;
+  }
+
+  const tipRaw = billAmount * rate * archetype.tipMultiplier * shopTipMultiplier;
+  let tip = Math.round(tipRaw / 5) * 5;
+  if (archetype.tipBehavior === 'steady_blessing' && patienceRatio > 0.1 && tip < 15) {
+    tip = 15;
+  }
+
+  return {
+    tip,
+    xpBonus,
+    favoriteMatchCount,
+    reasonNepali: tip > 0 ? reasonNepali : null,
+  };
+}
 
 export const GALLA_DENOMINATIONS: RupeeDenomination[] = [1000, 500, 100, 50, 20, 10, 5];
 
@@ -651,13 +875,56 @@ export const INITIAL_GALLA_COUNTS: Record<RupeeDenomination, number> = {
   5: 10,
 };
 
-export function generateCustomerPayment(billAmount: number): {
+function buildExactNotes(amount: number): RupeeDenomination[] {
+  const notes: RupeeDenomination[] = [];
+  let rem = amount;
+  const denoms: RupeeDenomination[] = [1000, 500, 100, 50, 20, 10, 5];
+  for (const d of denoms) {
+    while (rem >= d) {
+      notes.push(d);
+      rem -= d;
+    }
+  }
+  return notes;
+}
+
+export function generateCustomerPayment(
+  billAmount: number,
+  paymentStyle: PaymentStyle = 'mixed'
+): {
   notes: RupeeDenomination[];
   totalPaid: number;
 } {
-  // 40% chance of exact or near-exact multi-note cash, 60% chance of paying with a larger Nepali note (Rs. 200/500/1000)
-  const useBigNote = Math.random() < 0.62;
-  if (useBigNote) {
+  if (paymentStyle === 'small_notes') {
+    // 78% exact or slight Rs. 20/50 rounded-up change using small notes
+    if (Math.random() < 0.78) {
+      if (Math.random() < 0.65) {
+        return { notes: buildExactNotes(billAmount), totalPaid: billAmount };
+      }
+      const step = billAmount <= 100 ? 50 : 100;
+      const rounded = Math.ceil(billAmount / step) * step;
+      return { notes: buildExactNotes(rounded), totalPaid: rounded };
+    }
+    if (billAmount <= 500 && Math.random() < 0.5) {
+      return { notes: [500], totalPaid: 500 };
+    }
+    const base = Math.ceil(billAmount / 100) * 100;
+    return { notes: buildExactNotes(base), totalPaid: base };
+  }
+
+  if (paymentStyle === 'big_notes') {
+    // 86% big single note (Rs 500 or Rs 1000) testing change-making skill
+    if (Math.random() < 0.86) {
+      if (billAmount <= 500 && Math.random() < 0.68) {
+        return { notes: [500], totalPaid: 500 };
+      }
+      return { notes: [1000], totalPaid: 1000 };
+    }
+    return { notes: buildExactNotes(billAmount), totalPaid: billAmount };
+  }
+
+  // 'mixed': 58% chance of larger single Nepali note, 42% exact notes
+  if (Math.random() < 0.58) {
     if (billAmount <= 100 && Math.random() < 0.45) {
       return { notes: [100], totalPaid: 100 };
     }
@@ -667,17 +934,7 @@ export function generateCustomerPayment(billAmount: number): {
     return { notes: [1000], totalPaid: 1000 };
   }
 
-  // Build exact note breakdown for Rs. billAmount (multiples of 5)
-  const notes: RupeeDenomination[] = [];
-  let rem = billAmount;
-  const denoms: RupeeDenomination[] = [1000, 500, 100, 50, 20, 10, 5];
-  for (const d of denoms) {
-    while (rem >= d) {
-      notes.push(d);
-      rem -= d;
-    }
-  }
-  return { notes, totalPaid: billAmount };
+  return { notes: buildExactNotes(billAmount), totalPaid: billAmount };
 }
 
 export function computeDecorScore(ownedDecor: DecorId[]): number {
@@ -801,6 +1058,263 @@ export function getDishEffectivePrice(
   return Math.round(base / 5) * 5;
 }
 
+export const COMBO_WINDOW_SEC = 15;
+
+export interface ComboBoost {
+  active: boolean;
+  comboCount: number;
+  xpMultiplier: number;
+  repBonus: number;
+  trafficBonusMultiplier: number;
+  tipBonusMultiplier: number;
+}
+
+export function getComboBoost(comboCount: number, isActive: boolean): ComboBoost {
+  if (!isActive || comboCount < 2) {
+    return {
+      active: false,
+      comboCount,
+      xpMultiplier: 1,
+      repBonus: 0,
+      trafficBonusMultiplier: 1,
+      tipBonusMultiplier: 1,
+    };
+  }
+  const xpMultiplier = Math.min(3, 1 + (comboCount - 1) * 0.5);
+  const repBonus = comboCount >= 4 ? 2 : 1;
+  return {
+    active: true,
+    comboCount,
+    xpMultiplier,
+    repBonus,
+    trafficBonusMultiplier: 1 + repBonus * 0.12,
+    tipBonusMultiplier: 1 + repBonus * 0.1,
+  };
+}
+
 export function getDayTargetSales(day: number, shopLevel: number): number {
   return Math.round(((460 + (day - 1) * 200) * (1 + (shopLevel - 1) * 0.16)) / 10) * 10;
+}
+
+export type DailyMissionKind =
+  | 'serve_no_walkouts'
+  | 'fast_service'
+  | 'combo_streak'
+  | 'favorite_dishes'
+  | 'specific_dish'
+  | 'tips_earned';
+
+export interface DailyMissionDefinition {
+  id: string;
+  kind: DailyMissionKind;
+  title: string;
+  nepaliTitle: string;
+  description: string;
+  targetDishId?: DishId;
+  target: number;
+  rewardRs: number;
+  rewardXp: number;
+}
+
+export function getDailyMissionForDay(
+  day: number,
+  shopLevel: number,
+  unlockedDishes: DishId[]
+): DailyMissionDefinition {
+  const kinds: DailyMissionKind[] = [
+    'serve_no_walkouts',
+    'fast_service',
+    'combo_streak',
+    'favorite_dishes',
+    'specific_dish',
+    'tips_earned',
+  ];
+
+  const kind = kinds[(Math.max(1, day) - 1) % kinds.length];
+  const rewardRs =
+    Math.round((120 + (day - 1) * 45 + (shopLevel - 1) * 40) / 10) * 10;
+  const rewardXp = 60 + (day - 1) * 15 + (shopLevel - 1) * 20;
+
+  switch (kind) {
+    case 'serve_no_walkouts': {
+      const target = Math.min(10, 4 + Math.floor((day + shopLevel) / 2));
+      return {
+        id: `day_${day}_no_walkout`,
+        kind,
+        title: `Zero Walkouts (${target})`,
+        nepaliTitle: 'कोही नरिसाऊन्',
+        description: `Serve ${target} customers without letting anyone leave angry`,
+        target,
+        rewardRs,
+        rewardXp,
+      };
+    }
+    case 'fast_service': {
+      const target = Math.min(9, 4 + Math.floor((day + shopLevel) / 2));
+      return {
+        id: `day_${day}_fast`,
+        kind,
+        title: `Quick Service (${target})`,
+        nepaliTitle: 'छिटो सेवा',
+        description: `Serve ${target} customers with over 50% patience left`,
+        target,
+        rewardRs: rewardRs + 20,
+        rewardXp: rewardXp + 15,
+      };
+    }
+    case 'combo_streak': {
+      const target = Math.min(6, 3 + Math.floor((day - 1) / 3));
+      return {
+        id: `day_${day}_combo`,
+        kind,
+        title: `${target}× Serving Streak`,
+        nepaliTitle: `${target}× कम्बो`,
+        description: `Reach a ${target}× back-to-back serving combo today`,
+        target,
+        rewardRs: rewardRs + 30,
+        rewardXp: rewardXp + 25,
+      };
+    }
+    case 'favorite_dishes': {
+      const target = Math.min(8, 3 + Math.floor((day + shopLevel) / 2));
+      return {
+        id: `day_${day}_favorites`,
+        kind,
+        title: `Customer Favorites (${target})`,
+        nepaliTitle: 'मनपर्ने खाजा',
+        description: `Serve ${target} favorite dishes (★ मनपर्ने) today`,
+        target,
+        rewardRs,
+        rewardXp: rewardXp + 20,
+      };
+    }
+    case 'specific_dish': {
+      const pool = unlockedDishes.length > 0 ? unlockedDishes : (['chiura_choila'] as DishId[]);
+      const chosenId = pool[(day * 3 + 1) % pool.length];
+      const dish = DISHES.find((d) => d.id === chosenId) ?? DISHES[0];
+      const target = Math.min(6, 3 + Math.floor(day / 3));
+      return {
+        id: `day_${day}_dish_${dish.id}`,
+        kind,
+        title: `${dish.romanName} Rush (${target})`,
+        nepaliTitle: `${dish.nepaliName} विशेष`,
+        description: `Serve ${target} plates of ${dish.romanName} today`,
+        targetDishId: dish.id,
+        target,
+        rewardRs,
+        rewardXp,
+      };
+    }
+    case 'tips_earned':
+    default: {
+      const target = Math.round((80 + (day - 1) * 35 + (shopLevel - 1) * 30) / 10) * 10;
+      return {
+        id: `day_${day}_tips`,
+        kind: 'tips_earned',
+        title: `Earn Rs. ${target} Tips`,
+        nepaliTitle: 'बक्सिस लक्ष्य',
+        description: `Collect Rs. ${target} in customer tips today`,
+        target,
+        rewardRs: rewardRs + 20,
+        rewardXp,
+      };
+    }
+  }
+}
+
+export type WeatherType = 'sunny' | 'cloudy' | 'rainy';
+
+export interface WeatherDefinition {
+  id: WeatherType;
+  label: string;
+  nepaliLabel: string;
+  effectSummary: string;
+  nepaliEffectSummary: string;
+  trafficMultiplier: number;
+  patienceMultiplier: number;
+  favoredDishes: DishId[];
+  dishBoostWeight: number;
+}
+
+export const WEATHER_CYCLE: WeatherType[] = ['sunny', 'cloudy', 'rainy'];
+
+export const WEATHER_DEFINITIONS: Record<WeatherType, WeatherDefinition> = {
+  sunny: {
+    id: 'sunny',
+    label: 'Sunny',
+    nepaliLabel: 'घमाइलो',
+    effectSummary: '+15% Visitors · Snacks & Juju Dhau',
+    nepaliEffectSummary: 'घाम लागेको · +१५% ग्राहक · जुजु धौ र छोइला माग',
+    trafficMultiplier: 1.15,
+    patienceMultiplier: 1.0,
+    favoredDishes: ['juju_dhau', 'chiura_choila', 'chatamari', 'samay_baji'],
+    dishBoostWeight: 2.1,
+  },
+  cloudy: {
+    id: 'cloudy',
+    label: 'Cloudy',
+    nepaliLabel: 'बादल',
+    effectSummary: '+10% Patience · Hot Bara & Yomari',
+    nepaliEffectSummary: 'शीतल बादल · +१०% धैर्य · तातो बारा र योमरी माग',
+    trafficMultiplier: 1.0,
+    patienceMultiplier: 1.1,
+    favoredDishes: ['bara', 'yomari', 'chatamari', 'chiura_choila'],
+    dishBoostWeight: 2.1,
+  },
+  rainy: {
+    id: 'rainy',
+    label: 'Rainy',
+    nepaliLabel: 'झरी',
+    effectSummary: '-15% Visitors · More Aalu Tama Soup & Hot Khaja',
+    nepaliEffectSummary: 'पानी परेको · -१५% ग्राहक · आलु तामा झोल र तातो खाजा माग',
+    trafficMultiplier: 0.85,
+    patienceMultiplier: 1.12,
+    favoredDishes: ['aalu_tama', 'yomari', 'bara', 'thwon_aila'],
+    dishBoostWeight: 2.8,
+  },
+};
+
+export function getStartingWeatherForDay(day: number): WeatherType {
+  return WEATHER_CYCLE[(Math.max(1, day) - 1) % WEATHER_CYCLE.length];
+}
+
+export function getNextWeather(current: WeatherType): WeatherType {
+  const idx = WEATHER_CYCLE.indexOf(current);
+  return WEATHER_CYCLE[(idx + 1) % WEATHER_CYCLE.length];
+}
+
+export function getWeatherDefinition(weather: WeatherType): WeatherDefinition {
+  return WEATHER_DEFINITIONS[weather] ?? WEATHER_DEFINITIONS.sunny;
+}
+
+export function pickWeightedCustomerDish(
+  unlockedDishes: DishId[],
+  archetypeFavorites: DishId[],
+  weather: WeatherType
+): DishId {
+  const weatherDef = getWeatherDefinition(weather);
+  const pool = unlockedDishes.length > 0 ? unlockedDishes : (['chiura_choila'] as DishId[]);
+
+  const weighted = pool.map((dishId) => {
+    let weight = 1.0;
+    if (archetypeFavorites.includes(dishId)) {
+      weight *= 2.4;
+    }
+    if (weatherDef.favoredDishes.includes(dishId)) {
+      weight *= weatherDef.dishBoostWeight;
+    }
+    // Extra soup boost for Aalu Tama on rainy days
+    if (weather === 'rainy' && dishId === 'aalu_tama') {
+      weight *= 1.65;
+    }
+    return { dishId, weight };
+  });
+
+  const totalWeight = weighted.reduce((sum, item) => sum + item.weight, 0);
+  let r = Math.random() * totalWeight;
+  for (const item of weighted) {
+    r -= item.weight;
+    if (r <= 0) return item.dishId;
+  }
+  return pool[0];
 }

@@ -1,6 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pause, ShoppingBag, Star, Volume2, VolumeX } from 'lucide-react';
 import {
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Cloud,
+  CloudRain,
+  Flame,
+  Pause,
+  ShoppingBag,
+  Star,
+  Sun,
+  Target,
+  Volume2,
+  VolumeX,
+  XCircle,
+} from 'lucide-react';
+import {
+  COMBO_WINDOW_SEC,
   CUSTOMER_ARCHETYPES,
   DECORATIONS,
   DISHES,
@@ -8,14 +24,24 @@ import {
   GALLA_DENOMINATIONS,
   INGREDIENTS,
   INITIAL_GALLA_COUNTS,
+  calculateCustomerTip,
   generateCustomerPayment,
+  getComboBoost,
+  getCustomerArchetype,
+  getDailyMissionForDay,
   getDayTargetSales,
   getDishEffectivePrice,
+  getNextWeather,
   getShopBonuses,
+  getStartingWeatherForDay,
+  getWeatherDefinition,
+  pickWeightedCustomerDish,
+  type DailyMissionDefinition,
   type DecorId,
   type DishId,
   type EquipmentId,
   type IngredientId,
+  type WeatherType,
 } from './game/data';
 import { nepaliAudio, type NepaliSubtitleEvent } from './audio/nepaliAudio';
 import { TitleScreen } from './components/TitleScreen';
@@ -45,6 +71,7 @@ interface PersistentSave {
 
 const SAVE_KEY = 'newari_khaja_ghar_3d_v1';
 const DAY_DURATION_SEC = 90;
+const WEATHER_PHASE_SEC = 30;
 
 const INITIAL_SAVE: PersistentSave = {
   money: 200,
@@ -148,6 +175,42 @@ export default function App() {
   const [customersServedToday, setCustomersServedToday] = useState<number>(0);
   const [customersLostToday, setCustomersLostToday] = useState<number>(0);
   const [reputation, setReputation] = useState<number>(5);
+  const [comboCount, setComboCount] = useState<number>(0);
+  const [comboTimeLeft, setComboTimeLeft] = useState<number>(0);
+  const [bestComboToday, setBestComboToday] = useState<number>(0);
+
+  const [dailyMission, setDailyMission] = useState<DailyMissionDefinition>(() =>
+    getDailyMissionForDay(
+      existingSave?.day ?? INITIAL_SAVE.day,
+      bonuses.tier.level,
+      existingSave?.unlockedDishes ?? INITIAL_SAVE.unlockedDishes
+    )
+  );
+  const [missionFastServedCount, setMissionFastServedCount] = useState<number>(0);
+  const [missionFavoritesServedCount, setMissionFavoritesServedCount] = useState<number>(0);
+  const [missionDishServedCount, setMissionDishServedCount] = useState<number>(0);
+  const [missionClaimed, setMissionClaimed] = useState<boolean>(false);
+  const [missionCollapsed, setMissionCollapsed] = useState<boolean>(false);
+  const [missionBanner, setMissionBanner] = useState<{
+    id: string;
+    title: string;
+    rewardRs: number;
+    rewardXp: number;
+  } | null>(null);
+
+  const [weather, setWeather] = useState<WeatherType>(() =>
+    getStartingWeatherForDay(existingSave?.day ?? INITIAL_SAVE.day)
+  );
+  const [weatherBanner, setWeatherBanner] = useState<{
+    id: number;
+    weather: WeatherType;
+  } | null>(null);
+  const weatherTimerRef = useRef<number>(WEATHER_PHASE_SEC);
+
+  const comboBoost = useMemo(
+    () => getComboBoost(comboCount, comboTimeLeft > 0),
+    [comboCount, comboTimeLeft]
+  );
 
   const [flameOn, setFlameOn] = useState<boolean>(false);
   const [panOnStove, setPanOnStove] = useState<boolean>(false);
@@ -177,9 +240,14 @@ export default function App() {
   } | null>(null);
   const [subtitle, setSubtitle] = useState<NepaliSubtitleEvent | null>(null);
   const [voiceError, setVoiceError] = useState<string | null>(null);
-  const [earnPopup, setEarnPopup] = useState<{ id: number; amount: number; tip: number } | null>(
-    null
-  );
+  const [earnPopup, setEarnPopup] = useState<{
+    id: number;
+    amount: number;
+    tip: number;
+    combo?: number;
+    xpMultiplier?: number;
+    reason?: string | null;
+  } | null>(null);
   const [levelUpBanner, setLevelUpBanner] = useState<{
     level: number;
     title: string;
@@ -210,6 +278,12 @@ export default function App() {
     ownedEquipment,
     bonuses,
     day,
+    comboCount,
+    comboTimeLeft,
+    comboBoost,
+    activePayingCustomerId,
+    dailyMissionTargetDishId: dailyMission.targetDishId,
+    weather,
   });
 
   stateRef.current = {
@@ -225,6 +299,12 @@ export default function App() {
     ownedEquipment,
     bonuses,
     day,
+    comboCount,
+    comboTimeLeft,
+    comboBoost,
+    activePayingCustomerId,
+    dailyMissionTargetDishId: dailyMission.targetDishId,
+    weather,
   };
 
   // Persist progress
@@ -245,6 +325,18 @@ export default function App() {
       // ignore
     }
   }, [money, day, xp, unlockedDishes, ownedDecor, ownedEquipment, totalServed, gameState, existingSave]);
+
+  // Ensure mobile browsers / installed PWAs allow free portrait <-> landscape auto-rotation
+  useEffect(() => {
+    try {
+      const orientation = window.screen?.orientation as
+        | (ScreenOrientation & { unlock?: () => void })
+        | undefined;
+      orientation?.unlock?.();
+    } catch {
+      // ignore unsupported orientation API
+    }
+  }, []);
 
   // Subtitles & AI Voice status
   useEffect(() => {
@@ -397,6 +489,13 @@ export default function App() {
     return () => nepaliAudio.stopFolkMusic();
   }, [gameState, muted, musicEnabled, bazaarOpen, radioSpeaking]);
 
+  // Subtle cozy rain ambiance when raining outside
+  useEffect(() => {
+    const rainActive = gameState === 'PLAYING' && !bazaarOpen && !muted && weather === 'rainy';
+    nepaliAudio.setRainAmbiance(rainActive);
+    return () => nepaliAudio.setRainAmbiance(false);
+  }, [gameState, bazaarOpen, muted, weather]);
+
   // Periodic Radio Samachar while radio stays ON
   useEffect(() => {
     if (gameState !== 'PLAYING' || muted || !musicEnabled || bazaarOpen) return;
@@ -427,6 +526,16 @@ export default function App() {
     setCustomersServedToday(0);
     setCustomersLostToday(0);
     setReputation(5);
+    setComboCount(0);
+    setComboTimeLeft(0);
+    setBestComboToday(0);
+    setMissionFastServedCount(0);
+    setMissionFavoritesServedCount(0);
+    setMissionDishServedCount(0);
+    setMissionClaimed(false);
+    setMissionBanner(null);
+    setWeatherBanner(null);
+    weatherTimerRef.current = WEATHER_PHASE_SEC;
     setPanOnStove(false);
     setCustomers([]);
     setReadyTray([]);
@@ -453,6 +562,8 @@ export default function App() {
     setOwnedEquipment([]);
     setTotalServed(0);
     setFlameOn(false);
+    setWeather(getStartingWeatherForDay(1));
+    setDailyMission(getDailyMissionForDay(1, 1, [...INITIAL_SAVE.unlockedDishes]));
     resetDayBoard(2);
     setBazaarOpen(false);
     setGameState('PLAYING');
@@ -467,6 +578,8 @@ export default function App() {
 
   const continueCareer = useCallback(() => {
     nepaliAudio.unlock();
+    setWeather(getStartingWeatherForDay(day));
+    setDailyMission(getDailyMissionForDay(day, bonuses.tier.level, unlockedDishes));
     resetDayBoard(bonuses.burnerCount);
     setBazaarOpen(false);
     setGameState('PLAYING');
@@ -477,11 +590,14 @@ export default function App() {
       'Jojolapa! Aaja pani mitho khaja bechau!',
       { priority: true }
     );
-  }, [bonuses.burnerCount, resetDayBoard]);
+  }, [day, bonuses.tier.level, bonuses.burnerCount, unlockedDishes, resetDayBoard]);
 
   const startNextDay = useCallback(() => {
     nepaliAudio.unlock();
-    setDay((d) => d + 1);
+    const nextDay = day + 1;
+    setDay(nextDay);
+    setWeather(getStartingWeatherForDay(nextDay));
+    setDailyMission(getDailyMissionForDay(nextDay, bonuses.tier.level, unlockedDishes));
     resetDayBoard(bonuses.burnerCount);
     setGameState('PLAYING');
     nepaliAudio.playShopUpgrade();
@@ -491,7 +607,7 @@ export default function App() {
       'Naya din suru bhayo! Swagatam!',
       { priority: true }
     );
-  }, [bonuses.burnerCount, resetDayBoard]);
+  }, [day, bonuses.tier.level, bonuses.burnerCount, unlockedDishes, resetDayBoard]);
 
   const spawnCustomer = useCallback(() => {
     const {
@@ -499,7 +615,10 @@ export default function App() {
       bonuses: currBonuses,
       unlockedDishes: dishesPool,
       day: currDay,
+      weather: currWeather,
     } = stateRef.current;
+
+    const weatherDef = getWeatherDefinition(currWeather);
 
     const activeOccupying = currCustomers.filter((c) => c.phase !== 'walking_out');
     if (activeOccupying.length >= currBonuses.maxCustomers) return;
@@ -519,21 +638,23 @@ export default function App() {
       eligibleArchetypes[Math.floor(Math.random() * eligibleArchetypes.length)];
 
     const maxItems = Math.min(currBonuses.tier.maxOrderItems, currDay >= 2 ? 3 : 2);
-    const orderCount =
+    const minItems = Math.min(maxItems, archetype.minOrderItems ?? 1);
+    let orderCount =
       maxItems >= 3 && Math.random() < 0.28
         ? 3
         : maxItems >= 2 && Math.random() < 0.48
         ? 2
         : 1;
+    orderCount = Math.max(minItems, orderCount);
 
     const orders: { dishId: DishId; served: boolean }[] = [];
     let billAmount = 0;
     for (let i = 0; i < orderCount; i++) {
-      const favUnlocked = archetype.favorites.filter((f) => dishesPool.includes(f));
-      const useFav = favUnlocked.length > 0 && Math.random() < 0.6;
-      const chosenId = useFav
-        ? favUnlocked[Math.floor(Math.random() * favUnlocked.length)]
-        : dishesPool[Math.floor(Math.random() * dishesPool.length)];
+      const chosenId = pickWeightedCustomerDish(
+        dishesPool,
+        archetype.favorites,
+        currWeather
+      );
       orders.push({ dishId: chosenId, served: false });
 
       const dishDef = DISHES.find((d) => d.id === chosenId)!;
@@ -544,9 +665,11 @@ export default function App() {
       );
     }
 
-    const payment = generateCustomerPayment(billAmount);
+    const payment = generateCustomerPayment(billAmount, archetype.paymentStyle);
     const patienceMax =
-      (archetype.patienceSec + (orderCount - 1) * 7) * currBonuses.patienceMultiplier;
+      (archetype.patienceSec + (orderCount - 1) * 7) *
+      currBonuses.patienceMultiplier *
+      weatherDef.patienceMultiplier;
 
     const fromLeft = Math.random() < 0.5;
     const newCustomer: ActiveCustomer3D = {
@@ -662,6 +785,8 @@ export default function App() {
     if (lostNow > 0) {
       setCustomersLostToday((n) => n + lostNow);
       setReputation((r) => Math.max(1, r - lostNow));
+      setComboCount(0);
+      setComboTimeLeft(0);
       nepaliAudio.playCustomerAngry();
       nepaliAudio.speakNepali(
         'Customer',
@@ -686,13 +811,49 @@ export default function App() {
 
       if (gs !== 'PLAYING' || bOpen) return;
 
-      // 1. Day clock
+      // 1. Day clock & active combo countdown (pauses while Galla cash drawer is open)
       const nextTimeLeft = Math.max(0, timeLeft - dt);
       setDayTimeLeft(nextTimeLeft);
 
-      // 2. Spawn customers
+      if (!stateRef.current.activePayingCustomerId && stateRef.current.comboTimeLeft > 0) {
+        const nextComboTime = Math.max(0, stateRef.current.comboTimeLeft - dt);
+        setComboTimeLeft(nextComboTime);
+        if (nextComboTime <= 0) {
+          setComboCount(0);
+        }
+      }
+
+      // 1b. Dynamic weather cycle (Sunny -> Cloudy -> Rainy -> Sunny every ~30s)
+      if (nextTimeLeft > 12) {
+        weatherTimerRef.current -= dt;
+        if (weatherTimerRef.current <= 0) {
+          weatherTimerRef.current = WEATHER_PHASE_SEC;
+          const nextWeather = getNextWeather(stateRef.current.weather);
+          stateRef.current.weather = nextWeather;
+          setWeather(nextWeather);
+          const bannerId = Date.now();
+          setWeatherBanner({ id: bannerId, weather: nextWeather });
+          window.setTimeout(() => {
+            setWeatherBanner((curr) => (curr?.id === bannerId ? null : curr));
+          }, 4000);
+          if (nextWeather === 'rainy') {
+            nepaliAudio.speakNepali(
+              'Kaji Dai',
+              'पानी पर्न थाल्यो! अब आलु तामा झोल धेरै बिक्छ है!',
+              'Pani parna thalyo! Aba Aalu Tama jhol dherai bikchha hai!'
+            );
+          }
+        }
+      }
+
+      // 2. Spawn customers (combo reputation buzz & active weather adjust traffic)
       if (nextTimeLeft > 6) {
-        spawnTimerRef.current -= dt * currBonuses.trafficMultiplier;
+        const weatherDef = getWeatherDefinition(stateRef.current.weather);
+        spawnTimerRef.current -=
+          dt *
+          currBonuses.trafficMultiplier *
+          stateRef.current.comboBoost.trafficBonusMultiplier *
+          weatherDef.trafficMultiplier;
         if (spawnTimerRef.current <= 0) {
           spawnCustomer();
           const baseInterval = Math.max(3.4, 6.4 - stateRef.current.day * 0.2);
@@ -1111,12 +1272,22 @@ export default function App() {
 
     const nextTray = [...currTray];
     let servedCount = 0;
+    let favServedCount = 0;
+    let targetDishServedCount = 0;
+    const archetype = getCustomerArchetype(target.archetypeId);
+    const missionDishId = stateRef.current.dailyMissionTargetDishId;
     const updatedOrders = target.orders.map((order) => {
       if (order.served) return order;
       const idx = nextTray.findIndex((p) => p.dishId === order.dishId);
       if (idx !== -1) {
         nextTray.splice(idx, 1);
         servedCount++;
+        if (archetype.favorites.includes(order.dishId)) {
+          favServedCount++;
+        }
+        if (missionDishId && order.dishId === missionDishId) {
+          targetDishServedCount++;
+        }
         return { ...order, served: true };
       }
       return order;
@@ -1125,7 +1296,14 @@ export default function App() {
     if (servedCount === 0) return;
     stateRef.current.readyTray = nextTray;
     setReadyTray(nextTray);
-    setXp((prev) => prev + servedCount * 20);
+    if (favServedCount > 0) {
+      setMissionFavoritesServedCount((n) => n + favServedCount);
+    }
+    if (targetDishServedCount > 0) {
+      setMissionDishServedCount((n) => n + targetDishServedCount);
+    }
+    const serveXp = Math.round(servedCount * 20 * stateRef.current.comboBoost.xpMultiplier);
+    setXp((prev) => prev + serveXp);
     nepaliAudio.playIngredientDrop();
 
     const allServed = updatedOrders.every((o) => o.served);
@@ -1184,7 +1362,15 @@ export default function App() {
     const nextTray = currTray.filter((p) => p.id !== plateId);
     stateRef.current.readyTray = nextTray;
     setReadyTray(nextTray);
-    setXp((prev) => prev + 20);
+    const archetype = getCustomerArchetype(target.archetypeId);
+    if (archetype.favorites.includes(plate.dishId)) {
+      setMissionFavoritesServedCount((n) => n + 1);
+    }
+    if (stateRef.current.dailyMissionTargetDishId === plate.dishId) {
+      setMissionDishServedCount((n) => n + 1);
+    }
+    const serveXp = Math.round(20 * stateRef.current.comboBoost.xpMultiplier);
+    setXp((prev) => prev + serveXp);
     nepaliAudio.playIngredientDrop();
 
     let marked = false;
@@ -1386,21 +1572,37 @@ export default function App() {
     const changeGiven = changeGivenNotes.reduce((a, b) => a + b, 0);
     if (changeDue > 0 && changeGiven !== changeDue) return;
 
+    const isChain = stateRef.current.comboTimeLeft > 0;
+    const nextCombo = isChain ? stateRef.current.comboCount + 1 : 1;
+    const nextComboBoost = getComboBoost(nextCombo, true);
+    setComboCount(nextCombo);
+    setComboTimeLeft(COMBO_WINDOW_SEC);
+    setBestComboToday((b) => Math.max(b, nextCombo));
+    if (nextCombo >= 2) {
+      setReputation((r) => Math.min(5, r + 1));
+    }
+
     const patienceRatio = target.patienceLeft / target.maxPatience;
-    const tipRaw =
-      target.billAmount *
-      (patienceRatio > 0.5 ? 0.2 : patienceRatio > 0.25 ? 0.1 : 0) *
-      target.tipMultiplier *
-      bonuses.tipMultiplier;
-    const tip = Math.round(tipRaw / 5) * 5;
+    if (patienceRatio >= 0.5) {
+      setMissionFastServedCount((n) => n + 1);
+    }
+    const tipResult = calculateCustomerTip(
+      target.archetypeId,
+      target.billAmount,
+      target.orders,
+      patienceRatio,
+      bonuses.tipMultiplier * nextComboBoost.tipBonusMultiplier
+    );
+    const tip = tipResult.tip;
     const netEarned = target.billAmount + tip;
+    const gainedXp = Math.round((35 + tipResult.xpBonus) * nextComboBoost.xpMultiplier);
 
     setMoney((m) => m + netEarned);
     setDaySales((s) => s + netEarned);
     setDayTips((t) => t + tip);
     setCustomersServedToday((n) => n + 1);
     setTotalServed((n) => n + 1);
-    setXp((prev) => prev + 35 + (tip > 0 ? 15 : 0));
+    setXp((prev) => prev + gainedXp);
     setGallaCounts((prev) => {
       const next = { ...prev };
       for (const note of target.paidNotes) {
@@ -1412,10 +1614,22 @@ export default function App() {
       return next;
     });
     const popupId = Date.now();
-    setEarnPopup({ id: popupId, amount: netEarned, tip });
+    setEarnPopup({
+      id: popupId,
+      amount: netEarned,
+      tip,
+      combo: nextCombo >= 2 ? nextCombo : 0,
+      xpMultiplier: nextComboBoost.xpMultiplier,
+      reason: tipResult.reasonNepali,
+    });
     window.setTimeout(() => {
       setEarnPopup((curr) => (curr?.id === popupId ? null : curr));
-    }, 2400);
+    }, 2600);
+    if (nextCombo >= 3) {
+      nepaliAudio.playShopUpgrade();
+    } else if (nextCombo === 2) {
+      nepaliAudio.playDishReady();
+    }
 
     warnedCustomerIdsRef.current.delete(target.instanceId);
     setCustomers((prev) =>
@@ -1671,6 +1885,61 @@ export default function App() {
     return `${period} ${toNepaliDigits(hour12)}:${toNepaliDigits(min).padStart(2, '०')}`;
   }, [dayTimeLeft]);
 
+  const missionProgress = useMemo(() => {
+    switch (dailyMission.kind) {
+      case 'serve_no_walkouts':
+        return customersServedToday;
+      case 'fast_service':
+        return missionFastServedCount;
+      case 'combo_streak':
+        return bestComboToday;
+      case 'favorite_dishes':
+        return missionFavoritesServedCount;
+      case 'specific_dish':
+        return missionDishServedCount;
+      case 'tips_earned':
+        return dayTips;
+      default:
+        return 0;
+    }
+  }, [
+    dailyMission.kind,
+    customersServedToday,
+    missionFastServedCount,
+    bestComboToday,
+    missionFavoritesServedCount,
+    missionDishServedCount,
+    dayTips,
+  ]);
+
+  const missionFailed =
+    dailyMission.kind === 'serve_no_walkouts' && !missionClaimed && customersLostToday > 0;
+  const missionCompleted =
+    missionClaimed || (!missionFailed && missionProgress >= dailyMission.target);
+
+  useEffect(() => {
+    if (gameState !== 'PLAYING' || !missionCompleted || missionClaimed) return;
+    setMissionClaimed(true);
+    setMoney((m) => m + dailyMission.rewardRs);
+    setXp((prev) => prev + dailyMission.rewardXp);
+    setMissionBanner({
+      id: dailyMission.id,
+      title: dailyMission.title,
+      rewardRs: dailyMission.rewardRs,
+      rewardXp: dailyMission.rewardXp,
+    });
+    nepaliAudio.playShopUpgrade();
+    nepaliAudio.speakNepali(
+      'Kaji Dai',
+      'स्याबास साहुजी! आजको मिसन पूरा भयो!',
+      'Syabas Sahuji! Aaja ko mission pura bhayo!'
+    );
+    const t = window.setTimeout(() => {
+      setMissionBanner((curr) => (curr?.id === dailyMission.id ? null : curr));
+    }, 4500);
+    return () => window.clearTimeout(t);
+  }, [gameState, missionCompleted, missionClaimed, dailyMission]);
+
   if (gameState === 'TITLE_MENU') {
     const savedTier = getShopBonuses(ownedDecor, ownedEquipment, xp).tier;
     return (
@@ -1688,18 +1957,21 @@ export default function App() {
   }
 
   const dayTarget = getDayTargetSales(day, bonuses.tier.level);
+  const weatherDef = getWeatherDefinition(weather);
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-[#140e0b] text-[#fbf6ee]">
+    <div className="relative w-full h-dvh overflow-hidden bg-[#140e0b] text-[#fbf6ee]">
       <Khaja3DViewport
         flameOn={flameOn}
         panOnStove={panOnStove}
         radioOn={musicEnabled && !muted}
         radioNewsBusy={radioNewsBusy}
+        weather={weather}
         unlockedDishes={unlockedDishes}
         ownedDecor={ownedDecor}
         ownedEquipment={ownedEquipment}
         priceMultiplier={bonuses.priceMultiplier}
+        tipMultiplier={bonuses.tipMultiplier * comboBoost.tipBonusMultiplier}
         drinkBonusRs={bonuses.drinkBonusRs}
         maxCustomers={bonuses.maxCustomers}
         stations={stations}
@@ -1730,13 +2002,16 @@ export default function App() {
         onCloseGallaDrawer={() => setActivePayingCustomerId(null)}
       />
 
-      {/* TOP-LEFT PILL (Day + Level + XP Bar + Clock) */}
-      <div className="pointer-events-none fixed top-3 left-3 z-20">
-        <div className="pointer-events-auto flex flex-col gap-1 px-3.5 py-2 rounded-xl bg-[#382315]/95 border border-amber-800/70 shadow-lg text-xs font-semibold text-amber-100">
-          <div className="flex items-center gap-2">
+      {/* TOP-LEFT PILL (Day + Level + XP Bar + Clock + Dynamic Weather) */}
+      <div className="pointer-events-none fixed top-2 left-2 sm:top-3 sm:left-3 z-20">
+        <div
+          title={weatherDef.effectSummary}
+          className="pointer-events-auto flex flex-col gap-1 px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-[#382315]/95 border border-amber-800/70 shadow-lg text-[11px] sm:text-xs font-semibold text-amber-100"
+        >
+          <div className="flex items-center gap-1.5 sm:gap-2">
             <span className="text-amber-300">दिन {toNepaliDigits(day)}</span>
             <span aria-hidden="true">·</span>
-            <span className="px-1.5 py-0.5 rounded bg-amber-500 text-[#140e0b] font-extrabold text-[11px]">
+            <span className="px-1.5 py-0.5 rounded bg-amber-500 text-[#140e0b] font-extrabold text-[10px] sm:text-[11px]">
               Lv.{bonuses.tier.level}
             </span>
             <span className="hidden md:inline text-amber-200/90 text-[11px]">
@@ -1744,29 +2019,53 @@ export default function App() {
             </span>
             <span aria-hidden="true">·</span>
             <span className="font-mono-tabular">{clockLabel}</span>
+            <span aria-hidden="true">·</span>
+            <span
+              className={`inline-flex items-center gap-1 whitespace-nowrap ${
+                weather === 'rainy'
+                  ? 'text-sky-300'
+                  : weather === 'cloudy'
+                    ? 'text-slate-200'
+                    : 'text-amber-300'
+              }`}
+            >
+              {weather === 'rainy' ? (
+                <CloudRain className="w-3.5 h-3.5 shrink-0" />
+              ) : weather === 'cloudy' ? (
+                <Cloud className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <Sun className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>{weatherDef.label}</span>
+            </span>
           </div>
-          <div className="flex items-center gap-2">
-            <div className="flex-1 h-1.5 min-w-[110px] rounded-full bg-[#1e120a] overflow-hidden border border-amber-900/60">
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <div className="flex-1 h-1.5 min-w-[60px] sm:min-w-[110px] rounded-full bg-[#1e120a] overflow-hidden border border-amber-900/60">
               <div
                 className="h-full rounded-full bg-gradient-to-r from-amber-500 to-emerald-400 transition-all duration-300"
                 style={{ width: `${bonuses.levelProgress.progressPct}%` }}
               />
             </div>
-            <span className="text-[10px] font-mono-tabular text-amber-200/85">
+            <span className="text-[9px] sm:text-[10px] font-mono-tabular text-amber-200/85">
               {bonuses.levelProgress.nextTier
                 ? `${bonuses.levelProgress.effectiveXp}/${bonuses.levelProgress.nextTargetXp} XP`
                 : 'MAX LV'}
             </span>
           </div>
+          <div className="hidden sm:flex items-center gap-1.5 text-[10px] font-medium text-amber-200/85 whitespace-nowrap">
+            <span>{weatherDef.nepaliLabel}</span>
+            <span aria-hidden="true">·</span>
+            <span>{weatherDef.effectSummary}</span>
+          </div>
         </div>
       </div>
 
-      {/* TOP-RIGHT PILL (Matches reference screenshot: आजको बिक्री रु · ★ · 🔊 · ⏸️ + Shop) */}
-      <div className="pointer-events-none fixed top-3 right-3 z-20 flex items-center gap-2">
-        <div className="pointer-events-auto flex items-center gap-3 px-3.5 py-1.5 rounded-xl bg-[#382315]/95 border border-amber-800/70 shadow-lg">
-          <div className="text-xs">
-            <span className="text-amber-200/80 mr-1.5">आजको बिक्री</span>
-            <span className="font-bold font-mono-tabular text-amber-300 text-sm">
+      {/* TOP-RIGHT PILL (आजको बिक्री रु · ★ · 🔊 · ⏸️ + Shop) */}
+      <div className="pointer-events-none fixed top-2 right-2 sm:top-3 sm:right-3 z-20 flex items-center gap-1.5 sm:gap-2">
+        <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-3 px-2.5 py-1.5 sm:px-3.5 sm:py-1.5 rounded-xl bg-[#382315]/95 border border-amber-800/70 shadow-lg">
+          <div className="text-[11px] sm:text-xs whitespace-nowrap">
+            <span className="hidden sm:inline text-amber-200/80 mr-1.5">आजको बिक्री</span>
+            <span className="font-bold font-mono-tabular text-amber-300 text-xs sm:text-sm">
               रु {daySales.toLocaleString()}
             </span>
           </div>
@@ -1778,11 +2077,16 @@ export default function App() {
                 className={`w-3.5 h-3.5 ${i < reputation ? 'fill-amber-400' : 'opacity-25'}`}
               />
             ))}
+            {comboBoost.repBonus > 0 && (
+              <span className="ml-1 px-1.5 py-0.5 rounded-full bg-orange-500 text-[#140e0b] text-[10px] font-extrabold animate-pulse">
+                +{comboBoost.repBonus}★
+              </span>
+            )}
           </div>
 
           <button
             onClick={() => setBazaarOpen(true)}
-            className="relative flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#140e0b] text-xs font-bold cursor-pointer whitespace-nowrap"
+            className="relative flex items-center gap-1 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#140e0b] text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap"
           >
             <ShoppingBag className="w-3.5 h-3.5" />
             <span>बजार · रु {money.toLocaleString()}</span>
@@ -1792,8 +2096,8 @@ export default function App() {
                 money >= d.unlockCost &&
                 bonuses.tier.level >= d.requiredShopLevel
             ) && (
-              <span className="ml-0.5 px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-extrabold animate-pulse">
-                नयाँ डिश!
+              <span className="ml-0.5 px-1 sm:px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-extrabold animate-pulse">
+                नयाँ!
               </span>
             )}
           </button>
@@ -1803,7 +2107,7 @@ export default function App() {
             aria-label={muted ? 'Unmute audio' : 'Mute audio'}
             className="p-1.5 rounded-full bg-[#4e321e] hover:bg-[#613f26] text-amber-200 cursor-pointer"
           >
-            {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            {muted ? <VolumeX className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : <Volume2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
           </button>
 
           <button
@@ -1811,27 +2115,222 @@ export default function App() {
             aria-label="Pause game"
             className="p-1.5 rounded-full bg-[#4e321e] hover:bg-[#613f26] text-amber-200 cursor-pointer"
           >
-            <Pause className="w-4 h-4" />
+            <Pause className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </button>
         </div>
 
         {earnPopup && (
           <div
             key={earnPopup.id}
-            className="fixed top-14 right-4 z-30 px-3 py-1 rounded-full bg-emerald-600 text-white text-xs font-extrabold border border-emerald-200 shadow-lg animate-bounce"
+            className={`fixed right-3 sm:right-4 z-30 px-3 py-1 rounded-full bg-emerald-600 text-white text-xs font-extrabold border border-emerald-200 shadow-lg animate-bounce whitespace-nowrap ${
+              comboTimeLeft > 0 ? 'top-14 lg:top-28' : 'top-14'
+            }`}
           >
-            +रु {earnPopup.amount} {earnPopup.tip > 0 ? `(Tip +रु ${earnPopup.tip})` : ''}
+            +रु {earnPopup.amount}{' '}
+            {earnPopup.tip > 0
+              ? `(Tip +रु ${earnPopup.tip}${earnPopup.reason ? ` · ${earnPopup.reason}` : ''})`
+              : ''}
+            {earnPopup.combo && earnPopup.combo >= 2
+              ? ` · 🔥${earnPopup.combo}× (${earnPopup.xpMultiplier}× XP)`
+              : ''}
           </div>
         )}
       </div>
+
+      {/* BACK-TO-BACK CUSTOMER COMBO COUNTER PILL */}
+      {comboTimeLeft > 0 && comboCount >= 1 && (
+        <div className="pointer-events-none fixed bottom-12 right-2 lg:top-16 lg:right-3 lg:bottom-auto z-20">
+          <div
+            className={`px-3 py-1.5 rounded-xl border shadow-lg transition-all ${
+              comboBoost.active
+                ? 'bg-gradient-to-r from-[#7c2d12]/95 via-[#9a3412]/95 to-[#b45309]/95 border-amber-300 text-amber-50'
+                : 'bg-[#2a1a10]/92 border-amber-700/70 text-amber-100'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs font-extrabold whitespace-nowrap">
+              <span className="flex items-center gap-1">
+                <Flame
+                  className={`w-3.5 h-3.5 ${
+                    comboBoost.active ? 'text-amber-300 animate-pulse' : 'text-amber-400'
+                  }`}
+                />
+                {comboBoost.active ? (
+                  <span>{comboCount}× COMBO!</span>
+                ) : (
+                  <span>Streak 1/{COMBO_WINDOW_SEC}s</span>
+                )}
+              </span>
+
+              {comboBoost.active ? (
+                <span className="px-1.5 py-0.5 rounded bg-amber-300 text-[#140e0b] text-[10px] font-black font-mono-tabular">
+                  {comboBoost.xpMultiplier}× XP · +{comboBoost.repBonus}★
+                </span>
+              ) : (
+                <span className="text-[10px] font-medium text-amber-200/85">
+                  अर्को छिटो दिनुस् → 1.5× XP
+                </span>
+              )}
+            </div>
+
+            <div className="mt-1 flex items-center gap-1.5">
+              <div className="flex-1 h-1.5 min-w-[110px] rounded-full bg-black/40 overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-75 ${
+                    comboBoost.active
+                      ? 'bg-gradient-to-r from-yellow-300 via-amber-400 to-emerald-400'
+                      : 'bg-amber-400'
+                  }`}
+                  style={{
+                    width: `${Math.min(100, Math.round((comboTimeLeft / COMBO_WINDOW_SEC) * 100))}%`,
+                  }}
+                />
+              </div>
+              <span className="text-[9px] font-mono-tabular text-amber-200">
+                {Math.ceil(comboTimeLeft)}s
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* DAILY MISSION OBJECTIVE CORNER WIDGET */}
+      <div className="pointer-events-none fixed bottom-12 left-2 lg:top-[94px] lg:left-3 lg:bottom-auto z-20">
+        <div
+          className={`pointer-events-auto rounded-xl border shadow-lg transition-colors ${
+            missionCompleted
+              ? 'bg-[#17281d]/95 border-emerald-500/70 text-emerald-50'
+              : missionFailed
+                ? 'bg-[#2a1515]/95 border-red-500/60 text-red-50'
+                : 'bg-[#2a1a10]/95 border-amber-800/70 text-amber-50'
+          } ${missionCollapsed ? 'px-2.5 py-1.5' : 'px-3 py-2 w-[215px] sm:w-[245px]'}`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0 text-[11px] font-semibold">
+              {missionCompleted ? (
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              ) : missionFailed ? (
+                <XCircle className="w-3.5 h-3.5 text-red-400 shrink-0" />
+              ) : (
+                <Target className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              )}
+              <span className="truncate">
+                {missionCollapsed
+                  ? `Mission: ${Math.min(missionProgress, dailyMission.target)}/${dailyMission.target}`
+                  : `Daily Mission · ${dailyMission.nepaliTitle}`}
+              </span>
+            </div>
+            <button
+              onClick={() => setMissionCollapsed((c) => !c)}
+              aria-label={missionCollapsed ? 'Expand daily mission' : 'Collapse daily mission'}
+              className="p-0.5 rounded hover:bg-white/10 text-amber-200/80 cursor-pointer shrink-0"
+            >
+              {missionCollapsed ? (
+                <ChevronUp className="w-3.5 h-3.5 lg:hidden" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 lg:hidden" />
+              )}
+              {missionCollapsed ? (
+                <ChevronDown className="w-3.5 h-3.5 hidden lg:block" />
+              ) : (
+                <ChevronUp className="w-3.5 h-3.5 hidden lg:block" />
+              )}
+            </button>
+          </div>
+
+          {!missionCollapsed && (
+            <>
+              <p className="mt-1 text-[11px] leading-snug text-stone-200">
+                {dailyMission.description}
+              </p>
+
+              <div className="mt-1.5 flex items-center gap-2">
+                <div className="flex-1 h-1.5 rounded-full bg-black/45 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-200 ${
+                      missionCompleted
+                        ? 'bg-emerald-400'
+                        : missionFailed
+                          ? 'bg-red-400'
+                          : 'bg-amber-400'
+                    }`}
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        Math.round((missionProgress / Math.max(1, dailyMission.target)) * 100)
+                      )}%`,
+                    }}
+                  />
+                </div>
+                <span className="text-[10px] font-mono-tabular font-semibold text-amber-200 shrink-0">
+                  {dailyMission.kind === 'tips_earned'
+                    ? `रु ${Math.min(missionProgress, dailyMission.target)}/${dailyMission.target}`
+                    : `${Math.min(missionProgress, dailyMission.target)}/${dailyMission.target}`}
+                </span>
+              </div>
+
+              <div className="mt-1 flex items-center justify-between text-[10px] font-mono-tabular">
+                {missionCompleted ? (
+                  <span className="text-emerald-300 font-semibold">
+                    Cleared · +रु {dailyMission.rewardRs} · +{dailyMission.rewardXp} XP
+                  </span>
+                ) : missionFailed ? (
+                  <span className="text-red-300 font-semibold">
+                    Failed (customer left)
+                  </span>
+                ) : (
+                  <span className="text-amber-300/90">
+                    Reward: +रु {dailyMission.rewardRs} · +{dailyMission.rewardXp} XP
+                  </span>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* DAILY MISSION COMPLETE CELEBRATION BANNER */}
+      {missionBanner && (
+        <div className="pointer-events-auto fixed top-24 left-1/2 -translate-x-1/2 z-30 w-max max-w-[90vw]">
+          <button
+            onClick={() => setMissionBanner(null)}
+            className="flex flex-col items-center px-5 py-2.5 rounded-xl bg-emerald-700 border border-emerald-300 text-white shadow-2xl cursor-pointer"
+          >
+            <span className="text-xs font-bold text-emerald-100">
+              Daily Mission Complete · आजको मिसन पूरा!
+            </span>
+            <span className="text-sm font-extrabold">
+              {missionBanner.title} · +रु {missionBanner.rewardRs} · +{missionBanner.rewardXp} XP
+            </span>
+          </button>
+        </div>
+      )}
+
+      {/* WEATHER CHANGE TOAST BANNER */}
+      {weatherBanner && !missionBanner && (
+        <div className="pointer-events-none fixed top-24 left-1/2 -translate-x-1/2 z-20 w-max max-w-[90vw]">
+          <div className="flex items-center gap-2 px-4 py-1.5 rounded-xl bg-[#1e293b]/95 border border-sky-400/60 text-sky-100 shadow-xl text-xs font-semibold">
+            {weatherBanner.weather === 'rainy' ? (
+              <CloudRain className="w-4 h-4 text-sky-300 shrink-0" />
+            ) : weatherBanner.weather === 'cloudy' ? (
+              <Cloud className="w-4 h-4 text-slate-200 shrink-0" />
+            ) : (
+              <Sun className="w-4 h-4 text-amber-300 shrink-0" />
+            )}
+            <span>
+              {getWeatherDefinition(weatherBanner.weather).label} ·{' '}
+              {getWeatherDefinition(weatherBanner.weather).nepaliEffectSummary}
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* RETRO RADIO SAMACHAR TICKER BANNER */}
       {radioNews && !muted && (
         <div
           key={radioNews.id}
-          className="pointer-events-none fixed top-14 left-1/2 -translate-x-1/2 z-20 max-w-xl px-4"
+          className="pointer-events-none fixed top-28 sm:top-24 lg:top-14 left-1/2 -translate-x-1/2 z-20 w-max max-w-[92vw] sm:max-w-xl px-2 sm:px-4"
         >
-          <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-[#1e293b]/95 border border-amber-400/70 shadow-xl text-xs text-amber-100">
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#1e293b]/95 border border-amber-400/70 shadow-xl text-[11px] sm:text-xs text-amber-100">
             <span className="px-1.5 py-0.5 rounded bg-red-600 text-white text-[10px] font-extrabold shrink-0 animate-pulse">
               📻 रेडियो समाचार
             </span>
@@ -1896,6 +2395,18 @@ export default function App() {
           dayTips={dayTips}
           customersServed={customersServedToday}
           customersLost={customersLostToday}
+          bestCombo={bestComboToday}
+          dailyMission={{
+            title: dailyMission.title,
+            nepaliTitle: dailyMission.nepaliTitle,
+            description: dailyMission.description,
+            progress: missionProgress,
+            target: dailyMission.target,
+            completed: missionCompleted,
+            failed: missionFailed,
+            rewardRs: dailyMission.rewardRs,
+            rewardXp: dailyMission.rewardXp,
+          }}
           shopLevelTitle={bonuses.tier.title}
           shopLevel={bonuses.tier.level}
           xpProgressPct={bonuses.levelProgress.progressPct}

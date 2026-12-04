@@ -26,29 +26,38 @@ export function ShareGameButton({ variant = 'header' }: PWAInstallButtonProps) {
   const shareText =
     'नेवारी खाजा घर 3D खेल खेल्नुहोस्! बारा, छोइला, योमरी र जुजु धौ बनाएर ग्राहकलाई खुवाउनुहोस्:';
   const shareUrl = getShareUrl();
+  const combinedShareMessage = `${shareText}\n${shareUrl}`;
   const whatsappHref = `https://api.whatsapp.com/send?text=${encodeURIComponent(
-    `${shareText}\n${shareUrl}`
+    combinedShareMessage
   )}`;
 
   const handleShareClick = async () => {
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      const isIOS =
+        /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
       try {
-        const res = await fetch('/og-share-card.jpg');
-        if (res.ok) {
-          const blob = await res.blob();
-          const imgFile = new File([blob], 'newari-khaja-ghar.jpg', {
-            type: 'image/jpeg',
-          });
-          if (navigator.canShare?.({ files: [imgFile] })) {
-            await navigator.share({
-              title: shareTitle,
-              text: shareText,
-              url: shareUrl,
-              files: [imgFile],
+        if (!isIOS) {
+          const res = await fetch('/og-share-card.jpg');
+          if (res.ok) {
+            const blob = await res.blob();
+            const imgFile = new File([blob], 'newari-khaja-ghar.jpg', {
+              type: 'image/jpeg',
             });
-            return;
+            // Put the link directly inside `text` (and omit separate `url`) so Android/WhatsApp
+            // keeps the photo + message + clickable link together in a single message.
+            if (navigator.canShare?.({ files: [imgFile], text: combinedShareMessage })) {
+              await navigator.share({
+                title: shareTitle,
+                text: combinedShareMessage,
+                files: [imgFile],
+              });
+              return;
+            }
           }
         }
+
         await navigator.share({
           title: shareTitle,
           text: shareText,
@@ -64,7 +73,7 @@ export function ShareGameButton({ variant = 'header' }: PWAInstallButtonProps) {
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(`${shareText} ${shareUrl}`);
+      await navigator.clipboard.writeText(combinedShareMessage);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -94,7 +103,7 @@ export function ShareGameButton({ variant = 'header' }: PWAInstallButtonProps) {
           aria-modal="true"
           aria-labelledby="share-dialog-title"
         >
-          <div className="w-full max-w-sm rounded-xl bg-[#1f1612] border border-amber-800/60 text-[#fbf6ee] p-5 shadow-2xl">
+          <div className="w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-xl bg-[#1f1612] border border-amber-800/60 text-[#fbf6ee] p-5 shadow-2xl">
             <div className="flex items-start justify-between gap-3 mb-3">
               <div>
                 <h3
@@ -201,7 +210,7 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
             aria-modal="true"
             aria-labelledby="ios-install-title"
           >
-            <div className="w-full max-w-sm rounded-xl bg-[#1f1612] border border-amber-800/60 text-[#fbf6ee] p-6 shadow-2xl">
+            <div className="w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-xl bg-[#1f1612] border border-amber-800/60 text-[#fbf6ee] p-6 shadow-2xl">
               <div className="flex items-start justify-between gap-3">
                 <h3
                   id="ios-install-title"

@@ -1620,25 +1620,37 @@ export function createCustomerMesh(
     pasal_dai: '#d99b72',
     college_didi: '#e8b694',
     bhaktapur_baje: '#cfa07e',
+    sarangi_artist: '#d3936b',
     office_kanchha: '#d89e79',
     mountain_trekker: '#f0c2a4',
+    doctor_didi: '#e2ad89',
+    festive_aama: '#cfa07e',
     local_sahuji: '#d4946b',
+    food_critic: '#dcb08c',
   };
   const shirtHexMap: Record<CustomerArchetypeId, string> = {
     pasal_dai: '#dbeafe',
     college_didi: '#be185d',
     bhaktapur_baje: '#f3e5cc',
+    sarangi_artist: '#f59e0b',
     office_kanchha: '#e0f2fe',
     mountain_trekker: '#0f766e',
+    doctor_didi: '#0f766e',
+    festive_aama: '#1c1917',
     local_sahuji: '#9a3412',
+    food_critic: '#f8fafc',
   };
   const pantsHexMap: Record<CustomerArchetypeId, string> = {
     pasal_dai: '#1e293b',
     college_didi: '#1e3a8a',
     bhaktapur_baje: '#44403c',
+    sarangi_artist: '#3f2e21',
     office_kanchha: '#0f172a',
     mountain_trekker: '#3f3f46',
+    doctor_didi: '#0d9488',
+    festive_aama: '#991b1b',
     local_sahuji: '#27272a',
+    food_critic: '#1e293b',
   };
 
   const shirtStyleMap: Record<
@@ -1648,9 +1660,13 @@ export function createCustomerMesh(
     pasal_dai: 'formal',
     college_didi: 'kurta',
     bhaktapur_baje: 'wool',
+    sarangi_artist: 'kurta',
     office_kanchha: 'formal',
     mountain_trekker: 'puffer',
+    doctor_didi: 'formal',
+    festive_aama: 'kurta',
     local_sahuji: 'kurta',
+    food_critic: 'formal',
   };
   const pantsStyleMap: Record<
     CustomerArchetypeId,
@@ -1659,9 +1675,13 @@ export function createCustomerMesh(
     pasal_dai: 'formal',
     college_didi: 'denim',
     bhaktapur_baje: 'wool',
+    sarangi_artist: 'wool',
     office_kanchha: 'formal',
     mountain_trekker: 'denim',
+    doctor_didi: 'formal',
+    festive_aama: 'kurta',
     local_sahuji: 'formal',
+    food_critic: 'denim',
   };
 
   const skinMat = new THREE.MeshStandardMaterial({
@@ -1711,14 +1731,22 @@ export function createCustomerMesh(
     legPivot.add(legMesh);
 
     // Crisp tailored trouser crease down front of formal pants
-    if (archetypeId === 'office_kanchha' || archetypeId === 'local_sahuji') {
+    if (
+      archetypeId === 'office_kanchha' ||
+      archetypeId === 'local_sahuji' ||
+      archetypeId === 'doctor_didi'
+    ) {
       const crease = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.52, 0.012), pantsMat);
       crease.position.set(0, -0.32, 0.064);
       legPivot.add(crease);
     }
 
     // Suruwal ankle gather folds for traditional Nepali Daura-Suruwal wearers
-    if (archetypeId === 'pasal_dai' || archetypeId === 'bhaktapur_baje') {
+    if (
+      archetypeId === 'pasal_dai' ||
+      archetypeId === 'bhaktapur_baje' ||
+      archetypeId === 'sarangi_artist'
+    ) {
       [-0.47, -0.52, -0.56].forEach((gy) => {
         const gather = new THREE.Mesh(new THREE.TorusGeometry(0.051, 0.009, 6, 14), pantsMat);
         gather.rotation.x = Math.PI / 2;
@@ -1749,7 +1777,12 @@ export function createCustomerMesh(
 
     const shoeSole = new THREE.Mesh(
       new THREE.BoxGeometry(0.112, 0.028, 0.215),
-      archetypeId === 'college_didi' || archetypeId === 'mountain_trekker' ? soleMat : shoeMat
+      archetypeId === 'college_didi' ||
+      archetypeId === 'mountain_trekker' ||
+      archetypeId === 'doctor_didi' ||
+      archetypeId === 'food_critic'
+        ? soleMat
+        : shoeMat
     );
     shoeSole.position.set(0, -0.648, 0.036);
     legPivot.add(shoeSole);
@@ -2206,6 +2239,177 @@ export function createCustomerMesh(
     group.add(roll);
   }
 
+  const doctorCoatMat = new THREE.MeshStandardMaterial({
+    map: makeGarmentTexture('#f8fafc', 'formal', maxAniso),
+    roughness: 0.68,
+  });
+
+  if (archetypeId === 'doctor_didi') {
+    buildTailoredVest(doctorCoatMat, chromeMat, true);
+    // White lab coat lower skirt drape over thighs
+    const coatSkirt = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.184, 0.21, 0.24, 18, 1, false, Math.PI * 0.2, Math.PI * 1.6),
+      doctorCoatMat
+    );
+    coatSkirt.scale.set(1.09, 1, 0.72);
+    coatSkirt.position.y = 0.62;
+    group.add(coatSkirt);
+
+    // Silver medical stethoscope around neck + chrome chest-piece
+    const stethCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.075, 1.21, 0.06),
+      new THREE.Vector3(-0.085, 1.07, 0.13),
+      new THREE.Vector3(0, 0.99, 0.145),
+      new THREE.Vector3(0.085, 1.07, 0.13),
+      new THREE.Vector3(0.075, 1.21, 0.06),
+    ]);
+    const stethTube = new THREE.Mesh(
+      new THREE.TubeGeometry(stethCurve, 18, 0.0085, 6, false),
+      new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.5 })
+    );
+    group.add(stethTube);
+    const chestPiece = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.012, 12), chromeMat);
+    chestPiece.rotation.x = Math.PI / 2;
+    chestPiece.position.set(0.025, 0.96, 0.148);
+    group.add(chestPiece);
+  }
+
+  if (archetypeId === 'sarangi_artist') {
+    const vestMat = new THREE.MeshStandardMaterial({
+      map: makeGarmentTexture('#7f1d1d', 'wool', maxAniso),
+      roughness: 0.82,
+    });
+    buildTailoredVest(vestMat, brassMat, false);
+
+    // Crimson wool scarf wrapped at neck + trailing scarf tail
+    const scarfRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.088, 0.024, 8, 18),
+      new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.86 })
+    );
+    scarfRing.rotation.x = Math.PI / 2;
+    scarfRing.position.set(0, 1.215, 0.005);
+    group.add(scarfRing);
+
+    const scarfTail = new THREE.Mesh(
+      new THREE.BoxGeometry(0.056, 0.25, 0.016),
+      new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.86 })
+    );
+    scarfTail.position.set(-0.065, 1.06, 0.136);
+    scarfTail.rotation.z = 0.14;
+    group.add(scarfTail);
+
+    // Slung folk shoulder pouch & carved bamboo Bansuri flute
+    const strapCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.13, 1.21, 0.02),
+      new THREE.Vector3(0.03, 1.02, 0.135),
+      new THREE.Vector3(0.2, 0.77, 0.04),
+    ]);
+    group.add(new THREE.Mesh(new THREE.TubeGeometry(strapCurve, 14, 0.01, 6, false), leatherBeltMat));
+    const flute = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.012, 0.011, 0.36, 10),
+      new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.55 })
+    );
+    flute.position.set(0.18, 0.82, 0.07);
+    flute.rotation.z = 0.42;
+    group.add(flute);
+  }
+
+  if (archetypeId === 'festive_aama') {
+    // Iconic Newari Haku Patasi (black with bold crimson border + Patuka sash)
+    const patasiSkirt = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.178, 0.228, 0.32, 18, 1, true),
+      shirtMat
+    );
+    patasiSkirt.scale.set(1.08, 1, 0.74);
+    patasiSkirt.position.y = 0.57;
+    group.add(patasiSkirt);
+
+    const crimsonBorder = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.22, 0.232, 0.065, 18, 1, true),
+      new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.72, side: THREE.DoubleSide })
+    );
+    crimsonBorder.scale.set(1.08, 1, 0.74);
+    crimsonBorder.position.y = 0.42;
+    group.add(crimsonBorder);
+
+    const patuka = new THREE.Mesh(
+      new THREE.TorusGeometry(0.182, 0.024, 8, 22),
+      new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.78 })
+    );
+    patuka.rotation.x = Math.PI / 2;
+    patuka.scale.set(1.08, 0.72, 1.25);
+    patuka.position.y = 0.73;
+    group.add(patuka);
+
+    // Traditional golden Tilhari & green Potey necklace
+    const poteyCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.07, 1.21, 0.045),
+      new THREE.Vector3(-0.045, 1.07, 0.132),
+      new THREE.Vector3(0, 1.02, 0.14),
+      new THREE.Vector3(0.045, 1.07, 0.132),
+      new THREE.Vector3(0.07, 1.21, 0.045),
+    ]);
+    group.add(
+      new THREE.Mesh(
+        new THREE.TubeGeometry(poteyCurve, 14, 0.008, 6, false),
+        new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.45 })
+      )
+    );
+    const tilhari = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.045, 10), brassMat);
+    tilhari.rotation.z = Math.PI / 2;
+    tilhari.position.set(0, 1.015, 0.143);
+    group.add(tilhari);
+
+    // Warm golden-cream shawl over left shoulder
+    const shawlMat = new THREE.MeshStandardMaterial({
+      map: makeGarmentTexture('#fef3c7', 'wool', maxAniso),
+      roughness: 0.84,
+    });
+    const shawlShoulder = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.03, 0.2), shawlMat);
+    shawlShoulder.position.set(-0.14, 1.19, 0);
+    shawlShoulder.rotation.z = 0.22;
+    group.add(shawlShoulder);
+    const shawlDrape = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.34, 0.018), shawlMat);
+    shawlDrape.position.set(-0.08, 0.99, 0.136);
+    shawlDrape.rotation.set(-0.08, -0.16, 0.24);
+    group.add(shawlDrape);
+  }
+
+  const vloggerJacketMat = new THREE.MeshStandardMaterial({
+    map: makeGarmentTexture('#365314', 'leather', maxAniso),
+    roughness: 0.62,
+  });
+
+  if (archetypeId === 'food_critic') {
+    buildTailoredVest(vloggerJacketMat, chromeMat, true);
+    // DSLR Camera slung on crossbody strap at front-right chest
+    const camStrap = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.13, 1.2, 0.02),
+      new THREE.Vector3(0.02, 1.01, 0.138),
+      new THREE.Vector3(0.15, 0.85, 0.11),
+    ]);
+    group.add(
+      new THREE.Mesh(
+        new THREE.TubeGeometry(camStrap, 14, 0.011, 6, false),
+        new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.75 })
+      )
+    );
+    const camBody = new THREE.Mesh(
+      new THREE.BoxGeometry(0.095, 0.068, 0.048),
+      new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.45 })
+    );
+    camBody.position.set(0.08, 0.9, 0.148);
+    camBody.rotation.y = -0.25;
+    group.add(camBody);
+    const camLens = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.024, 0.026, 0.045, 14),
+      chromeMat
+    );
+    camLens.rotation.x = Math.PI / 2;
+    camLens.position.set(0.072, 0.895, 0.18);
+    group.add(camLens);
+  }
+
   const sahujiCoatMat = new THREE.MeshStandardMaterial({
     map: makeGarmentTexture('#7f1d1d', 'wool', maxAniso),
     roughness: 0.78,
@@ -2220,6 +2424,10 @@ export function createCustomerMesh(
         ? blazerMat
         : archetypeId === 'local_sahuji'
         ? sahujiCoatMat
+        : archetypeId === 'doctor_didi'
+        ? doctorCoatMat
+        : archetypeId === 'food_critic'
+        ? vloggerJacketMat
         : shirtMat;
 
     // Tapered tailored sleeve cap blending cleanly into shoulder yoke
@@ -2240,13 +2448,17 @@ export function createCustomerMesh(
     sleeveCuff.position.y = -0.235;
     armPivot.add(sleeveCuff);
 
-    // Full sleeves for mountain_trekker, office_kanchha blazer, and local_sahuji coat
+    // Full sleeves for coat/jacket/daura wearers
     const hasFullSleeve =
       archetypeId === 'mountain_trekker' ||
       archetypeId === 'office_kanchha' ||
       archetypeId === 'local_sahuji' ||
       archetypeId === 'pasal_dai' ||
-      archetypeId === 'bhaktapur_baje';
+      archetypeId === 'bhaktapur_baje' ||
+      archetypeId === 'sarangi_artist' ||
+      archetypeId === 'doctor_didi' ||
+      archetypeId === 'festive_aama' ||
+      archetypeId === 'food_critic';
     const forearmMat = hasFullSleeve ? sleeveOuterMat : skinMat;
     const forearm = new THREE.Mesh(
       new THREE.CapsuleGeometry(hasFullSleeve ? 0.041 : 0.036, 0.16, 6, 10),
@@ -2255,7 +2467,11 @@ export function createCustomerMesh(
     forearm.position.y = -0.335;
     armPivot.add(forearm);
 
-    if (archetypeId === 'office_kanchha' || archetypeId === 'local_sahuji') {
+    if (
+      archetypeId === 'office_kanchha' ||
+      archetypeId === 'local_sahuji' ||
+      archetypeId === 'doctor_didi'
+    ) {
       // Crisp inner shirt cuff peeking 1cm out of coat sleeve
       const innerCuff = new THREE.Mesh(
         new THREE.CylinderGeometry(0.038, 0.038, 0.03, 12),
@@ -2300,11 +2516,23 @@ export function createCustomerMesh(
   const faceTex = makeFaceTexture(
     skinHexMap[archetypeId],
     {
-      browHex: archetypeId === 'bhaktapur_baje' ? '#d6d3d1' : '#1c1917',
-      mustache: archetypeId === 'bhaktapur_baje' || archetypeId === 'local_sahuji',
-      tika: archetypeId === 'college_didi',
-      stubble: archetypeId === 'pasal_dai' || archetypeId === 'mountain_trekker',
-      wrinkles: archetypeId === 'bhaktapur_baje',
+      browHex:
+        archetypeId === 'bhaktapur_baje' || archetypeId === 'festive_aama'
+          ? '#d6d3d1'
+          : '#1c1917',
+      mustache:
+        archetypeId === 'bhaktapur_baje' ||
+        archetypeId === 'local_sahuji' ||
+        archetypeId === 'sarangi_artist',
+      tika:
+        archetypeId === 'college_didi' ||
+        archetypeId === 'doctor_didi' ||
+        archetypeId === 'festive_aama',
+      stubble:
+        archetypeId === 'pasal_dai' ||
+        archetypeId === 'mountain_trekker' ||
+        archetypeId === 'food_critic',
+      wrinkles: archetypeId === 'bhaktapur_baje' || archetypeId === 'festive_aama',
     },
     maxAniso
   );
@@ -2329,8 +2557,12 @@ export function createCustomerMesh(
     head.add(ear);
   });
 
-  if (archetypeId === 'office_kanchha') {
-    const frameMat = new THREE.MeshStandardMaterial({ color: 0x18181b, metalness: 0.8, roughness: 0.22 });
+  if (archetypeId === 'office_kanchha' || archetypeId === 'doctor_didi') {
+    const frameMat = new THREE.MeshStandardMaterial({
+      color: archetypeId === 'doctor_didi' ? 0xb45309 : 0x18181b,
+      metalness: 0.8,
+      roughness: 0.22,
+    });
     [-0.044, 0.044].forEach((gx) => {
       const rim = new THREE.Mesh(new THREE.TorusGeometry(0.028, 0.004, 8, 16), frameMat);
       rim.position.set(gx, 0.015, 0.144);
@@ -2343,7 +2575,7 @@ export function createCustomerMesh(
 
   const hairMat = new THREE.MeshStandardMaterial({
     color:
-      archetypeId === 'bhaktapur_baje'
+      archetypeId === 'bhaktapur_baje' || archetypeId === 'festive_aama'
         ? 0xd6d3d1
         : archetypeId === 'mountain_trekker'
         ? 0x78350f
@@ -2351,7 +2583,12 @@ export function createCustomerMesh(
     roughness: 0.84,
   });
 
-  if (archetypeId === 'college_didi' || archetypeId === 'mountain_trekker') {
+  if (
+    archetypeId === 'college_didi' ||
+    archetypeId === 'mountain_trekker' ||
+    archetypeId === 'doctor_didi' ||
+    archetypeId === 'festive_aama'
+  ) {
     const hairTop = new THREE.Mesh(
       new THREE.SphereGeometry(0.148, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.45),
       hairMat
@@ -2360,9 +2597,21 @@ export function createCustomerMesh(
     hairTop.rotation.x = -0.18;
     head.add(hairTop);
 
-    const hairBack = new THREE.Mesh(new THREE.CapsuleGeometry(0.095, 0.18, 8, 12), hairMat);
-    hairBack.position.set(0, -0.075, -0.068);
-    head.add(hairBack);
+    if (archetypeId === 'doctor_didi' || archetypeId === 'festive_aama') {
+      const hairBun = new THREE.Mesh(new THREE.SphereGeometry(0.068, 12, 10), hairMat);
+      hairBun.position.set(0, 0.01, -0.15);
+      head.add(hairBun);
+      if (archetypeId === 'festive_aama') {
+        const hairpin = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.11, 8), brassMat);
+        hairpin.rotation.z = Math.PI / 2;
+        hairpin.position.set(0, 0.025, -0.15);
+        head.add(hairpin);
+      }
+    } else {
+      const hairBack = new THREE.Mesh(new THREE.CapsuleGeometry(0.095, 0.18, 8, 12), hairMat);
+      hairBack.position.set(0, -0.075, -0.068);
+      head.add(hairBack);
+    }
 
     if (archetypeId === 'mountain_trekker') {
       const beanie = new THREE.Mesh(
@@ -2377,7 +2626,10 @@ export function createCustomerMesh(
       head.add(beanie);
     }
   } else {
-    const wearsTopi = archetypeId === 'pasal_dai' || archetypeId === 'bhaktapur_baje';
+    const wearsTopi =
+      archetypeId === 'pasal_dai' ||
+      archetypeId === 'bhaktapur_baje' ||
+      archetypeId === 'sarangi_artist';
     const hair = new THREE.Mesh(
       new THREE.SphereGeometry(wearsTopi ? 0.136 : 0.145, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.42),
       hairMat
@@ -2386,12 +2638,40 @@ export function createCustomerMesh(
     hair.rotation.x = wearsTopi ? -0.38 : -0.22;
     head.add(hair);
 
-    if (archetypeId === 'pasal_dai' || archetypeId === 'bhaktapur_baje') {
-      const topiKind = archetypeId === 'pasal_dai' ? 'dhaka' : 'bhadgaaule';
+    if (
+      archetypeId === 'pasal_dai' ||
+      archetypeId === 'bhaktapur_baje' ||
+      archetypeId === 'sarangi_artist'
+    ) {
+      const topiKind = archetypeId === 'bhaktapur_baje' ? 'bhadgaaule' : 'dhaka';
       const topiGroup = createNepaliTopiMesh(topiKind, maxAniso);
       topiGroup.position.set(0, 0.104, -0.012);
-      topiGroup.rotation.set(-0.2, 0, topiKind === 'dhaka' ? 0.055 : 0);
+      topiGroup.rotation.set(
+        -0.2,
+        0,
+        archetypeId === 'sarangi_artist' ? -0.08 : topiKind === 'dhaka' ? 0.055 : 0
+      );
       head.add(topiGroup);
+    }
+
+    if (archetypeId === 'food_critic') {
+      const capMat = new THREE.MeshStandardMaterial({
+        map: makeFabricTexture('#b91c1c', maxAniso),
+        roughness: 0.78,
+      });
+      const capDome = new THREE.Mesh(
+        new THREE.SphereGeometry(0.152, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.46),
+        capMat
+      );
+      capDome.position.set(0, 0.048, -0.006);
+      head.add(capDome);
+      const visor = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.155, 0.155, 0.014, 16, 1, false, -Math.PI * 0.34, Math.PI * 0.68),
+        capMat
+      );
+      visor.position.set(0, 0.052, 0.078);
+      visor.rotation.x = 0.18;
+      head.add(visor);
     }
   }
 

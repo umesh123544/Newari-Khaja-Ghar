@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import {
   DISHES,
   INGREDIENTS,
+  getCustomerArchetype,
   type CustomerArchetypeId,
   type DecorId,
   type DishId,
   type EquipmentId,
   type IngredientId,
+  type WeatherType,
 } from '../game/data';
 import {
   NewariKhaja3DEngine,
@@ -59,10 +61,12 @@ interface Khaja3DViewportProps {
   panOnStove: boolean;
   radioOn: boolean;
   radioNewsBusy: boolean;
+  weather: WeatherType;
   unlockedDishes: DishId[];
   ownedDecor: DecorId[];
   ownedEquipment: EquipmentId[];
   priceMultiplier: number;
+  tipMultiplier: number;
   drinkBonusRs: number;
   maxCustomers: number;
   stations: PrepStation3D[];
@@ -89,10 +93,12 @@ export function Khaja3DViewport({
   panOnStove,
   radioOn,
   radioNewsBusy,
+  weather,
   unlockedDishes,
   ownedDecor,
   ownedEquipment,
   priceMultiplier,
+  tipMultiplier,
   drinkBonusRs,
   maxCustomers,
   stations,
@@ -156,6 +162,7 @@ export function Khaja3DViewport({
       flameOn,
       panOnStove,
       radioOn,
+      weather,
       unlockedDishes,
       ownedDecor,
       ownedEquipment,
@@ -171,6 +178,7 @@ export function Khaja3DViewport({
     flameOn,
     panOnStove,
     radioOn,
+    weather,
     unlockedDishes,
     ownedDecor,
     ownedEquipment,
@@ -304,9 +312,9 @@ export function Khaja3DViewport({
       {/* ISOLATED 3D WEBGL CANVAS CONTAINER */}
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
-      {/* TOP-CENTER GUIDED PROMPT BANNER (Matches reference layout) */}
-      <div className="pointer-events-none fixed top-3 left-1/2 -translate-x-1/2 z-20 max-w-xl px-4">
-        <div className="px-4 py-1.5 rounded-lg bg-[#f6d365] text-[#2a1a0e] border border-[#b45309] shadow-md text-xs sm:text-sm font-semibold text-center whitespace-nowrap">
+      {/* TOP-CENTER GUIDED PROMPT BANNER */}
+      <div className="pointer-events-none fixed top-16 sm:top-14 lg:top-3 left-1/2 -translate-x-1/2 z-20 w-max max-w-[94vw] sm:max-w-xl px-2 sm:px-4">
+        <div className="px-3 py-1 sm:px-4 sm:py-1.5 rounded-lg bg-[#f6d365] text-[#2a1a0e] border border-[#b45309] shadow-md text-[11px] sm:text-sm font-semibold text-center whitespace-normal sm:whitespace-nowrap leading-snug">
           {guideText}
         </div>
       </div>
@@ -339,16 +347,23 @@ export function Khaja3DViewport({
               ? 'bg-amber-500'
               : 'bg-red-500';
 
+          const archetype = getCustomerArchetype(c.archetypeId);
+
           return (
             <div
               key={c.instanceId}
               className="pointer-events-auto absolute -translate-x-1/2 -translate-y-full"
-              style={{ left: `${pt.x}px`, top: `${Math.max(66, pt.y)}px` }}
+              style={{ left: `${pt.x}px`, top: `${Math.max(88, pt.y)}px` }}
             >
-              <div className="w-52 rounded-lg bg-[#fdf6e7] text-[#1c1512] border-2 border-[#a16207] shadow-lg overflow-hidden">
-                <div className="px-2.5 py-0.5 bg-[#b45309] text-amber-50 text-[11px] font-semibold flex items-center justify-between">
-                  <span>{c.nepaliName}</span>
-                  <span>{c.phase === 'paying' ? `Rs. ${c.paidTotal}` : 'Order'}</span>
+              <div className="w-44 sm:w-56 rounded-lg bg-[#fdf6e7] text-[#1c1512] border-2 border-[#a16207] shadow-lg overflow-hidden">
+                <div className="px-2.5 py-0.5 bg-[#b45309] text-amber-50 text-[11px] font-semibold flex items-center justify-between gap-1">
+                  <span className="truncate">{c.nepaliName}</span>
+                  <span className="shrink-0">
+                    {c.phase === 'paying' ? `Rs. ${c.paidTotal}` : 'Order'}
+                  </span>
+                </div>
+                <div className="px-2 py-0.5 bg-[#fef3c7] border-b border-amber-200/80 text-[9px] font-bold text-[#78350f] truncate">
+                  {archetype.behaviorBadgeNepali}
                 </div>
 
                 {c.phase === 'ordering' ? (
@@ -359,6 +374,7 @@ export function Khaja3DViewport({
                     <div className="flex flex-col gap-1.5">
                       {c.orders.map((order, idx) => {
                         const dish = DISHES.find((d) => d.id === order.dishId)!;
+                        const isFav = archetype.favorites.includes(order.dishId);
                         const readyMatch = !order.served && readyDishIds.has(order.dishId);
                         const matchingStation = stations.find(
                           (s) => s.targetDishId === order.dishId && !s.ready
@@ -379,12 +395,20 @@ export function Khaja3DViewport({
                                   : 'bg-amber-100 hover:bg-amber-200 text-stone-900'
                               }`}
                             >
-                              <span className="flex items-center gap-1">
-                                <DishIllustration dishId={order.dishId} className="w-5 h-5" />
-                                <span>{dish.romanName}</span>
+                              <span className="flex items-center gap-1 min-w-0">
+                                <DishIllustration dishId={order.dishId} className="w-5 h-5 shrink-0" />
+                                <span className="truncate">{dish.romanName}</span>
+                                {isFav && !order.served && (
+                                  <span
+                                    title="Customer favorite dish (bonus tip!)"
+                                    className="px-1 rounded bg-rose-100 text-rose-700 border border-rose-300 text-[8px] font-extrabold shrink-0"
+                                  >
+                                    ★ मनपर्ने
+                                  </span>
+                                )}
                               </span>
                               {readyMatch && (
-                                <span className="px-1.5 py-0.5 rounded bg-white text-emerald-800 text-[10px] font-bold">
+                                <span className="px-1.5 py-0.5 rounded bg-white text-emerald-800 text-[10px] font-bold shrink-0">
                                   दिनुस्!
                                 </span>
                               )}
@@ -681,15 +705,15 @@ export function Khaja3DViewport({
       </div>
 
       {/* QUICK DISH STARTER BAR (Compact Strip at Bottom-Left) */}
-      <div className="pointer-events-auto fixed bottom-2 left-2 z-20 flex flex-wrap items-center gap-1 px-2 py-1 rounded-lg bg-[#1c120d]/92 border border-amber-800/60 shadow-lg max-w-[70vw]">
-        <span className="text-[10px] font-semibold text-amber-300 mr-0.5">Cook:</span>
+      <div className="pointer-events-auto fixed bottom-2 left-2 z-20 flex flex-nowrap sm:flex-wrap items-center gap-1 px-2 py-1 rounded-lg bg-[#1c120d]/92 border border-amber-800/60 shadow-lg max-w-[calc(100vw-1rem)] sm:max-w-[74vw] overflow-x-auto sm:overflow-visible">
+        <span className="text-[10px] font-semibold text-amber-300 mr-0.5 shrink-0">Cook:</span>
         {DISHES.filter((d) => unlockedDishes.includes(d.id)).map((dish) => {
           const isCurrent = activeStation?.targetDishId === dish.id;
           return (
             <button
               key={dish.id}
               onClick={() => onStartDishOnStation(dish.id)}
-              className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold cursor-pointer transition-colors ${
+              className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                 isCurrent
                   ? 'bg-amber-600 text-[#140e0b]'
                   : 'bg-[#2c1d15] hover:bg-[#3d291d] text-amber-100 border border-amber-900/50'
@@ -707,6 +731,7 @@ export function Khaja3DViewport({
         <GallaModal
           customer={activePayingCustomer}
           priceMultiplier={priceMultiplier}
+          tipMultiplier={tipMultiplier}
           drinkBonusRs={drinkBonusRs}
           gallaCounts={gallaCounts}
           changeGivenNotes={changeGivenNotes}

@@ -79,6 +79,11 @@ class NepaliAudioEngine {
   private sizzleSource: AudioBufferSourceNode | null = null;
   private sizzleGain: GainNode | null = null;
 
+  // Gentle outdoor rain patter ambiance
+  private rainActive = false;
+  private rainSource: AudioBufferSourceNode | null = null;
+  private rainGain: GainNode | null = null;
+
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
     if (!this.ctx) {
@@ -106,6 +111,7 @@ class NepaliAudioEngine {
     if (sfxMuted) {
       if (this.musicPlaying) this.stopFolkMusic();
       this.setCookingSizzle(false);
+      this.setRainAmbiance(false);
     }
     if (voiceMuted) {
       this.stopActiveVoice();
@@ -391,6 +397,68 @@ class NepaliAudioEngine {
 
     this.sizzleSource = src;
     this.sizzleGain = gain;
+  }
+
+  public setRainAmbiance(active: boolean) {
+    if (typeof window === 'undefined') return;
+    const shouldRun = active && !this.sfxMuted;
+    if (shouldRun === this.rainActive) return;
+
+    if (!shouldRun) {
+      this.rainActive = false;
+      if (this.rainGain && this.ctx) {
+        this.rainGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.25);
+      }
+      if (this.rainSource) {
+        const src = this.rainSource;
+        this.rainSource = null;
+        window.setTimeout(() => {
+          try {
+            src.stop();
+          } catch {
+            // ignore
+          }
+        }, 450);
+      }
+      return;
+    }
+
+    const ctx = this.ensureContext();
+    if (!ctx || ctx.state !== 'running') return;
+    this.rainActive = true;
+
+    const duration = 2.5;
+    const bufferSize = Math.floor(ctx.sampleRate * duration);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    let lp = 0;
+    for (let i = 0; i < bufferSize; i++) {
+      const white = Math.random() * 2 - 1;
+      lp = 0.88 * lp + white * 0.12;
+      const drop = Math.random() < 0.0012 ? (Math.random() * 2 - 1) * 0.45 : 0;
+      data[i] = Math.max(-1, Math.min(1, lp * 0.65 + drop));
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1150, ctx.currentTime);
+    filter.Q.setValueAtTime(0.6, ctx.currentTime);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+    gain.gain.linearRampToValueAtTime(0.022, ctx.currentTime + 0.6);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start();
+
+    this.rainSource = src;
+    this.rainGain = gain;
   }
 
   public playSizzle() {
