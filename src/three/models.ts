@@ -2678,7 +2678,7 @@ export function createCustomerMesh(
   group.add(head);
 
   const anchor = new THREE.Object3D();
-  anchor.position.set(0, 1.82, 0);
+  anchor.position.set(0, 1.91, 0);
   group.add(anchor);
 
   return { group, leftLeg, rightLeg, leftArm, rightArm, head, anchor };

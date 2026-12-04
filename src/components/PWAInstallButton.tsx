@@ -89,7 +89,7 @@ export function ShareGameButton({ variant = 'header' }: PWAInstallButtonProps) {
         className={
           variant === 'menu'
             ? 'w-full py-2.5 px-4 rounded-lg bg-[#2c1f19] hover:bg-[#3b2a22] border border-amber-700/50 text-amber-100 font-medium text-sm transition-colors cursor-pointer flex items-center justify-center gap-2'
-            : 'flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#241914]/90 border border-amber-900/50 text-sm font-medium text-amber-100 hover:bg-[#32231c] transition-colors cursor-pointer whitespace-nowrap'
+            : 'flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-gradient-to-b from-[#3d2113] to-[#211008] border border-amber-600/55 text-xs sm:text-sm font-semibold text-amber-100 hover:from-[#4c2917] hover:to-[#29140a] shadow-[inset_0_1px_0_rgba(254,240,138,0.2),0_3px_0_#110703,0_8px_16px_rgba(0,0,0,0.65)] active:translate-y-0.5 active:shadow-[0_1px_0_#110703] transition-all cursor-pointer whitespace-nowrap shrink-0 text-emboss-3d'
         }
       >
         <Share2 className="w-4 h-4 text-amber-400 shrink-0" />
@@ -177,7 +177,7 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
   const buttonClass =
     variant === 'menu'
       ? 'w-full py-2.5 px-4 rounded-lg bg-[#2c1f19] hover:bg-[#3b2a22] border border-amber-700/50 text-amber-200 font-medium text-sm transition-colors cursor-pointer flex items-center justify-center gap-2'
-      : 'flex items-center gap-2 px-4 py-2.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-[#140e0b] text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shadow-md';
+      : 'flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-gradient-to-b from-amber-400 via-amber-500 to-amber-600 hover:from-amber-300 hover:to-amber-500 border border-amber-200/70 text-[#1a0f08] text-xs sm:text-sm font-bold shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_3px_0_#78350f,0_8px_16px_rgba(0,0,0,0.65)] active:translate-y-0.5 active:shadow-[0_1px_0_#78350f] transition-all cursor-pointer whitespace-nowrap shrink-0';
 
   if (isInstallable) {
     return (
@@ -196,7 +196,7 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
           className={
             variant === 'menu'
               ? buttonClass
-              : 'flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#241914]/90 border border-amber-800/60 text-sm font-medium text-amber-100 hover:bg-[#32231c] transition-colors cursor-pointer whitespace-nowrap'
+              : 'flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-gradient-to-b from-[#3d2113] to-[#211008] border border-amber-600/55 text-xs sm:text-sm font-semibold text-amber-100 hover:from-[#4c2917] hover:to-[#29140a] shadow-[inset_0_1px_0_rgba(254,240,138,0.2),0_3px_0_#110703,0_8px_16px_rgba(0,0,0,0.65)] active:translate-y-0.5 active:shadow-[0_1px_0_#110703] transition-all cursor-pointer whitespace-nowrap shrink-0 text-emboss-3d'
           }
         >
           <Smartphone className="w-4 h-4 text-amber-400 shrink-0" />

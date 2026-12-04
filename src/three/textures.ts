@@ -784,7 +784,10 @@ export function makeStonePavementTexture(maxAniso = 4): THREE.CanvasTexture {
   return tex;
 }
 
-export function makeCalendarTexture(maxAniso = 4): THREE.CanvasTexture {
+export function makeCalendarTexture(
+  maxAniso = 4,
+  now: Date = new Date()
+): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 320;
@@ -793,36 +796,59 @@ export function makeCalendarTexture(maxAniso = 4): THREE.CanvasTexture {
   ctx.fillStyle = '#faf5ed';
   ctx.fillRect(0, 0, 256, 320);
 
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  const today = now.getDate();
+
+  let headerText = `${year}-${String(month + 1).padStart(2, '0')}`;
+  try {
+    headerText = new Intl.DateTimeFormat(undefined, {
+      month: 'short',
+      year: 'numeric',
+    })
+      .format(now)
+      .toUpperCase();
+  } catch {
+    // fallback above
+  }
+
   ctx.fillStyle = '#b91c1c';
   ctx.fillRect(0, 0, 256, 62);
   ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 28px sans-serif';
+  ctx.font = 'bold 26px sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('मंसिर २०८३', 128, 42);
+  ctx.fillText(headerText, 128, 41);
 
-  ctx.fillStyle = '#1c1917';
-  ctx.font = 'bold 17px monospace';
-  const rows = [
-    ['१', '२', '३', '४', '५', '६', '७'],
-    ['८', '९', '१०', '११', '१२', '१३', '१४'],
-    ['१५', '१६', '१७', '१८', '१९', '२०', '२१'],
-    ['२२', '२३', '२४', '२५', '२६', '२७', '२८'],
-    ['२९', '३०', '', '', '', '', ''],
-  ];
-
-  rows.forEach((row, r) => {
-    row.forEach((cell, c) => {
-      if (!cell) return;
-      ctx.fillStyle = c === 6 ? '#dc2626' : '#292524';
-      ctx.fillText(cell, 24 + c * 34, 108 + r * 42);
-    });
+  // Weekday initials row
+  const weekdays = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+  ctx.font = 'bold 13px sans-serif';
+  weekdays.forEach((wd, col) => {
+    ctx.fillStyle = col === 6 ? '#dc2626' : '#78716c';
+    ctx.fillText(wd, 26 + col * 34, 86);
   });
 
-  ctx.strokeStyle = '#dc2626';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.arc(24 + 1 * 34, 108 + 1 * 42 - 6, 15, 0, Math.PI * 2);
-  ctx.stroke();
+  const firstDay = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+
+  ctx.font = 'bold 16px monospace';
+  for (let d = 1; d <= daysInMonth; d++) {
+    const idx = firstDay + (d - 1);
+    const row = Math.floor(idx / 7);
+    const col = idx % 7;
+    const x = 26 + col * 34;
+    const y = 114 + row * 38;
+
+    ctx.fillStyle = d === today ? '#b91c1c' : col === 6 ? '#dc2626' : '#292524';
+    ctx.fillText(String(d), x, y);
+
+    if (d === today) {
+      ctx.strokeStyle = '#dc2626';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(x, y - 5, 14, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -1545,4 +1571,82 @@ export function makeDesignedPlateTexture(
   tex.anisotropy = maxAniso;
   return tex;
 }
+
+export type PatienceMood = 'happy' | 'calm' | 'worried' | 'angry';
+
+export function makePatienceEmojiTexture(
+  mood: PatienceMood,
+  maxAniso = 4
+): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  const palette: Record<
+    PatienceMood,
+    { emoji: string; fill: string; ring: string; glow: string }
+  > = {
+    happy: {
+      emoji: '😊',
+      fill: 'rgba(236, 253, 245, 0.96)',
+      ring: '#10b981',
+      glow: 'rgba(16, 185, 129, 0.34)',
+    },
+    calm: {
+      emoji: '🙂',
+      fill: 'rgba(254, 252, 232, 0.96)',
+      ring: '#eab308',
+      glow: 'rgba(234, 179, 8, 0.34)',
+    },
+    worried: {
+      emoji: '😟',
+      fill: 'rgba(255, 247, 237, 0.96)',
+      ring: '#f97316',
+      glow: 'rgba(249, 115, 22, 0.42)',
+    },
+    angry: {
+      emoji: '😠',
+      fill: 'rgba(254, 242, 242, 0.98)',
+      ring: '#ef4444',
+      glow: 'rgba(239, 68, 68, 0.5)',
+    },
+  };
+
+  const style = palette[mood];
+  const cx = size / 2;
+  const cy = size / 2;
+
+  // Soft outer halo for contrast against sky or dark shop timber
+  const halo = ctx.createRadialGradient(cx, cy, 32, cx, cy, 62);
+  halo.addColorStop(0, style.glow);
+  halo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 62, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Crisp circular badge with subtle pointer notch at bottom
+  ctx.fillStyle = style.fill;
+  ctx.beginPath();
+  ctx.arc(cx, cy - 2, 43, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = style.ring;
+  ctx.stroke();
+
+  // Emoji glyph centered inside badge
+  ctx.font = '56px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(style.emoji, cx, cy + 1);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
 

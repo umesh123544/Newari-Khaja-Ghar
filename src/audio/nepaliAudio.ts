@@ -795,6 +795,12 @@ class NepaliAudioEngine {
     }
   }
 
+  public stopRadio() {
+    this.stopFolkMusic();
+    this.speechSeq += 1;
+    this.stopActiveVoice();
+  }
+
   public playDogBark(fromUserAction = false) {
     if (this.sfxMuted) return;
     const ctx = fromUserAction ? this.ensureContext() : this.ctx;

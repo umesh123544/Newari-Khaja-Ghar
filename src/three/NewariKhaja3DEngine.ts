@@ -39,12 +39,14 @@ import {
   makeCalendarTexture,
   makeMenuBoardTexture,
   makeNewariWindowTexture,
+  makePatienceEmojiTexture,
   makeRoadTexture,
   makeSignTexture,
   makeSkyDomeTexture,
   makeStonePavementTexture,
   makeWoodBumpTexture,
   makeWoodTexture,
+  type PatienceMood,
 } from './textures';
 
 export type ClickAction =
@@ -99,6 +101,8 @@ export interface EngineSceneSync {
     stridePhase: number;
     paidNotes: RupeeDenomination[];
     orders: { dishId: DishId; served: boolean }[];
+    patienceLeft: number;
+    maxPatience: number;
   }[];
   maxCustomers: number;
 }
@@ -153,6 +157,8 @@ export class NewariKhaja3DEngine {
     string,
     {
       rig: CustomerRig;
+      patienceSprite: THREE.Sprite;
+      lastMood: PatienceMood;
       counterDishGroup: THREE.Group;
       cashGroup: THREE.Group;
       counterAnchor: THREE.Object3D;
@@ -161,6 +167,7 @@ export class NewariKhaja3DEngine {
       lastServedCount: number;
     }
   >();
+  private patienceTextures = new Map<PatienceMood, THREE.CanvasTexture>();
   private ingredientProps = new Map<IngredientId, THREE.Group>();
   private steamPuffs: THREE.Mesh[] = [];
 
@@ -310,30 +317,36 @@ export class NewariKhaja3DEngine {
 
   private baseCamY = 2.12;
   private baseCamZ = 3.05;
+  private baseLookY = 1.0;
 
   private applyResponsiveCamera(width: number, height: number) {
     const w = Math.max(1, width);
     const h = Math.max(1, height);
     const aspect = w / h;
+    const isShortLandscape = aspect > 1.35 && h < 560;
 
     // Fit full workbench & street counter cleanly across portrait and landscape mobile screens
-    const targetTanHalfH = 1.06;
-    const minTanHalfV = Math.tan(THREE.MathUtils.degToRad(58 / 2));
+    const targetTanHalfH = 1.08;
+    const minTanHalfV = Math.tan(THREE.MathUtils.degToRad(isShortLandscape ? 64 / 2 : 58 / 2));
     const neededTanHalfV = Math.max(minTanHalfV, targetTanHalfH / Math.max(0.56, aspect));
     const fov = THREE.MathUtils.clamp(
       THREE.MathUtils.radToDeg(2 * Math.atan(neededTanHalfV)),
-      58,
+      isShortLandscape ? 64 : 58,
       82
     );
 
-    const extraBack = Math.min(1.75, Math.max(0, 1.48 - aspect) * 1.65);
+    const portraitBack = Math.min(1.75, Math.max(0, 1.48 - aspect) * 1.65);
+    const landscapeBack = isShortLandscape ? 0.56 : 0;
+    const extraBack = Math.max(portraitBack, landscapeBack);
+
     this.baseCamY = 2.12 + extraBack * 0.28;
     this.baseCamZ = 3.05 + extraBack;
+    this.baseLookY = isShortLandscape ? 1.06 : 1.0;
 
     this.camera.fov = fov;
     this.camera.aspect = aspect;
     this.camera.position.set(0, this.baseCamY, this.baseCamZ);
-    this.camera.lookAt(0, 1.0, 0.15);
+    this.camera.lookAt(0, this.baseLookY, 0.15);
     this.camera.updateProjectionMatrix();
   }
 
@@ -899,22 +912,22 @@ export class NewariKhaja3DEngine {
 
     // 5. Right Side: Wooden Galla, Red Khata Book, Vintage Radio, Dustbin, Washing Bucket
     this.gallaRig = createGallaBox();
-    this.gallaRig.group.position.set(0.48, benchY, 1.14);
+    this.gallaRig.group.position.set(0.44, benchY, 1.14);
     this.enableShadows(this.gallaRig.group);
     this.scene.add(this.gallaRig.group);
     this.registerClickable(this.gallaRig.group, { type: 'galla' });
-    this.registerAnchor('galla', 0.48, benchY + 0.02, 1.28);
+    this.registerAnchor('galla', 0.44, benchY + 0.02, 1.28);
 
     const khata = createKhataBook(this.maxAniso);
-    khata.position.set(1.02, benchY, 1.16);
+    khata.position.set(1.0, benchY, 1.18);
     khata.rotation.y = -0.15;
     this.enableShadows(khata);
     this.scene.add(khata);
     this.registerClickable(khata, { type: 'khata' });
-    this.registerAnchor('khata', 1.02, benchY + 0.02, 1.32);
+    this.registerAnchor('khata', 1.0, benchY + 0.02, 1.35);
 
     const radio = createVintageRadio();
-    radio.position.set(1.52, benchY, 1.14);
+    radio.position.set(1.62, benchY, 1.12);
     radio.rotation.y = -0.25;
     radio.traverse((child) => {
       if (
@@ -928,7 +941,7 @@ export class NewariKhaja3DEngine {
     this.enableShadows(radio);
     this.scene.add(radio);
     this.registerClickable(radio, { type: 'radio' });
-    this.registerAnchor('radio', 1.52, benchY + 0.02, 1.26);
+    this.registerAnchor('radio', 1.62, benchY + 0.02, 1.25);
 
     const dustbin = createDustbin();
     dustbin.position.set(1.32, benchY, 1.74);
@@ -1226,6 +1239,7 @@ export class NewariKhaja3DEngine {
           this.unregisterClickable(noteChild);
           entry.cashGroup.remove(noteChild);
         }
+        entry.patienceSprite.material.dispose();
         this.scene.remove(entry.rig.group);
         this.scene.remove(entry.counterDishGroup);
         this.scene.remove(entry.cashGroup);
@@ -1243,6 +1257,19 @@ export class NewariKhaja3DEngine {
       if (!entry) {
         const rig = createCustomerMesh(c.archetypeId, this.maxAniso);
         this.enableShadows(rig.group);
+
+        const initialMood = this.computeCustomerMood(c);
+        const spriteMat = new THREE.SpriteMaterial({
+          map: this.getPatienceTexture(initialMood),
+          transparent: true,
+          depthWrite: false,
+        });
+        const patienceSprite = new THREE.Sprite(spriteMat);
+        patienceSprite.position.set(0, 1.71, 0.02);
+        patienceSprite.scale.set(0.255, 0.255, 1);
+        patienceSprite.renderOrder = 10;
+        rig.group.add(patienceSprite);
+
         this.registerClickable(rig.group, { type: 'customer', customerId: c.instanceId });
         this.scene.add(rig.group);
 
@@ -1257,6 +1284,8 @@ export class NewariKhaja3DEngine {
 
         entry = {
           rig,
+          patienceSprite,
+          lastMood: initialMood,
           counterDishGroup,
           cashGroup,
           counterAnchor,
@@ -1265,6 +1294,13 @@ export class NewariKhaja3DEngine {
           lastServedCount: -1,
         };
         this.customerRigs.set(c.instanceId, entry);
+      }
+
+      const currentMood = this.computeCustomerMood(c);
+      if (currentMood !== entry.lastMood) {
+        entry.lastMood = currentMood;
+        entry.patienceSprite.material.map = this.getPatienceTexture(currentMood);
+        entry.patienceSprite.material.needsUpdate = true;
       }
 
       const targetX = slotWorldX[c.slotIndex] ?? 0;
@@ -1341,6 +1377,29 @@ export class NewariKhaja3DEngine {
         }
       }
     }
+  }
+
+  private getPatienceTexture(mood: PatienceMood): THREE.CanvasTexture {
+    let tex = this.patienceTextures.get(mood);
+    if (!tex) {
+      tex = makePatienceEmojiTexture(mood, this.maxAniso);
+      this.patienceTextures.set(mood, tex);
+    }
+    return tex;
+  }
+
+  private computeCustomerMood(c: EngineSceneSync['customers'][number]): PatienceMood {
+    if (c.phase === 'walking_out') {
+      return c.patienceLeft <= 0 ? 'angry' : 'happy';
+    }
+    if (c.phase === 'walking_in') {
+      return 'happy';
+    }
+    const ratio = c.maxPatience > 0 ? c.patienceLeft / c.maxPatience : 1;
+    if (ratio > 0.6) return 'happy';
+    if (ratio > 0.35) return 'calm';
+    if (ratio > 0.16) return 'worried';
+    return 'angry';
   }
 
   private syncPanContents(
@@ -1543,7 +1602,7 @@ export class NewariKhaja3DEngine {
         dt
       );
       this.camera.position.z = this.baseCamZ;
-      this.camera.lookAt(0, 1.0, 0.15);
+      this.camera.lookAt(0, this.baseLookY, 0.15);
 
       // Animate street traffic, spinning vehicle wheels & dog tail
       for (const v of this.trafficPool) {
@@ -1605,11 +1664,33 @@ export class NewariKhaja3DEngine {
         }
       });
 
-      // Subtle idle head tilt for waiting customers
+      // Subtle idle head tilt & floating patience emoji animation for customers
       let cIdx = 0;
       for (const entry of this.customerRigs.values()) {
         entry.rig.head.rotation.y = Math.sin(this.elapsed * 1.3 + cIdx * 1.7) * 0.09;
         entry.rig.head.rotation.z = Math.sin(this.elapsed * 0.9 + cIdx) * 0.03;
+
+        const floatY = 1.71 + Math.sin(this.elapsed * 3.1 + cIdx * 1.4) * 0.022;
+        if (entry.lastMood === 'angry') {
+          entry.patienceSprite.position.set(
+            Math.sin(this.elapsed * 16 + cIdx) * 0.016,
+            floatY,
+            0.02
+          );
+          const sc = 0.285 + Math.sin(this.elapsed * 8.5) * 0.022;
+          entry.patienceSprite.scale.set(sc, sc, 1);
+        } else if (entry.lastMood === 'worried') {
+          entry.patienceSprite.position.set(
+            Math.sin(this.elapsed * 5.2 + cIdx) * 0.011,
+            floatY,
+            0.02
+          );
+          const sc = 0.268 + Math.sin(this.elapsed * 4.5) * 0.014;
+          entry.patienceSprite.scale.set(sc, sc, 1);
+        } else {
+          entry.patienceSprite.position.set(0, floatY, 0.02);
+          entry.patienceSprite.scale.set(0.255, 0.255, 1);
+        }
         cIdx++;
       }
 
@@ -2035,7 +2116,7 @@ export class NewariKhaja3DEngine {
     this.cleanupListeners();
 
     this.scene.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
+      if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
         obj.geometry.dispose();
         if (Array.isArray(obj.material)) {
           obj.material.forEach((m) => m.dispose());
@@ -2045,6 +2126,11 @@ export class NewariKhaja3DEngine {
       }
     });
 
+    for (const entry of this.customerRigs.values()) {
+      entry.patienceSprite.material.dispose();
+    }
+    this.patienceTextures.forEach((t) => t.dispose());
+    this.patienceTextures.clear();
     this.menuBoardTex?.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {

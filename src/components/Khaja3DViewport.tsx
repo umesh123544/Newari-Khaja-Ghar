@@ -76,7 +76,6 @@ interface Khaja3DViewportProps {
   activePayingCustomerId: string | null;
   gallaCounts: Record<RupeeDenomination, number>;
   changeGivenNotes: RupeeDenomination[];
-  guideText: string;
   onTick: (dt: number) => void;
   on3DAction: (action: ClickAction) => void;
   onStartDishOnStation: (dishId: DishId) => void;
@@ -108,7 +107,6 @@ export function Khaja3DViewport({
   activePayingCustomerId,
   gallaCounts,
   changeGivenNotes,
-  guideText,
   onTick,
   on3DAction,
   onStartDishOnStation,
@@ -122,6 +120,7 @@ export function Khaja3DViewport({
   const mountRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<NewariKhaja3DEngine | null>(null);
   const [projected, setProjected] = useState<Record<string, ProjectedPoint>>({});
+  const [mobileCookOpen, setMobileCookOpen] = useState(false);
 
   // Keep latest callbacks in refs so WebGL canvas is mounted ONCE
   const onTickRef = useRef(onTick);
@@ -264,23 +263,23 @@ export function Khaja3DViewport({
   } else if (payingWaiting) {
     const cashPt = projected[`cust_cash_${payingWaiting.instanceId}`];
     if (cashPt?.visible) {
-      arrowTarget = { pt: cashPt, label: '💵 पैसा लिनुस्!', yOffset: -18 };
+      arrowTarget = { pt: cashPt, label: '💵 लिनुस्', yOffset: -18 };
     } else if (gallaPos?.visible) {
-      arrowTarget = { pt: gallaPos, label: '💵 पैसा लिनुस्!', yOffset: -36 };
+      arrowTarget = { pt: gallaPos, label: '💵 लिनुस्', yOffset: -36 };
     }
   } else if (readyMatchPlate && servingCustomer) {
     const plateTargetPt = trayPlatePos?.visible ? trayPlatePos : trayPos;
     if (plateTargetPt?.visible) {
       arrowTarget = {
         pt: plateTargetPt,
-        label: `🍽️ प्लेटमा Click गरी ${servingCustomer.nepaliName} लाई दिनुस्!`,
+        label: `🍽️ ${servingCustomer.nepaliName}`,
         yOffset: -26,
       };
     }
   } else if (!panOnStove && bhadhaPos?.visible) {
-    arrowTarget = { pt: bhadhaPos, label: 'भाँडा राख्नुस्', yOffset: -44 };
+    arrowTarget = { pt: bhadhaPos, label: 'भाँडा राख्नुस्', yOffset: -42 };
   } else if (cookingStation && !flameOn && flamePos?.visible) {
-    arrowTarget = { pt: flamePos, label: 'आगो ON!', yOffset: -24 };
+    arrowTarget = { pt: flamePos, label: 'आगो ON', yOffset: -24 };
   } else if (inProgressStation?.targetDishId) {
     const def = DISHES.find((d) => d.id === inProgressStation.targetDishId);
     const nextIngId = def?.recipe.find(
@@ -288,7 +287,7 @@ export function Khaja3DViewport({
     );
     const ingPt = nextIngId ? projected[`ing_${nextIngId}`] : undefined;
     if (ingPt?.visible) {
-      arrowTarget = { pt: ingPt, label: 'यही थिच्नुस्', yOffset: -44 };
+      arrowTarget = { pt: ingPt, label: 'यो थिच्नुस्', yOffset: -40 };
     }
   } else {
     const firstWaiting = customers.find((c) => c.phase === 'ordering');
@@ -296,12 +295,12 @@ export function Khaja3DViewport({
     const firstDish = firstOrder ? DISHES.find((d) => d.id === firstOrder.dishId) : null;
     if (firstDish) {
       if (firstDish.needsHeat && !panOnStove && bhadhaPos?.visible) {
-        arrowTarget = { pt: bhadhaPos, label: 'भाँडा राख्नुस्', yOffset: -44 };
+        arrowTarget = { pt: bhadhaPos, label: 'भाँडा राख्नुस्', yOffset: -42 };
       } else {
         const firstIngId = firstDish.recipe[0];
         const ingPt = firstIngId ? projected[`ing_${firstIngId}`] : undefined;
         if (ingPt?.visible) {
-          arrowTarget = { pt: ingPt, label: 'पहिले यो थिच्नुस्', yOffset: -44 };
+          arrowTarget = { pt: ingPt, label: 'यो थिच्नुस्', yOffset: -40 };
         }
       }
     }
@@ -311,13 +310,6 @@ export function Khaja3DViewport({
     <div className="relative w-full h-full overflow-hidden bg-[#1a120d]">
       {/* ISOLATED 3D WEBGL CANVAS CONTAINER */}
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
-
-      {/* TOP-CENTER GUIDED PROMPT BANNER */}
-      <div className="pointer-events-none fixed top-16 sm:top-14 lg:top-3 left-1/2 -translate-x-1/2 z-20 w-max max-w-[94vw] sm:max-w-xl px-2 sm:px-4">
-        <div className="px-3 py-1 sm:px-4 sm:py-1.5 rounded-lg bg-[#f6d365] text-[#2a1a0e] border border-[#b45309] shadow-md text-[11px] sm:text-sm font-semibold text-center whitespace-normal sm:whitespace-nowrap leading-snug">
-          {guideText}
-        </div>
-      </div>
 
       {/* PROJECTED 3D SCENE OVERLAYS (Zero backdrop-filter!) */}
       <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
@@ -353,112 +345,106 @@ export function Khaja3DViewport({
             <div
               key={c.instanceId}
               className="pointer-events-auto absolute -translate-x-1/2 -translate-y-full"
-              style={{ left: `${pt.x}px`, top: `${Math.max(88, pt.y)}px` }}
+              style={{ left: `${pt.x}px`, top: `${Math.max(46, pt.y)}px` }}
             >
-              <div className="w-44 sm:w-56 rounded-lg bg-[#fdf6e7] text-[#1c1512] border-2 border-[#a16207] shadow-lg overflow-hidden">
-                <div className="px-2.5 py-0.5 bg-[#b45309] text-amber-50 text-[11px] font-semibold flex items-center justify-between gap-1">
+              <div className="w-36 sm:w-44 rounded-lg bg-[#fdf6e7] text-[#1c1512] border border-[#a16207] shadow-lg overflow-hidden">
+                <div className="px-2 py-0.5 bg-[#b45309] text-amber-50 text-[10px] sm:text-[11px] font-semibold flex items-center justify-between gap-1">
                   <span className="truncate">{c.nepaliName}</span>
-                  <span className="shrink-0">
-                    {c.phase === 'paying' ? `Rs. ${c.paidTotal}` : 'Order'}
-                  </span>
-                </div>
-                <div className="px-2 py-0.5 bg-[#fef3c7] border-b border-amber-200/80 text-[9px] font-bold text-[#78350f] truncate">
-                  {archetype.behaviorBadgeNepali}
+                  {c.phase === 'paying' && (
+                    <span className="shrink-0 font-mono-tabular">Rs. {c.paidTotal}</span>
+                  )}
                 </div>
 
                 {c.phase === 'ordering' ? (
-                  <div className="p-2">
-                    <p className="text-[11px] font-medium text-stone-800 mb-1.5">
-                      &ldquo;Dai, {c.orders.map((o) => DISHES.find((d) => d.id === o.dishId)?.romanName).join(' & ')} dinus na!&rdquo;
-                    </p>
-                    <div className="flex flex-col gap-1.5">
-                      {c.orders.map((order, idx) => {
-                        const dish = DISHES.find((d) => d.id === order.dishId)!;
-                        const isFav = archetype.favorites.includes(order.dishId);
-                        const readyMatch = !order.served && readyDishIds.has(order.dishId);
-                        const matchingStation = stations.find(
-                          (s) => s.targetDishId === order.dishId && !s.ready
-                        );
-                        return (
-                          <div key={`${order.dishId}-${idx}`} className="flex flex-col gap-1">
-                            <button
-                              onClick={() =>
-                                readyMatch
-                                  ? onActionRef.current({ type: 'customer', customerId: c.instanceId })
-                                  : onStartDishOnStation(order.dishId)
-                              }
-                              className={`flex items-center justify-between gap-1 px-1.5 py-1 rounded text-[11px] font-semibold cursor-pointer ${
-                                order.served
-                                  ? 'opacity-35 line-through bg-stone-200'
-                                  : readyMatch
-                                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white ring-2 ring-emerald-300 animate-pulse'
-                                  : 'bg-amber-100 hover:bg-amber-200 text-stone-900'
-                              }`}
-                            >
-                              <span className="flex items-center gap-1 min-w-0">
-                                <DishIllustration dishId={order.dishId} className="w-5 h-5 shrink-0" />
-                                <span className="truncate">{dish.romanName}</span>
-                                {isFav && !order.served && (
-                                  <span
-                                    title="Customer favorite dish (bonus tip!)"
-                                    className="px-1 rounded bg-rose-100 text-rose-700 border border-rose-300 text-[8px] font-extrabold shrink-0"
-                                  >
-                                    ★ मनपर्ने
-                                  </span>
-                                )}
-                              </span>
-                              {readyMatch && (
-                                <span className="px-1.5 py-0.5 rounded bg-white text-emerald-800 text-[10px] font-bold shrink-0">
-                                  दिनुस्!
+                  <div className="p-1.5 flex flex-col gap-1">
+                    {c.orders.map((order, idx) => {
+                      const dish = DISHES.find((d) => d.id === order.dishId)!;
+                      const isFav = archetype.favorites.includes(order.dishId);
+                      const readyMatch = !order.served && readyDishIds.has(order.dishId);
+                      const matchingStation = stations.find(
+                        (s) => s.targetDishId === order.dishId && !s.ready
+                      );
+                      return (
+                        <div key={`${order.dishId}-${idx}`} className="flex flex-col gap-0.5">
+                          <button
+                            onClick={() =>
+                              readyMatch
+                                ? onActionRef.current({ type: 'customer', customerId: c.instanceId })
+                                : onStartDishOnStation(order.dishId)
+                            }
+                            className={`flex items-center justify-between gap-1 px-1.5 py-0.5 rounded text-[10px] sm:text-[11px] font-semibold cursor-pointer ${
+                              order.served
+                                ? 'opacity-35 line-through bg-stone-200'
+                                : readyMatch
+                                ? 'bg-emerald-600 hover:bg-emerald-500 text-white ring-2 ring-emerald-300'
+                                : 'bg-amber-100 hover:bg-amber-200 text-stone-900'
+                            }`}
+                          >
+                            <span className="flex items-center gap-1 min-w-0">
+                              <DishIllustration dishId={order.dishId} className="w-4 h-4 shrink-0" />
+                              <span className="truncate">{dish.romanName}</span>
+                              {isFav && !order.served && (
+                                <span
+                                  title="Customer favorite dish (bonus tip!)"
+                                  className="text-rose-600 text-[10px] font-extrabold shrink-0"
+                                >
+                                  ★
                                 </span>
                               )}
-                            </button>
-
-                            {!order.served && !readyMatch && (
-                              <div className="flex flex-wrap items-center gap-1 pl-1">
-                                {dish.recipe.map((ingId, stepIdx) => {
-                                  const ing = INGREDIENTS.find((x) => x.id === ingId);
-                                  const alreadyAdded =
-                                    matchingStation?.addedIngredients.includes(ingId) ?? false;
-                                  return (
-                                    <span
-                                      key={`${ingId}-${stepIdx}`}
-                                      className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-semibold border ${
-                                        alreadyAdded
-                                          ? 'bg-emerald-100 text-emerald-800 border-emerald-400 line-through'
-                                          : 'bg-amber-50 text-stone-800 border-amber-300'
-                                      }`}
-                                    >
-                                      {alreadyAdded ? '✓' : `${stepIdx + 1}.`} {ing?.nepaliName}
-                                    </span>
-                                  );
-                                })}
-                              </div>
+                            </span>
+                            {readyMatch && (
+                              <span className="px-1 py-0.5 rounded bg-white text-emerald-800 text-[9px] font-bold shrink-0">
+                                दिनुस्!
+                              </span>
                             )}
-                          </div>
-                        );
-                      })}
-                    </div>
+                          </button>
+
+                          {!order.served && !readyMatch && (
+                            <div className="px-0.5 text-[9px] leading-tight text-stone-700 truncate">
+                              {dish.recipe.map((ingId, stepIdx) => {
+                                const ing = INGREDIENTS.find((x) => x.id === ingId);
+                                const alreadyAdded =
+                                  matchingStation?.addedIngredients.includes(ingId) ?? false;
+                                return (
+                                  <span
+                                    key={`${ingId}-${stepIdx}`}
+                                    className={
+                                      alreadyAdded
+                                        ? 'text-emerald-700 font-bold line-through'
+                                        : 'font-medium'
+                                    }
+                                  >
+                                    {stepIdx > 0 ? ' · ' : ''}
+                                    {alreadyAdded ? '✓' : ''}
+                                    {ing?.nepaliName}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 ) : (
                   <button
                     onClick={() =>
                       onActionRef.current({ type: 'customer', customerId: c.instanceId })
                     }
-                    className="w-full p-2 text-left bg-emerald-50 hover:bg-emerald-100 cursor-pointer"
+                    className="w-full p-1.5 text-left bg-emerald-50 hover:bg-emerald-100 cursor-pointer"
                   >
-                    <p className="text-[11px] font-bold text-emerald-900">
-                      💰 Cash: Rs. {c.paidTotal}
+                    <p className="text-[10px] sm:text-[11px] font-bold text-emerald-900">
+                      💰 Rs. {c.paidTotal}
                     </p>
-                    <p className="text-[10px] font-semibold text-emerald-700">
+                    <p className="text-[9px] font-semibold text-emerald-700">
                       {c.paidTotal > c.billAmount
-                        ? `Click here / गल्ला: Return Rs. ${c.paidTotal - c.billAmount}`
-                        : 'Click here / गल्ला to collect cash'}
+                        ? `Return Rs. ${c.paidTotal - c.billAmount}`
+                        : 'Collect cash'}
                     </p>
                   </button>
                 )}
 
-                <div className="h-1.5 w-full bg-stone-300">
+                <div className="h-1 w-full bg-stone-300">
                   <div
                     className={`h-full ${patienceBarColor}`}
                     style={{ width: `${Math.round(patienceRatio * 100)}%` }}
@@ -506,18 +492,18 @@ export function Khaja3DViewport({
           </div>
         )}
 
-        {/* 3. Flame Toggle Pill (आगो ON/OFF · F) */}
+        {/* 3. Flame Toggle Pill (आगो ON/OFF) */}
         {flamePos && flamePos.visible && (
           <button
             onClick={() => onActionRef.current({ type: 'toggle_flame' })}
-            className={`pointer-events-auto absolute -translate-x-1/2 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border shadow cursor-pointer whitespace-nowrap ${
+            className={`pointer-events-auto absolute -translate-x-1/2 px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-semibold border shadow cursor-pointer whitespace-nowrap ${
               flameOn
                 ? 'bg-orange-600 text-white border-amber-300'
                 : 'bg-[#2a1a10]/95 text-amber-100 border-amber-800/70'
             }`}
             style={{ left: `${flamePos.x}px`, top: `${flamePos.y + 4}px` }}
           >
-            {flameOn ? 'आगो ON · F' : 'आगो OFF · F'}
+            {flameOn ? 'आगो ON' : 'आगो OFF'}
           </button>
         )}
 
@@ -525,10 +511,10 @@ export function Khaja3DViewport({
         {!panOnStove && bhadhaPos && bhadhaPos.visible && (
           <button
             onClick={() => onActionRef.current({ type: 'place_pan' })}
-            className="pointer-events-auto absolute -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-amber-400 hover:bg-amber-300 text-[#140e0b] text-[11px] font-bold border-2 border-white shadow-lg cursor-pointer whitespace-nowrap animate-bounce"
+            className="pointer-events-auto absolute -translate-x-1/2 px-2 py-0.5 rounded-full bg-amber-400 hover:bg-amber-300 text-[#140e0b] text-[10px] sm:text-[11px] font-bold border-2 border-white shadow-lg cursor-pointer whitespace-nowrap animate-bounce"
             style={{ left: `${bhadhaPos.x}px`, top: `${bhadhaPos.y}px` }}
           >
-            भाँडा · Gas मा राख्नुस्
+            भाँडा राख्नुस्
           </button>
         )}
 
@@ -596,8 +582,8 @@ export function Khaja3DViewport({
                     }`}
                   >
                     {waitingCust
-                      ? `🍽️ ${dish.romanName} · ${waitingCust.nepaliName} लाई दिनुस्`
-                      : `प्लेट: ${dish.romanName}`}
+                      ? `🍽️ ${dish.romanName}`
+                      : dish.romanName}
                   </button>
                 );
               })
@@ -609,7 +595,7 @@ export function Khaja3DViewport({
         {gallaPos && gallaPos.visible && (
           <button
             onClick={() => onActionRef.current({ type: 'galla' })}
-            className="pointer-events-auto absolute -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-[#2a1a10]/95 hover:bg-[#3c2618] text-amber-200 text-[11px] font-semibold border border-amber-800/70 shadow cursor-pointer whitespace-nowrap"
+            className="pointer-events-auto absolute -translate-x-1/2 px-2 py-0.5 rounded-full bg-[#2a1a10]/95 hover:bg-[#3c2618] text-amber-200 text-[10px] sm:text-[11px] font-semibold border border-amber-800/70 shadow cursor-pointer whitespace-nowrap"
             style={{ left: `${gallaPos.x}px`, top: `${gallaPos.y}px` }}
           >
             गल्ला
@@ -619,10 +605,10 @@ export function Khaja3DViewport({
         {khataPos && khataPos.visible && (
           <button
             onClick={() => onActionRef.current({ type: 'khata' })}
-            className="pointer-events-auto absolute -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-[#2a1a10]/95 hover:bg-[#3c2618] text-amber-200 text-[11px] font-semibold border border-amber-800/70 shadow cursor-pointer whitespace-nowrap"
+            className="pointer-events-auto absolute -translate-x-1/2 px-2 py-0.5 rounded-full bg-[#2a1a10]/95 hover:bg-[#3c2618] text-amber-200 text-[10px] sm:text-[11px] font-semibold border border-amber-800/70 shadow cursor-pointer whitespace-nowrap"
             style={{ left: `${khataPos.x}px`, top: `${khataPos.y}px` }}
           >
-            खाता · Shop
+            खाता
           </button>
         )}
 
@@ -633,21 +619,21 @@ export function Khaja3DViewport({
           >
             <button
               onClick={() => onActionRef.current({ type: 'radio' })}
-              className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border shadow cursor-pointer whitespace-nowrap ${
+              className={`px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-semibold border shadow cursor-pointer whitespace-nowrap ${
                 radioOn
                   ? 'bg-emerald-700 hover:bg-emerald-600 text-white border-emerald-300'
                   : 'bg-[#2a1a10]/95 hover:bg-[#3c2618] text-amber-200 border-amber-800/70'
               }`}
             >
-              {radioOn ? '📻 रेडियो ON' : '📻 रेडियो OFF'}
+              {radioOn ? '📻 ON' : '📻 OFF'}
             </button>
             {radioOn && (
               <button
                 onClick={() => onActionRef.current({ type: 'radio_news' })}
                 disabled={radioNewsBusy}
-                className="px-2 py-0.5 rounded-full bg-amber-500 hover:bg-amber-400 text-[#140e0b] text-[10px] font-bold border border-amber-200 shadow cursor-pointer whitespace-nowrap disabled:opacity-60"
+                className="px-1.5 py-0.5 rounded-full bg-amber-500 hover:bg-amber-400 text-[#140e0b] text-[9px] sm:text-[10px] font-bold border border-amber-200 shadow cursor-pointer whitespace-nowrap disabled:opacity-60"
               >
-                {radioNewsBusy ? 'समाचार...' : '📰 समाचार'}
+                {radioNewsBusy ? '...' : '📰'}
               </button>
             )}
           </div>
@@ -704,26 +690,61 @@ export function Khaja3DViewport({
         )}
       </div>
 
-      {/* QUICK DISH STARTER BAR (Compact Strip at Bottom-Left) */}
-      <div className="pointer-events-auto fixed bottom-2 left-2 z-20 flex flex-nowrap sm:flex-wrap items-center gap-1 px-2 py-1 rounded-lg bg-[#1c120d]/92 border border-amber-800/60 shadow-lg max-w-[calc(100vw-1rem)] sm:max-w-[74vw] overflow-x-auto sm:overflow-visible">
-        <span className="text-[10px] font-semibold text-amber-300 mr-0.5 shrink-0">Cook:</span>
-        {DISHES.filter((d) => unlockedDishes.includes(d.id)).map((dish) => {
-          const isCurrent = activeStation?.targetDishId === dish.id;
-          return (
-            <button
-              key={dish.id}
-              onClick={() => onStartDishOnStation(dish.id)}
-              className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
-                isCurrent
-                  ? 'bg-amber-600 text-[#140e0b]'
-                  : 'bg-[#2c1d15] hover:bg-[#3d291d] text-amber-100 border border-amber-900/50'
-              }`}
-            >
-              <DishIllustration dishId={dish.id} className="w-4 h-4 shrink-0" />
-              <span>{dish.romanName}</span>
-            </button>
-          );
-        })}
+      {/* QUICK DISH STARTER BAR (Collapsible on mobile so 3D ingredients are never covered) */}
+      <div className="pointer-events-auto fixed bottom-1.5 left-1.5 sm:bottom-2 sm:left-2 z-20 flex flex-col items-start gap-1">
+        {mobileCookOpen && (
+          <div className="lg:hidden flex flex-wrap items-center gap-1 p-1.5 rounded-lg bg-[#1c120d]/95 border border-amber-700/70 shadow-xl max-w-[calc(100vw-1rem)]">
+            {DISHES.filter((d) => unlockedDishes.includes(d.id)).map((dish) => {
+              const isCurrent = activeStation?.targetDishId === dish.id;
+              return (
+                <button
+                  key={dish.id}
+                  onClick={() => {
+                    onStartDishOnStation(dish.id);
+                    setMobileCookOpen(false);
+                  }}
+                  className={`flex items-center gap-1 px-2 py-1 rounded text-[10px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
+                    isCurrent
+                      ? 'bg-amber-500 text-[#140e0b]'
+                      : 'bg-[#2c1d15] hover:bg-[#3d291d] text-amber-100 border border-amber-900/50'
+                  }`}
+                >
+                  <DishIllustration dishId={dish.id} className="w-4 h-4 shrink-0" />
+                  <span>{dish.romanName}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        <button
+          onClick={() => setMobileCookOpen((o) => !o)}
+          className="lg:hidden flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1c120d]/92 hover:bg-[#2c1d15] border border-amber-700/70 text-[10px] font-bold text-amber-200 shadow-lg cursor-pointer whitespace-nowrap"
+        >
+          <span>🍳 Cook</span>
+          <span>{mobileCookOpen ? '▾' : '▴'}</span>
+        </button>
+
+        <div className="hidden lg:flex flex-wrap items-center gap-1 px-2 py-1 rounded-lg bg-[#1c120d]/92 border border-amber-800/60 shadow-lg max-w-[74vw]">
+          <span className="text-[10px] font-semibold text-amber-300 mr-0.5 shrink-0">Cook:</span>
+          {DISHES.filter((d) => unlockedDishes.includes(d.id)).map((dish) => {
+            const isCurrent = activeStation?.targetDishId === dish.id;
+            return (
+              <button
+                key={dish.id}
+                onClick={() => onStartDishOnStation(dish.id)}
+                className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                  isCurrent
+                    ? 'bg-amber-600 text-[#140e0b]'
+                    : 'bg-[#2c1d15] hover:bg-[#3d291d] text-amber-100 border border-amber-900/50'
+                }`}
+              >
+                <DishIllustration dishId={dish.id} className="w-4 h-4 shrink-0" />
+                <span>{dish.romanName}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* FULL GALLA — फिर्ता दिनुस् MODAL */}
