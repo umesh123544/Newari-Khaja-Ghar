@@ -71,8 +71,26 @@ class NepaliAudioEngine {
 
   // Gemini Natural AI TTS playback & cache
   private ttsCache = new Map<string, string>();
+  private decodedBufferCache = new Map<string, AudioBuffer>();
   private ttsInFlight = new Map<string, Promise<string | null>>();
   private activeAudioEl: HTMLAudioElement | null = null;
+  private activeBufferSource: AudioBufferSourceNode | null = null;
+  private isVoicePlaying = false;
+  private voiceInFlightPriority = false;
+  private speechQueue: {
+    speaker: string;
+    nepali: string;
+    roman: string;
+    profile: SpeakerVoiceProfile;
+    cacheKey: string;
+    audioPromise: Promise<string | null>;
+  }[] = [];
+  private isQueuedVoiceActive = false;
+  private pendingBlockedClip: {
+    base64Audio: string;
+    cacheKey: string;
+    onEnded?: () => void;
+  } | null = null;
 
   // Continuous natural frying oil sizzle nodes
   private sizzleActive = false;
@@ -83,6 +101,17 @@ class NepaliAudioEngine {
   private rainActive = false;
   private rainSource: AudioBufferSourceNode | null = null;
   private rainGain: GainNode | null = null;
+
+  constructor() {
+    if (typeof window !== 'undefined') {
+      const handleGestureUnlock = () => {
+        this.unlock();
+      };
+      window.addEventListener('pointerdown', handleGestureUnlock, { passive: true, capture: true });
+      window.addEventListener('touchstart', handleGestureUnlock, { passive: true, capture: true });
+      window.addEventListener('keydown', handleGestureUnlock, { passive: true, capture: true });
+    }
+  }
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -96,13 +125,42 @@ class NepaliAudioEngine {
       }
     }
     if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
+      void this.ctx.resume().then(() => {
+        this.flushPendingBlockedClip();
+      }).catch(() => {});
     }
     return this.ctx;
   }
 
+  private unlockedOnce = false;
+
   public unlock() {
-    this.ensureContext();
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    if (!this.unlockedOnce) {
+      try {
+        const silentBuf = ctx.createBuffer(1, 1, 22050);
+        const src = ctx.createBufferSource();
+        src.buffer = silentBuf;
+        src.connect(ctx.destination);
+        src.start(0);
+        this.unlockedOnce = true;
+      } catch {
+        // ignore
+      }
+    }
+    if (ctx.state === 'running') {
+      this.flushPendingBlockedClip();
+    }
+  }
+
+  private flushPendingBlockedClip() {
+    if (!this.pendingBlockedClip || this.voiceMuted || !this.ctx || this.ctx.state !== 'running') {
+      return;
+    }
+    const clip = this.pendingBlockedClip;
+    this.pendingBlockedClip = null;
+    void this.playBase64Wav(clip.base64Audio, clip.cacheKey, clip.onEnded);
   }
 
   public setMuted(sfxMuted: boolean, voiceMuted: boolean) {
@@ -114,6 +172,9 @@ class NepaliAudioEngine {
       this.setRainAmbiance(false);
     }
     if (voiceMuted) {
+      this.pendingBlockedClip = null;
+      this.speechQueue = [];
+      this.isQueuedVoiceActive = false;
       this.stopActiveVoice();
     }
   }
@@ -155,6 +216,26 @@ class NepaliAudioEngine {
   }
 
   private stopActiveVoice() {
+    this.isVoicePlaying = false;
+    this.voiceInFlightPriority = false;
+    this.isQueuedVoiceActive = false;
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+    if (this.activeBufferSource) {
+      try {
+        this.activeBufferSource.onended = null;
+        this.activeBufferSource.stop();
+        this.activeBufferSource.disconnect();
+      } catch {
+        // ignore
+      }
+      this.activeBufferSource = null;
+    }
     if (this.activeAudioEl) {
       try {
         this.activeAudioEl.pause();
@@ -164,6 +245,64 @@ class NepaliAudioEngine {
       }
       this.activeAudioEl = null;
     }
+  }
+
+  private speakFallbackBrowserVoice(
+    nepali: string,
+    roman: string,
+    speaker: string,
+    onEnded?: () => void
+  ) {
+    if (
+      this.voiceMuted ||
+      typeof window === 'undefined' ||
+      !('speechSynthesis' in window)
+    ) {
+      onEnded?.();
+      return;
+    }
+    try {
+      const synth = window.speechSynthesis;
+      synth.cancel();
+      const voices = synth.getVoices();
+      const nepaliVoice = voices.find((v) => v.lang.toLowerCase().startsWith('ne'));
+      const hindiVoice = voices.find((v) => v.lang.toLowerCase().startsWith('hi'));
+      const indianEnVoice = voices.find((v) => v.lang.toLowerCase().includes('in'));
+      const pickedVoice = nepaliVoice ?? hindiVoice ?? indianEnVoice ?? null;
+      const textToSpeak = nepaliVoice || hindiVoice ? nepali : roman;
+      const utter = new SpeechSynthesisUtterance(textToSpeak);
+      if (pickedVoice) {
+        utter.voice = pickedVoice;
+        utter.lang = pickedVoice.lang;
+      } else {
+        utter.lang = 'ne-NP';
+      }
+      const s = speaker.toLowerCase();
+      utter.pitch = s.includes('srijana') || s.includes('maya') ? 1.15 : s.includes('baje') ? 0.88 : 1.0;
+      utter.rate = 0.96;
+      utter.volume = 0.9;
+      this.isVoicePlaying = true;
+      const done = () => {
+        this.isVoicePlaying = false;
+        onEnded?.();
+      };
+      utter.onend = done;
+      utter.onerror = done;
+      synth.speak(utter);
+    } catch {
+      this.isVoicePlaying = false;
+      onEnded?.();
+    }
+  }
+
+  private base64ToArrayBuffer(base64: string): ArrayBuffer {
+    const binary = window.atob(base64);
+    const len = binary.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes.buffer;
   }
 
   private async fetchGeminiTts(
@@ -201,7 +340,10 @@ class NepaliAudioEngine {
         this.notifyVoiceError(null);
         if (this.ttsCache.size >= 80) {
           const oldest = this.ttsCache.keys().next().value;
-          if (oldest) this.ttsCache.delete(oldest);
+          if (oldest) {
+            this.ttsCache.delete(oldest);
+            this.decodedBufferCache.delete(oldest);
+          }
         }
         this.ttsCache.set(cacheKey, data.audioBase64);
         return data.audioBase64;
@@ -217,21 +359,136 @@ class NepaliAudioEngine {
     return task;
   }
 
-  private playBase64Wav(base64Audio: string, onEnded?: () => void) {
+  private async playBase64Wav(
+    base64Audio: string,
+    cacheKey: string,
+    onEnded?: () => void
+  ) {
     if (this.voiceMuted || typeof window === 'undefined') {
       onEnded?.();
       return;
     }
     this.stopActiveVoice();
-    const audio = new Audio(`data:audio/wav;base64,${base64Audio}`);
-    audio.volume = 0.92;
-    if (onEnded) {
-      audio.addEventListener('ended', onEnded, { once: true });
-      audio.addEventListener('error', onEnded, { once: true });
+
+    const ctx = this.ensureContext();
+    if (ctx) {
+      try {
+        if (ctx.state === 'suspended') {
+          await ctx.resume().catch(() => {});
+        }
+        if ((ctx.state as string) !== 'running') {
+          this.pendingBlockedClip = { base64Audio, cacheKey, onEnded };
+          return;
+        }
+
+        let audioBuffer = this.decodedBufferCache.get(cacheKey);
+        if (!audioBuffer) {
+          const rawBuf = this.base64ToArrayBuffer(base64Audio);
+          audioBuffer = await ctx.decodeAudioData(rawBuf);
+          this.decodedBufferCache.set(cacheKey, audioBuffer);
+        }
+
+        if (this.voiceMuted) {
+          onEnded?.();
+          return;
+        }
+
+        const gainNode = ctx.createGain();
+        gainNode.gain.setValueAtTime(0.96, ctx.currentTime);
+        const src = ctx.createBufferSource();
+        src.buffer = audioBuffer;
+        src.connect(gainNode);
+        gainNode.connect(ctx.destination);
+
+        this.activeBufferSource = src;
+        this.isVoicePlaying = true;
+        src.onended = () => {
+          if (this.activeBufferSource === src) {
+            this.activeBufferSource = null;
+            this.isVoicePlaying = false;
+          }
+          try {
+            gainNode.disconnect();
+          } catch {
+            // ignore
+          }
+          onEnded?.();
+        };
+        src.start(0);
+        return;
+      } catch {
+        // Fallback to HTMLAudioElement below if Web Audio decoding fails
+      }
     }
+
+    const audio = new Audio(`data:audio/wav;base64,${base64Audio}`);
+    audio.volume = 0.94;
+    this.isVoicePlaying = true;
+    const handleFinish = () => {
+      if (this.activeAudioEl === audio) {
+        this.activeAudioEl = null;
+        this.isVoicePlaying = false;
+      }
+      onEnded?.();
+    };
+    audio.addEventListener('ended', handleFinish, { once: true });
+    audio.addEventListener('error', handleFinish, { once: true });
     this.activeAudioEl = audio;
     audio.play().catch(() => {
+      if (this.activeAudioEl === audio) {
+        this.activeAudioEl = null;
+        this.isVoicePlaying = false;
+      }
+      this.pendingBlockedClip = { base64Audio, cacheKey, onEnded };
       onEnded?.();
+    });
+  }
+
+  public prewarmNepali(speaker: string, nepali: string) {
+    if (this.voiceMuted || typeof window === 'undefined' || !nepali.trim()) return;
+    const profile = getSpeakerProfile(speaker);
+    void this.fetchGeminiTts(nepali, profile);
+  }
+
+  private drainSpeechQueue() {
+    if (
+      this.voiceMuted ||
+      this.isVoicePlaying ||
+      this.voiceInFlightPriority ||
+      this.isQueuedVoiceActive
+    ) {
+      return;
+    }
+    const nextItem = this.speechQueue.shift();
+    if (!nextItem) return;
+
+    this.isQueuedVoiceActive = true;
+    const seq = ++this.speechSeq;
+    this.lastSpeechAt = Date.now();
+    this.emitSubtitle(nextItem.speaker, nextItem.nepali, nextItem.roman);
+
+    void nextItem.audioPromise.then((base64Audio) => {
+      if (this.voiceMuted || seq !== this.speechSeq) {
+        this.isQueuedVoiceActive = false;
+        this.drainSpeechQueue();
+        return;
+      }
+      const onFinish = () => {
+        if (seq === this.speechSeq) {
+          this.isQueuedVoiceActive = false;
+          this.drainSpeechQueue();
+        }
+      };
+      if (!base64Audio) {
+        this.speakFallbackBrowserVoice(
+          nextItem.nepali,
+          nextItem.roman,
+          nextItem.speaker,
+          onFinish
+        );
+        return;
+      }
+      void this.playBase64Wav(base64Audio, nextItem.cacheKey, onFinish);
     });
   }
 
@@ -239,33 +496,73 @@ class NepaliAudioEngine {
     speaker: string,
     nepali: string,
     roman: string,
-    options?: { priority?: boolean; pitch?: number; rate?: number }
+    options?: { priority?: boolean; queue?: boolean; pitch?: number; rate?: number }
   ) {
     this.emitSubtitle(speaker, nepali, roman);
 
     if (this.voiceMuted || typeof window === 'undefined') return;
 
     const now = Date.now();
-    if (!options?.priority && now - this.lastSpeechAt < 2800) {
-      return;
-    }
-    this.lastSpeechAt = now;
-
-    const seq = ++this.speechSeq;
+    const isPriority = Boolean(options?.priority);
+    const shouldQueue = Boolean(options?.queue);
     const profile = getSpeakerProfile(speaker);
+    const cacheKey = `${profile.voiceName}::${nepali}`;
 
-    // Non-priority lines wait cleanly if another AI voice clip is currently playing
-    if (!options?.priority && this.activeAudioEl && !this.activeAudioEl.paused) {
+    if (shouldQueue && !isPriority) {
+      const alreadyQueued = this.speechQueue.some(
+        (item) => item.speaker === speaker && item.nepali === nepali
+      );
+      if (!alreadyQueued) {
+        if (this.speechQueue.length >= 4) {
+          this.speechQueue.shift();
+        }
+        this.speechQueue.push({
+          speaker,
+          nepali,
+          roman,
+          profile,
+          cacheKey,
+          audioPromise: this.fetchGeminiTts(nepali, profile),
+        });
+      }
+      this.drainSpeechQueue();
       return;
     }
 
-    if (options?.priority) {
+    // Check cooldown & active speech BEFORE incrementing speechSeq so skipped lines never cancel active speech
+    if (!isPriority) {
+      if (
+        this.isVoicePlaying ||
+        this.voiceInFlightPriority ||
+        this.isQueuedVoiceActive ||
+        now - this.lastSpeechAt < 2200
+      ) {
+        return;
+      }
+    } else {
+      this.speechQueue = [];
       this.stopActiveVoice();
+      this.voiceInFlightPriority = true;
     }
+
+    this.lastSpeechAt = now;
+    const seq = ++this.speechSeq;
 
     void this.fetchGeminiTts(nepali, profile).then((base64Audio) => {
-      if (!base64Audio || this.voiceMuted || seq !== this.speechSeq) return;
-      this.playBase64Wav(base64Audio);
+      if (isPriority && seq === this.speechSeq) {
+        this.voiceInFlightPriority = false;
+      }
+      if (this.voiceMuted || seq !== this.speechSeq) return;
+      const onFinish = () => {
+        if (seq === this.speechSeq) {
+          this.drainSpeechQueue();
+        }
+      };
+      if (!base64Audio) {
+        this.speakFallbackBrowserVoice(nepali, roman, speaker, onFinish);
+        return;
+      }
+      void this.playBase64Wav(base64Audio, cacheKey, onFinish);
     });
   }
 
@@ -319,17 +616,26 @@ class NepaliAudioEngine {
       onDone?.();
       return;
     }
+    this.stopActiveVoice();
+    this.voiceInFlightPriority = true;
     const seq = ++this.speechSeq;
     this.lastSpeechAt = Date.now();
-    this.stopActiveVoice();
 
     const profile = getSpeakerProfile('Radio Nepal');
+    const cacheKey = `${profile.voiceName}::${nepali}`;
     void this.fetchGeminiTts(nepali, profile).then((base64Audio) => {
-      if (!base64Audio || this.voiceMuted || seq !== this.speechSeq) {
+      if (seq === this.speechSeq) {
+        this.voiceInFlightPriority = false;
+      }
+      if (this.voiceMuted || seq !== this.speechSeq) {
         onDone?.();
         return;
       }
-      this.playBase64Wav(base64Audio, onDone);
+      if (!base64Audio) {
+        this.speakFallbackBrowserVoice(nepali, roman, 'Radio Nepal', onDone);
+        return;
+      }
+      void this.playBase64Wav(base64Audio, cacheKey, onDone);
     });
   }
 

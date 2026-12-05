@@ -1,13 +1,23 @@
 import { useMemo, useState } from 'react';
-import { X } from 'lucide-react';
+import {
+  Check,
+  Coins,
+  Lightbulb,
+  Receipt,
+  RotateCcw,
+  Sparkles,
+  X,
+  Zap,
+} from 'lucide-react';
 import {
   DISHES,
   GALLA_DENOMINATIONS,
   calculateCustomerTip,
-  getCustomerArchetype,
   getDishEffectivePrice,
+  type DishId,
 } from '../game/data';
 import { CustomerSprite } from './CustomerSprite';
+import { DishIllustration } from './DishIllustration';
 import type { ActiveCustomer3D } from './Khaja3DViewport';
 import { NepaliNote, type RupeeDenomination } from './NepaliNote';
 
@@ -42,7 +52,6 @@ export function GallaModal({
 }: GallaModalProps) {
   const [hisabHelpOpen, setHisabHelpOpen] = useState(true);
 
-  const archetype = getCustomerArchetype(customer.archetypeId);
   const patienceRatio = customer.patienceLeft / customer.maxPatience;
   const tipPreview = calculateCustomerTip(
     customer.archetypeId,
@@ -57,11 +66,10 @@ export function GallaModal({
   const remaining = changeDue - selectedTotal;
   const exactMatch = selectedTotal === changeDue;
 
-  // Group customer's ordered items cleanly (e.g. "1 × Egg Bara" or "2 × Chiura Choila")
   const receiptRows = useMemo(() => {
     const grouped = new Map<
-      string,
-      { name: string; count: number; lineTotal: number }
+      DishId,
+      { dishId: DishId; count: number; lineTotal: number }
     >();
     for (const o of customer.orders) {
       const def = DISHES.find((d) => d.id === o.dishId);
@@ -73,7 +81,7 @@ export function GallaModal({
         prev.lineTotal += unitPrice;
       } else {
         grouped.set(o.dishId, {
-          name: def.romanName,
+          dishId: o.dishId,
           count: 1,
           lineTotal: unitPrice,
         });
@@ -82,7 +90,6 @@ export function GallaModal({
     return Array.from(grouped.values());
   }, [customer.orders, priceMultiplier, drinkBonusRs]);
 
-  // Available counts in Galla minus notes currently picked into the change tray
   const availableCounts = useMemo(() => {
     const counts: Record<RupeeDenomination, number> = { ...gallaCounts };
     for (const note of changeGivenNotes) {
@@ -91,275 +98,219 @@ export function GallaModal({
     return counts;
   }, [gallaCounts, changeGivenNotes]);
 
-  const bannerMessage = useMemo(() => {
-    if (changeDue === 0) {
-      return 'Firta dinu pardaina — "फिर्ता दिनुस् ✓" thichnus.';
-    }
-    if (exactMatch) {
-      return `Thik hisab bhayo (Rs ${changeDue}) — "फिर्ता दिनुस् ✓" thichnus.`;
-    }
-    if (remaining > 0) {
-      return `Rs ${changeDue} firta dinu parchha — Rs ${selectedTotal} bhayo, Rs ${remaining} baki chha.`;
-    }
-    return `Rs ${Math.abs(remaining)} badhi bhayo! Note hatayera thik Rs ${changeDue} banau-nus.`;
-  }, [changeDue, exactMatch, remaining, selectedTotal]);
-
-  const customerQuote =
-    changeDue === 0
-      ? '"Thik paisa diye hai."'
-      : `"Yo Rs ${customer.paidTotal} linu hos, Rs ${changeDue} firta dinus hai."`;
-
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/55 p-3 sm:p-5"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-1.5 sm:p-4 overflow-hidden"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="galla-modal-title"
+      aria-label="Cash Drawer"
     >
-      <div className="w-full max-w-4xl rounded-2xl bg-[#f7edd7] border-2 border-[#c8a97e] text-[#4a2a14] shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
-        {/* Top Header */}
-        <div className="flex items-center justify-between px-5 pt-4 pb-2">
-          <div className="border-b-2 border-[#d5ba91] pb-1 pr-6">
-            <h2
-              id="galla-modal-title"
-              className="text-xl sm:text-2xl font-extrabold text-[#4a2a14]"
-            >
-              गल्ला — फिर्ता दिनुस्
-            </h2>
+      <div className="w-full max-w-3xl rounded-xl sm:rounded-2xl bg-[#f7edd7] border-2 border-[#c8a97e] text-[#4a2a14] shadow-2xl overflow-hidden flex flex-col max-h-[94%]">
+        {/* Top Icon Header */}
+        <div className="flex items-center justify-between px-3 sm:px-5 py-1.5 sm:py-2.5 border-b border-[#e2cfa8] shrink-0">
+          <div className="flex items-center gap-2 font-mono-tabular">
+            <span className="inline-flex items-center justify-center w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl bg-[#4d2b15] text-amber-300 shadow-sm">
+              <Coins className="w-4 h-4 sm:w-5 sm:h-5" />
+            </span>
+            <span className="px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg bg-[#efe0c1] border border-[#d5ba91] text-xs sm:text-sm font-extrabold font-mono-tabular text-[#4a2a14]">
+              {customer.paidTotal} − {customer.billAmount} = {changeDue}
+            </span>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-1.5">
             <button
               onClick={() => setHisabHelpOpen((v) => !v)}
-              className="text-xs font-semibold text-[#6b4426] hover:text-[#4a2a14] cursor-pointer"
+              aria-label="Toggle change helper"
+              className={`p-1.5 sm:p-2 rounded-lg border transition-colors cursor-pointer ${
+                hisabHelpOpen
+                  ? 'bg-amber-300 border-amber-500 text-[#422006]'
+                  : 'bg-[#ead7b7] border-[#d5ba91] text-[#6b4426]'
+              }`}
             >
-              हिसाब सहायता: {hisabHelpOpen ? 'खुला' : 'बन्द'}
+              <Lightbulb className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </button>
             <button
               onClick={onClose}
-              aria-label="Close Galla"
-              className="p-1.5 rounded-lg bg-[#ead7b7] hover:bg-[#dec397] text-[#4a2a14] cursor-pointer"
+              aria-label="Close"
+              className="p-1.5 sm:p-2 rounded-lg bg-[#ead7b7] hover:bg-[#dec397] text-[#4a2a14] cursor-pointer"
             >
-              <X className="w-4 h-4" />
+              <X className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </button>
           </div>
         </div>
 
-        <div className="px-5 pb-5 pt-1 overflow-y-auto flex-1">
-          {/* Yellow Guide Banner */}
+        <div className="px-2.5 sm:px-4 pb-2.5 sm:pb-4 pt-2 sm:pt-2.5 overflow-hidden flex-1 min-h-0 flex flex-col gap-1.5 sm:gap-2.5">
+          {/* Visual Equation Guide Bar (Numbers + Icons only) */}
           {hisabHelpOpen && (
-            <div className="mb-4 px-3.5 py-2 rounded-lg bg-[#fcd34d] border border-[#eab308] text-[#422006] text-xs sm:text-sm font-bold shadow-sm flex items-center gap-2">
-              <span aria-hidden="true">👉</span>
-              <span>{bannerMessage}</span>
+            <div className="px-2.5 py-1 sm:py-1.5 rounded-lg sm:rounded-xl bg-[#fcd34d] border border-[#eab308] text-[#422006] text-xs sm:text-sm font-extrabold font-mono-tabular shadow-sm flex items-center justify-between gap-2 shrink-0">
+              <span className="flex items-center gap-1.5">
+                <Coins className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                <span>
+                  {selectedTotal} / {changeDue}
+                </span>
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded-md border text-xs ${
+                  exactMatch
+                    ? 'bg-emerald-600 text-white border-emerald-800'
+                    : remaining > 0
+                      ? 'bg-amber-100 text-amber-900 border-amber-500'
+                      : 'bg-red-600 text-white border-red-800'
+                }`}
+              >
+                {exactMatch
+                  ? '✓'
+                  : remaining > 0
+                    ? `+${remaining}`
+                    : `${remaining}`}
+              </span>
             </div>
           )}
 
-          {/* Main 2-Column Workspace */}
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
-            {/* LEFT COLUMN: Bill Receipt + Cash Given + Customer Speech */}
-            <div className="md:col-span-4 flex flex-col gap-3">
-              {/* Receipt Card */}
-              <div className="rounded-xl bg-[#fffdf8] border border-[#e5d5b5] shadow-sm p-3.5">
-                <div className="flex items-center gap-2.5 border-b border-[#efe2c9] pb-2 mb-2">
+          <div className="grid grid-cols-12 gap-2 sm:gap-3 items-start flex-1 min-h-0">
+            {/* LEFT COLUMN: Receipt & Customer Payment Notes */}
+            <div className="col-span-4 flex flex-col gap-1.5 sm:gap-2.5">
+              <div className="rounded-lg sm:rounded-xl bg-[#fffdf8] border border-[#e5d5b5] shadow-sm p-2 sm:p-2.5">
+                <div className="flex items-center justify-between border-b border-[#efe2c9] pb-1 sm:pb-1.5 mb-1 sm:mb-1.5">
                   <CustomerSprite
                     archetypeId={customer.archetypeId}
-                    mood={patienceRatio > 0.5 ? 'happy' : patienceRatio > 0.25 ? 'waiting' : 'urgent'}
-                    className="w-11 h-13 shrink-0 rounded-lg bg-[#f6ead0] border border-[#dfc8a0] p-0.5"
+                    mood={
+                      patienceRatio > 0.5
+                        ? 'happy'
+                        : patienceRatio > 0.25
+                          ? 'waiting'
+                          : 'urgent'
+                    }
+                    className="w-8 h-9 sm:w-10 sm:h-11 shrink-0 rounded-md bg-[#f6ead0] border border-[#dfc8a0] p-0.5"
                   />
-                  <div className="min-w-0">
-                    <h3 className="text-sm font-bold text-[#6b3b1a] truncate">
-                      बिल — {customer.nepaliName}
-                    </h3>
-                    <span className="inline-block px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-[10px] font-bold text-[#78350f]">
-                      {archetype.behaviorBadgeNepali}
-                    </span>
+                  <div className="flex items-center gap-1 text-xs sm:text-sm font-extrabold font-mono-tabular text-[#6b3b1a]">
+                    <Receipt className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#9a4d1a]" />
+                    <span>{customer.billAmount}</span>
                   </div>
                 </div>
-                <div className="space-y-1 text-xs text-[#3b2618]">
+
+                <div className="space-y-0.5 sm:space-y-1 text-[11px] sm:text-xs text-[#3b2618]">
                   {receiptRows.map((row) => (
                     <div
-                      key={row.name}
-                      className="flex items-center justify-between font-medium"
+                      key={row.dishId}
+                      className="flex items-center justify-between font-bold"
                     >
-                      <span>
-                        {row.count} × {row.name}
+                      <span className="flex items-center gap-1">
+                        <DishIllustration dishId={row.dishId} className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+                        <span className="font-mono-tabular">×{row.count}</span>
                       </span>
-                      <span className="font-mono-tabular font-semibold">
-                        {row.lineTotal}
-                      </span>
+                      <span className="font-mono-tabular">{row.lineTotal}</span>
                     </div>
                   ))}
                 </div>
-                <div className="my-2 border-t border-dashed border-[#c9b089]" />
-                <div className="flex items-center justify-between text-sm font-extrabold text-[#2a170b]">
-                  <span>जम्मा</span>
-                  <span className="font-mono-tabular">Rs {customer.billAmount}</span>
-                </div>
-                <div className="mt-1.5 pt-1.5 border-t border-[#efe2c9] flex items-center justify-between text-xs font-bold text-emerald-800">
-                  <span>{tipPreview.reasonNepali ?? 'टिप (Tip)'}</span>
-                  <span className="font-mono-tabular">
-                    {tipPreview.tip > 0 ? `+Rs ${tipPreview.tip}` : 'Rs 0'}
-                  </span>
-                </div>
-                <p className="mt-1 text-[10px] text-[#7c5a3a] leading-snug">
-                  {archetype.behaviorHintNepali}
-                </p>
-              </div>
 
-              {/* Cash Given by Customer */}
-              <div>
-                <p className="text-xs font-bold text-[#5a371f] mb-1.5">
-                  ग्राहकले दिएको:
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {customer.paidNotes.map((val, idx) => (
-                    <NepaliNote
-                      key={`${val}-${idx}`}
-                      value={val}
-                      className="w-24 h-12"
-                    />
-                  ))}
-                </div>
-              </div>
-
-              {/* Customer Quote */}
-              <div className="rounded-lg bg-[#fbf5e8] border-l-4 border-[#9a4d1a] px-3 py-2 text-xs italic text-[#4a3220] shadow-xs">
-                {customerQuote}
-              </div>
-            </div>
-
-            {/* RIGHT COLUMN: Galla Tray + Change Counter + Selected Notes Drop Box */}
-            <div className="md:col-span-8 flex flex-col gap-3">
-              <div>
-                <p className="text-xs sm:text-sm font-extrabold text-[#4a2a14] mb-1.5">
-                  गल्ला{' '}
-                  <span className="font-semibold text-xs text-[#6b4426]">
-                    (click to pick change)
-                  </span>
-                </p>
-
-                {/* Dark Wooden Cash Drawer */}
-                <div className="rounded-xl bg-[#4d2b15] border-2 border-[#351c0c] p-3 shadow-inner grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  {GALLA_DENOMINATIONS.map((val) => {
-                    const count = availableCounts[val] ?? 0;
-                    const disabled = count <= 0 || changeDue === 0;
-                    return (
-                      <button
-                        key={val}
-                        onClick={() => onAddChangeNote(val)}
-                        disabled={disabled}
-                        className={`relative text-left transition-transform ${
-                          disabled
-                            ? 'opacity-45 cursor-not-allowed'
-                            : 'hover:-translate-y-0.5 active:scale-95 cursor-pointer'
-                        }`}
-                      >
-                        <span className="absolute -top-1.5 -left-1.5 z-20 px-1.5 py-0.5 rounded-full bg-[#fef9ec] text-[#4a2a14] border border-[#b48a5a] text-[10px] font-extrabold font-mono-tabular shadow-xs">
-                          ×{count}
-                        </span>
-                        <NepaliNote value={val} className="w-full h-12" />
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Change Progress Summary (Kati bhayo / Kati baki chha) */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                <div className="flex items-baseline gap-2">
-                  <span className="text-sm font-extrabold text-[#4a2a14]">
-                    फिर्ता (Change)
-                  </span>
-                  <span
-                    className={`text-sm font-extrabold font-mono-tabular ${
-                      exactMatch
-                        ? 'text-emerald-700'
-                        : remaining < 0
-                        ? 'text-red-700'
-                        : 'text-[#b45309]'
-                    }`}
-                  >
-                    Rs {selectedTotal} / chahine Rs {changeDue}
-                  </span>
-                </div>
-
-                {hisabHelpOpen && changeDue > 0 && (
-                  <div className="flex items-center gap-2 text-xs font-bold">
-                    <span className="px-2 py-0.5 rounded-md bg-[#efe0c1] text-[#4a2a14] font-mono-tabular">
-                      भयो: Rs {selectedTotal}
-                    </span>
-                    <span
-                      className={`px-2 py-0.5 rounded-md font-mono-tabular ${
-                        exactMatch
-                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-400'
-                          : remaining < 0
-                          ? 'bg-red-100 text-red-800 border border-red-400'
-                          : 'bg-amber-100 text-amber-900 border border-amber-400'
-                      }`}
-                    >
-                      {exactMatch
-                        ? 'मिल्यो ✓'
-                        : remaining > 0
-                        ? `बाँकी: Rs ${remaining}`
-                        : `बढी: Rs ${Math.abs(remaining)}`}
-                    </span>
+                {tipPreview.tip > 0 && (
+                  <div className="mt-1 pt-1 border-t border-[#efe2c9] flex items-center justify-between text-[11px] sm:text-xs font-extrabold font-mono-tabular text-emerald-700">
+                    <Sparkles className="w-3 h-3" />
+                    <span>+{tipPreview.tip}</span>
                   </div>
                 )}
               </div>
 
-              {/* Selected Change Notes Box */}
-              <div className="min-h-[76px] rounded-xl border-2 border-dashed border-[#c7ae87] bg-[#efe2c8]/65 p-2.5 flex flex-wrap items-center gap-2">
+              {/* Cash Notes Given by Customer */}
+              <div className="rounded-lg sm:rounded-xl bg-[#efe2c8]/70 border border-[#d5ba91] p-1.5 sm:p-2 flex flex-wrap content-center items-center justify-center gap-1">
+                {customer.paidNotes.map((val, idx) => (
+                  <NepaliNote
+                    key={`${val}-${idx}`}
+                    value={val}
+                    compact
+                    className="w-13 h-7 sm:w-16 sm:h-8"
+                  />
+                ))}
+              </div>
+            </div>
+
+            {/* RIGHT COLUMN: Galla Note Grid + Drop Tray + Icon Action Buttons */}
+            <div className="col-span-8 flex flex-col gap-1.5 sm:gap-2.5">
+              {/* Wooden Cash Drawer (4 columns × 2 rows) */}
+              <div className="rounded-lg sm:rounded-xl bg-[#4d2b15] border-2 border-[#351c0c] p-2 sm:p-2.5 shadow-inner grid grid-cols-4 gap-1.5 sm:gap-2">
+                {GALLA_DENOMINATIONS.map((val) => {
+                  const count = availableCounts[val] ?? 0;
+                  const disabled = count <= 0 || changeDue === 0;
+                  return (
+                    <button
+                      key={val}
+                      onClick={() => onAddChangeNote(val)}
+                      disabled={disabled}
+                      aria-label={`Add ${val}`}
+                      className={`relative text-left transition-transform ${
+                        disabled
+                          ? 'opacity-40 cursor-not-allowed'
+                          : 'hover:-translate-y-0.5 active:scale-95 cursor-pointer'
+                      }`}
+                    >
+                      <span className="absolute -top-1 -left-1 z-20 px-1 py-0 rounded-full bg-[#fef9ec] text-[#4a2a14] border border-[#b48a5a] text-[9px] sm:text-[10px] font-extrabold font-mono-tabular shadow-xs leading-tight">
+                        ×{count}
+                      </span>
+                      <NepaliNote value={val} compact className="w-full h-8 sm:h-11" />
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Selected Change Notes Tray */}
+              <div className="min-h-[40px] sm:min-h-[54px] rounded-lg sm:rounded-xl border-2 border-dashed border-[#c7ae87] bg-[#efe2c8]/75 p-1.5 sm:p-2 flex flex-wrap items-center gap-1 sm:gap-1.5">
                 {changeGivenNotes.length === 0 ? (
-                  <span className="text-xs text-[#8a6a44] pl-1">
-                    गल्लाबाट नोट थिच्नुस् (click notes to give change)
+                  <span className="mx-auto text-xs sm:text-sm font-extrabold font-mono-tabular text-[#8a6a44] flex items-center gap-1.5">
+                    <Coins className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                    <span>{changeDue}</span>
                   </span>
                 ) : (
                   changeGivenNotes.map((val, idx) => (
                     <button
                       key={`${val}-${idx}`}
                       onClick={() => onRemoveChangeNote(idx)}
-                      title="Click to put back into Galla"
+                      aria-label={`Remove ${val}`}
                       className="cursor-pointer transition-transform hover:scale-95"
                     >
-                      <NepaliNote value={val} compact className="w-20 h-10" />
+                      <NepaliNote value={val} compact className="w-13 h-6 sm:w-16 sm:h-8" />
                     </button>
                   ))
                 )}
               </div>
 
-              {/* Bottom Action Buttons */}
-              <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+              {/* Bottom Icon Action Buttons */}
+              <div className="flex items-center justify-end gap-1.5 sm:gap-2">
                 {changeDue > 0 && (
                   <button
                     onClick={onAutoFillChange}
-                    className="px-4 py-2 rounded-lg bg-[#4d2b15] hover:bg-[#5e361c] text-[#fef7e6] text-xs sm:text-sm font-bold border border-[#351c0c] shadow cursor-pointer"
+                    aria-label="Auto fill exact change"
+                    className="px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg sm:rounded-xl bg-[#4d2b15] hover:bg-[#5e361c] text-amber-300 font-extrabold border border-[#351c0c] shadow cursor-pointer flex items-center gap-1"
                   >
-                    खुद्रा छैन
+                    <Zap className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                    <span className="font-mono-tabular text-xs">{changeDue}</span>
                   </button>
                 )}
 
                 <button
                   onClick={onResetChangeNotes}
                   disabled={changeGivenNotes.length === 0}
-                  className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-bold border shadow ${
+                  aria-label="Reset change"
+                  className={`px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg sm:rounded-xl font-bold border shadow flex items-center justify-center ${
                     changeGivenNotes.length > 0
                       ? 'bg-[#4d2b15] hover:bg-[#5e361c] text-[#fef7e6] border-[#351c0c] cursor-pointer'
-                      : 'bg-[#6b4d38]/55 text-[#f7edd7]/70 border-[#5b3f2b]/40 cursor-not-allowed'
+                      : 'bg-[#6b4d38]/45 text-[#f7edd7]/60 border-[#5b3f2b]/30 cursor-not-allowed'
                   }`}
                 >
-                  सबै फिर्ता
+                  <RotateCcw className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 </button>
 
                 <button
                   onClick={onCompleteCashTransaction}
                   disabled={!exactMatch}
-                  className={`px-5 py-2 rounded-lg text-xs sm:text-sm font-extrabold border-2 shadow-md transition-all ${
+                  aria-label="Complete payment"
+                  className={`px-4 py-1.5 sm:px-6 sm:py-2 rounded-lg sm:rounded-xl font-extrabold border-2 shadow-md transition-all flex items-center gap-1.5 ${
                     exactMatch
                       ? 'bg-[#2f9e44] hover:bg-[#27893a] text-white border-[#fde047] ring-2 ring-[#facc15]/60 cursor-pointer'
                       : 'bg-stone-400/70 text-stone-100 border-stone-400 cursor-not-allowed'
                   }`}
                 >
-                  फिर्ता दिनुस् ✓
+                  <Check className="w-4 h-4 sm:w-5 sm:h-5 stroke-[3]" />
                 </button>
               </div>
             </div>

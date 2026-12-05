@@ -27,11 +27,9 @@ export function getLocalDateTime(now: Date = new Date()): LocalDateTimeInfo {
       year: 'numeric',
     }).format(now);
 
-    timeText = new Intl.DateTimeFormat(undefined, {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    }).format(now);
+    timeText = `${String(now.getHours()).padStart(2, '0')}:${String(
+      now.getMinutes()
+    ).padStart(2, '0')}`;
 
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
     const tzShort =

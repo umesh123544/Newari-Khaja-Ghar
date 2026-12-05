@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   INGREDIENTS,
@@ -54,6 +55,8 @@ export type ClickAction =
   | { type: 'place_pan' }
   | { type: 'ingredient'; id: IngredientId }
   | { type: 'station'; index: number }
+  | { type: 'stir_station'; index: number }
+  | { type: 'clear_station'; index: number }
   | { type: 'ready_plate'; plateId: string }
   | { type: 'tray_serve' }
   | { type: 'customer'; customerId: string }
@@ -108,6 +111,7 @@ export interface EngineSceneSync {
 }
 
 const _vec3 = new THREE.Vector3();
+const _spherical = new THREE.Spherical();
 const _weatherDummy = new THREE.Object3D();
 const _targetSkyTint = new THREE.Color();
 const _targetFogColor = new THREE.Color();
@@ -130,6 +134,7 @@ export class NewariKhaja3DEngine {
   private raycaster = new THREE.Raycaster();
   private pointer = new THREE.Vector2();
   private clickables: THREE.Object3D[] = [];
+  private controls!: OrbitControls;
 
   private frameId = 0;
   private disposed = false;
@@ -139,6 +144,7 @@ export class NewariKhaja3DEngine {
   // Callbacks
   private onAction: (action: ClickAction) => void;
   private onFrameUpdate: (dt: number, projected: Record<string, ProjectedPoint>) => void;
+  private onTouchPreview?: (action: ClickAction | null) => void;
 
   // Dynamic Scene Rigs
   private stoveRig!: StoveRig;
@@ -147,6 +153,7 @@ export class NewariKhaja3DEngine {
   private boardContentsGroup!: THREE.Group;
   private panOnStove = false;
   private panMoveProgress = 0;
+  private stirBurstTimers: [number, number, number] = [0, 0, 0];
   private gallaRig!: { group: THREE.Group; drawer: THREE.Mesh };
   private radioDialMat: THREE.MeshStandardMaterial | null = null;
   private menuBoardMesh!: THREE.Mesh;
@@ -200,8 +207,6 @@ export class NewariKhaja3DEngine {
 
   // Static label anchors
   private labelAnchors = new Map<string, THREE.Object3D>();
-  private pointerParallaxX = 0;
-  private pointerParallaxY = 0;
 
   private latestSync: EngineSceneSync | null = null;
   private lastMenuKey = '';
@@ -230,11 +235,13 @@ export class NewariKhaja3DEngine {
   constructor(
     container: HTMLElement,
     onAction: (action: ClickAction) => void,
-    onFrameUpdate: (dt: number, projected: Record<string, ProjectedPoint>) => void
+    onFrameUpdate: (dt: number, projected: Record<string, ProjectedPoint>) => void,
+    onTouchPreview?: (action: ClickAction | null) => void
   ) {
     this.container = container;
     this.onAction = onAction;
     this.onFrameUpdate = onFrameUpdate;
+    this.onTouchPreview = onTouchPreview;
 
     // Software WebGL guard
     this.isSoftwareGl = (() => {
@@ -292,14 +299,31 @@ export class NewariKhaja3DEngine {
     ).texture;
     pmremGenerator.dispose();
 
-    // First-person shopkeeper camera behind counter looking out to street
+    // First-person shopkeeper camera behind counter with full 360° orbit & zoom
     this.camera = new THREE.PerspectiveCamera(
       54,
       Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
       0.1,
-      60
+      65
     );
-    this.applyResponsiveCamera(container.clientWidth, container.clientHeight);
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.enableDamping = !this.isSoftwareGl;
+    this.controls.dampingFactor = 0.075;
+    this.controls.enableRotate = true;
+    this.controls.rotateSpeed = 0.8;
+    this.controls.enableZoom = true;
+    this.controls.zoomSpeed = 1.0;
+    this.controls.enablePan = true;
+    this.controls.panSpeed = 0.65;
+    this.controls.screenSpacePanning = false;
+    this.controls.minDistance = 1.35;
+    this.controls.maxDistance = 12.0;
+    this.controls.minAzimuthAngle = -Infinity;
+    this.controls.maxAzimuthAngle = Infinity;
+    this.controls.minPolarAngle = 0.14;
+    this.controls.maxPolarAngle = Math.PI * 0.485;
+
+    this.applyResponsiveCamera(container.clientWidth, container.clientHeight, true);
 
     this.setupLighting();
     this.buildShopAndStreet();
@@ -316,39 +340,84 @@ export class NewariKhaja3DEngine {
     this.startLoop();
   }
 
-  private baseCamY = 2.12;
-  private baseCamZ = 3.05;
-  private baseLookY = 1.0;
+  private hasUserMovedCamera = false;
+  private baseCamY = 2.48;
+  private baseCamZ = 3.56;
+  private baseLookY = 0.96;
+  private baseLookZ = 0.98;
 
-  private applyResponsiveCamera(width: number, height: number) {
+  private isCssRotatedPortrait(): boolean {
+    return (
+      typeof window !== 'undefined' &&
+      window.matchMedia('(max-width: 900px) and (orientation: portrait)').matches
+    );
+  }
+
+  private applyResponsiveCamera(width: number, height: number, resetPose = false) {
     const w = Math.max(1, width);
     const h = Math.max(1, height);
     const aspect = w / h;
     const isShortLandscape = aspect > 1.3 && h < 580;
 
-    // Fit full widened workbench & street counter cleanly across portrait and landscape mobile screens
-    const targetTanHalfH = 1.16;
-    const minTanHalfV = Math.tan(THREE.MathUtils.degToRad(isShortLandscape ? 64 / 2 : 58 / 2));
-    const neededTanHalfV = Math.max(minTanHalfV, targetTanHalfH / Math.max(0.56, aspect));
-    const fov = THREE.MathUtils.clamp(
-      THREE.MathUtils.radToDeg(2 * Math.atan(neededTanHalfV)),
-      isShortLandscape ? 64 : 58,
-      84
-    );
-
-    const portraitBack = Math.min(1.9, Math.max(0, 1.52 - aspect) * 1.7);
-    const landscapeBack = isShortLandscape ? 0.78 : 0;
+    // Fit full workbench (cylinder x=-2.27 to bucket x=+2.24, plus front/back counter) cleanly across portrait & landscape mobile screens
+    const portraitBack = Math.min(2.6, Math.max(0, 1.56 - aspect) * 2.15);
+    const landscapeBack = isShortLandscape ? 0.72 : 0;
     const extraBack = Math.max(portraitBack, landscapeBack);
 
-    this.baseCamY = 2.16 + extraBack * 0.28;
-    this.baseCamZ = 3.12 + extraBack;
-    this.baseLookY = isShortLandscape ? 1.02 : 1.0;
+    this.baseCamY = 2.48 + extraBack * 0.34;
+    this.baseCamZ = 3.56 + extraBack;
+    this.baseLookY = 0.96;
+    this.baseLookZ = isShortLandscape ? 1.02 : 0.98;
 
+    const dist = Math.hypot(
+      this.baseCamY - this.baseLookY,
+      this.baseCamZ - this.baseLookZ
+    );
+    const neededTanHalfH = 2.46 / Math.max(2.5, dist);
+    const minTanHalfV = Math.tan(
+      THREE.MathUtils.degToRad((isShortLandscape ? 64 : 60) / 2)
+    );
+    const neededTanHalfV = Math.max(
+      minTanHalfV,
+      neededTanHalfH / Math.max(0.45, aspect)
+    );
+    const fov = THREE.MathUtils.clamp(
+      THREE.MathUtils.radToDeg(2 * Math.atan(neededTanHalfV)),
+      isShortLandscape ? 64 : 60,
+      86
+    );
+
+    this.controls.enabled = !this.isCssRotatedPortrait();
     this.camera.fov = fov;
     this.camera.aspect = aspect;
-    this.camera.position.set(0, this.baseCamY, this.baseCamZ);
-    this.camera.lookAt(0, this.baseLookY, 0.22);
+    if (resetPose) {
+      this.camera.position.set(0, this.baseCamY, this.baseCamZ);
+      this.controls.target.set(0, this.baseLookY, this.baseLookZ);
+      this.controls.update();
+    }
     this.camera.updateProjectionMatrix();
+  }
+
+  public resetCamera() {
+    this.hasUserMovedCamera = false;
+    this.camera.position.set(0, this.baseCamY, this.baseCamZ);
+    this.controls.target.set(0, this.baseLookY, this.baseLookZ);
+    this.camera.lookAt(this.controls.target);
+    this.controls.update();
+  }
+
+  public zoomCamera(scale: number) {
+    const offset = _vec3.copy(this.camera.position).sub(this.controls.target);
+    const dist = offset.length();
+    if (dist <= 0.0001) return;
+    const nextDist = THREE.MathUtils.clamp(
+      dist * scale,
+      this.controls.minDistance,
+      this.controls.maxDistance
+    );
+    offset.multiplyScalar(nextDist / dist);
+    this.camera.position.copy(this.controls.target).add(offset);
+    this.controls.update();
   }
 
   private setupLighting() {
@@ -441,14 +510,22 @@ export class NewariKhaja3DEngine {
       roughness: 0.72,
     });
 
-    // 1. Lower Workbench Counter (leaves clean left alcove for LPG Gas Cylinder & hose, extra depth for spacious touch rows)
+    // 1. Lower Workbench Counter (spacious depth forward, leaves clean left alcove for LPG cylinder)
     const lowerCounter = new THREE.Mesh(
-      new THREE.BoxGeometry(4.5, 0.88, 1.64),
+      new THREE.BoxGeometry(4.56, 0.88, 1.72),
       woodMat
     );
-    lowerCounter.position.set(0.39, 0.44, 1.53);
+    lowerCounter.position.set(0.38, 0.44, 1.56);
     lowerCounter.receiveShadow = !this.isSoftwareGl;
     this.scene.add(lowerCounter);
+
+    const courtyardGround = new THREE.Mesh(
+      new THREE.PlaneGeometry(46, 46),
+      new THREE.MeshStandardMaterial({ color: 0x4b433b, roughness: 0.94 })
+    );
+    courtyardGround.rotation.x = -Math.PI / 2;
+    courtyardGround.position.set(0, -0.09, 0);
+    this.scene.add(courtyardGround);
 
     const shopFloor = new THREE.Mesh(
       new THREE.BoxGeometry(5.6, 0.08, 2.3),
@@ -457,28 +534,28 @@ export class NewariKhaja3DEngine {
     shopFloor.position.set(0, -0.04, 1.45);
     this.scene.add(shopFloor);
 
-    // 2. Upper Customer Serving Counter + carved front molding
+    // 2. Slimmer Upper Customer Serving Counter (keeps entire lower workbench & gas stove 100% uncovered)
     const upperCounterTop = new THREE.Mesh(
-      new THREE.BoxGeometry(5.1, 0.09, 0.64),
+      new THREE.BoxGeometry(5.1, 0.09, 0.44),
       woodMat
     );
-    upperCounterTop.position.set(0, 1.12, 0.62);
+    upperCounterTop.position.set(0, 1.12, 0.54);
     upperCounterTop.castShadow = !this.isSoftwareGl;
     upperCounterTop.receiveShadow = !this.isSoftwareGl;
     this.scene.add(upperCounterTop);
 
     const counterTrim = new THREE.Mesh(
-      new THREE.BoxGeometry(5.14, 0.035, 0.66),
+      new THREE.BoxGeometry(5.14, 0.035, 0.46),
       darkWoodMat
     );
-    counterTrim.position.set(0, 1.06, 0.62);
+    counterTrim.position.set(0, 1.06, 0.54);
     this.scene.add(counterTrim);
 
     const upperCounterFront = new THREE.Mesh(
-      new THREE.BoxGeometry(4.9, 1.08, 0.48),
+      new THREE.BoxGeometry(4.9, 1.08, 0.34),
       darkWoodMat
     );
-    upperCounterFront.position.set(0, 0.54, 0.62);
+    upperCounterFront.position.set(0, 0.54, 0.54);
     this.scene.add(upperCounterFront);
 
     // 3. Left & Right Carved Shop Pillars + Capitals + Header Beam
@@ -580,13 +657,13 @@ export class NewariKhaja3DEngine {
         opacity: 0.88,
       })
     );
-    leftJar.position.set(-1.95, 1.28, 0.66);
+    leftJar.position.set(-1.95, 1.28, 0.56);
     this.scene.add(leftJar);
     const leftLid = new THREE.Mesh(
       new THREE.CylinderGeometry(0.115, 0.115, 0.04, 16),
       new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.4 })
     );
-    leftLid.position.set(-1.95, 1.4, 0.66);
+    leftLid.position.set(-1.95, 1.4, 0.56);
     this.scene.add(leftLid);
 
     const rightJar = leftJar.clone();
@@ -596,14 +673,14 @@ export class NewariKhaja3DEngine {
       transparent: true,
       opacity: 0.88,
     });
-    rightJar.position.set(1.98, 1.28, 0.66);
+    rightJar.position.set(1.98, 1.28, 0.56);
     this.scene.add(rightJar);
     const rightLid = leftLid.clone();
-    rightLid.position.set(1.98, 1.4, 0.66);
+    rightLid.position.set(1.98, 1.4, 0.56);
     this.scene.add(rightLid);
 
     const qr = createQRStandee(this.maxAniso);
-    qr.position.set(1.52, 1.165, 0.65);
+    qr.position.set(1.52, 1.165, 0.55);
     qr.rotation.y = -0.25;
     this.scene.add(qr);
 
@@ -780,52 +857,52 @@ export class NewariKhaja3DEngine {
       parent.add(box);
     };
 
-    // 1. Primary 3D Gas Stove + Spacious Resting Bhadha Stand beside it
+    // 1. Primary 3D Gas Stove (brought forward cleanly clear of upper counter + open breathing room around it)
     this.stoveRig = createStoveAndTawa(this.isSoftwareGl);
-    this.stoveRig.group.position.set(-1.36, benchY, 1.04);
-    // Start Bhadha resting beside the gas stove until clicked
-    this.stoveRig.panGroup.position.set(0.58, 0.014, 0.02);
+    this.stoveRig.group.position.set(-1.46, benchY, 1.08);
+    // Start Bhadha resting cleanly beside the gas stove until clicked
+    this.stoveRig.panGroup.position.set(0.60, 0.014, 0);
     this.scene.add(this.stoveRig.group);
 
-    // Heat-resistant wooden/brass Bhadha resting pad at (-0.78, benchY, 1.06)
+    // Heat-resistant wooden/brass Bhadha resting pad at (-0.86, benchY, 1.08)
     const bhadhaPad = new THREE.Mesh(
       new THREE.CylinderGeometry(0.18, 0.19, 0.014, 24),
       new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.72 })
     );
-    bhadhaPad.position.set(-0.78, benchY + 0.007, 1.06);
+    bhadhaPad.position.set(-0.86, benchY + 0.007, 1.08);
     this.scene.add(bhadhaPad);
     const padRim = new THREE.Mesh(
       new THREE.TorusGeometry(0.175, 0.007, 8, 24),
       new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.35, metalness: 0.75 })
     );
     padRim.rotation.x = Math.PI / 2;
-    padRim.position.set(-0.78, benchY + 0.015, 1.06);
+    padRim.position.set(-0.86, benchY + 0.015, 1.08);
     this.scene.add(padRim);
 
     addTouchHitbox(this.stoveRig.knob, 0.12, 0.14, 0.02);
     addTouchHitbox(this.stoveRig.panGroup, 0.22, 0.16, 0.04);
     this.registerClickable(this.stoveRig.knob, { type: 'toggle_flame' });
     this.registerClickable(this.stoveRig.panGroup, { type: 'place_pan' });
-    this.registerAnchor('flame', -1.36, benchY + 0.02, 1.26);
-    this.registerAnchor('station_0', -1.36, benchY + 0.34, 1.04);
-    this.registerAnchor('bhadha_stand', -0.78, benchY + 0.02, 1.24);
+    this.registerAnchor('flame', -1.32, benchY + 0.02, 1.32);
+    this.registerAnchor('station_0', -1.46, benchY + 0.34, 1.08);
+    this.registerAnchor('bhadha_stand', -0.86, benchY + 0.02, 1.28);
 
     // 2. Second Prep Area (Carved Teak & Brass Prep Board with stacked Sal-leaf Tapari plates)
     const boardFrame = new THREE.Mesh(
       new THREE.BoxGeometry(0.36, 0.022, 0.3),
       new THREE.MeshStandardMaterial({ color: 0x5c341d, roughness: 0.56 })
     );
-    boardFrame.position.set(-0.14, benchY + 0.011, 1.04);
+    boardFrame.position.set(-0.18, benchY + 0.011, 1.04);
     this.scene.add(boardFrame);
     const board = new THREE.Mesh(
       new THREE.BoxGeometry(0.31, 0.008, 0.25),
       new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.28, metalness: 0.86 })
     );
-    board.position.set(-0.14, benchY + 0.024, 1.04);
+    board.position.set(-0.18, benchY + 0.024, 1.04);
     this.scene.add(board);
 
     this.boardStackGroup = new THREE.Group();
-    this.boardStackGroup.position.set(-0.14, benchY, 1.04);
+    this.boardStackGroup.position.set(-0.18, benchY, 1.04);
     for (let s = 0; s < 3; s++) {
       const tapari = createSculptedDesignedPlate('tapari_leaf', 0.114, 0.021, this.maxAniso);
       tapari.position.y = 0.028 + s * 0.013;
@@ -840,44 +917,44 @@ export class NewariKhaja3DEngine {
     this.registerClickable(boardFrame, { type: 'station', index: 1 });
     this.registerClickable(board, { type: 'station', index: 1 });
     this.registerClickable(this.boardStackGroup, { type: 'station', index: 1 });
-    this.registerAnchor('station_1', -0.14, benchY + 0.26, 1.04);
+    this.registerAnchor('station_1', -0.18, benchY + 0.26, 1.04);
 
     // Extra stoves (3 & 4) hidden until bought in Bazaar Shop
     const extra1 = createStoveAndTawa(this.isSoftwareGl);
     extra1.group.scale.setScalar(0.76);
-    extra1.group.position.set(-0.14, benchY, 1.04);
+    extra1.group.position.set(-0.18, benchY, 1.04);
     extra1.group.visible = false;
     this.scene.add(extra1.group);
     this.registerClickable(extra1.panGroup, { type: 'station', index: 1 });
     this.extraStoves.push(extra1);
 
     const extra2 = createStoveAndTawa(this.isSoftwareGl);
-    extra2.group.scale.setScalar(0.76);
-    extra2.group.position.set(-1.74, benchY, 1.04);
+    extra2.group.scale.setScalar(0.72);
+    extra2.group.position.set(-1.58, benchY, 1.72);
     extra2.group.visible = false;
     this.scene.add(extra2.group);
     this.registerClickable(extra2.panGroup, { type: 'station', index: 2 });
-    this.registerAnchor('station_2', -1.74, benchY + 0.3, 1.04);
+    this.registerAnchor('station_2', -1.58, benchY + 0.3, 1.72);
     this.extraStoves.push(extra2);
 
-    // 3. Ingredient Jars / Bowls in a staggered 2-row checkerboard grid for comfortable mobile tapping
+    // 3. Ingredient Jars / Bowls arranged neatly in 2 spacious rows clear of the Bhadha pad & serving tray
     const ingPositions: [number, number][] = [
-      [-1.50, 1.92], // chiura (front)
-      [-0.96, 1.92], // choila (front)
-      [-0.42, 1.92], // oil & achar (front)
-      [-1.24, 1.46], // lentil batter (middle, staggered)
-      [-0.68, 1.46], // egg (middle)
-      [-0.12, 1.46], // aalu tama (middle)
-      [0.44, 1.46], // tama masala (middle)
-      [0.12, 1.92], // yomari dough (front, unlocks Lv2)
-      [0.64, 1.92], // rice batter (front, unlocks Lv3)
-      [-1.72, 1.46], // kataro curd (middle, unlocks Lv4)
-      [0.96, 1.44], // salicha cup (middle, unlocks Lv5)
-      [1.42, 1.44], // aila bottle (middle, unlocks Lv5)
+      [-0.78, 1.56], // chiura (row 1)
+      [-0.43, 1.56], // choila_meat (row 1)
+      [-0.08, 1.56], // mustard_achar (row 1)
+      [-0.78, 1.96], // lentil_batter (row 2)
+      [-0.43, 1.96], // egg (row 2)
+      [-0.08, 1.96], // aalu_tama_mix (row 2)
+      [0.27, 1.96],  // tama_masala (row 2)
+      [0.27, 1.56],  // yomari_dough (row 1, unlocks Lv2)
+      [0.62, 1.56],  // rice_batter (row 1, unlocks Lv3)
+      [0.62, 1.96],  // kataro_curd (row 2, unlocks Lv4)
+      [0.97, 1.56],  // salicha_cup (row 1, unlocks Lv5)
+      [0.97, 1.96],  // aila_pour (row 2, unlocks Lv5)
     ];
 
     INGREDIENTS.forEach((ing, idx) => {
-      const [ix, iz] = ingPositions[idx] ?? [-1.4 + idx * 0.42, 1.92];
+      const [ix, iz] = ingPositions[idx] ?? [-0.78 + (idx % 6) * 0.35, 1.96];
       const prop = createIngredientProp(
         ing.id,
         ing.nepaliName,
@@ -886,7 +963,7 @@ export class NewariKhaja3DEngine {
         this.maxAniso
       );
       prop.position.set(ix, benchY, iz);
-      addTouchHitbox(prop, 0.18, 0.2, 0.08);
+      addTouchHitbox(prop, 0.17, 0.2, 0.08);
       this.enableShadows(prop);
       this.scene.add(prop);
       this.ingredientProps.set(ing.id, prop);
@@ -899,20 +976,20 @@ export class NewariKhaja3DEngine {
       new THREE.CylinderGeometry(0.185, 0.195, 0.52, 20),
       new THREE.MeshStandardMaterial({ color: 0x3f2e21, roughness: 0.78 })
     );
-    cylStand.position.set(-2.06, 0.26, 1.12);
+    cylStand.position.set(-2.08, 0.26, 1.24);
     this.enableShadows(cylStand);
     this.scene.add(cylStand);
 
     const cylinder = createGasCylinderMesh(this.maxAniso);
-    cylinder.position.set(-2.06, 0.52, 1.12);
+    cylinder.position.set(-2.08, 0.52, 1.24);
     this.enableShadows(cylinder);
     this.scene.add(cylinder);
 
     const hoseCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-1.99, 1.038, 1.12),
-      new THREE.Vector3(-1.86, 0.965, 1.02),
-      new THREE.Vector3(-1.68, 0.912, 0.96),
-      new THREE.Vector3(-1.52, 0.915, 1.01),
+      new THREE.Vector3(-2.01, 1.038, 1.24),
+      new THREE.Vector3(-1.88, 0.965, 1.18),
+      new THREE.Vector3(-1.74, 0.916, 1.13),
+      new THREE.Vector3(-1.62, 0.925, 1.16),
     ]);
     const gasHose = new THREE.Mesh(
       new THREE.TubeGeometry(hoseCurve, 20, 0.0085, 8, false),
@@ -923,34 +1000,36 @@ export class NewariKhaja3DEngine {
 
     // 4. Right-Center Ready Serving Plate / Tray
     this.trayGroup = createServingTray(this.maxAniso);
-    this.trayGroup.position.set(1.18, benchY, 1.88);
-    addTouchHitbox(this.trayGroup, 0.24, 0.14, 0.06);
+    this.trayGroup.position.set(1.68, benchY, 1.82);
+    const trayHitbox = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.14, 0.52), hitMat);
+    trayHitbox.position.y = 0.06;
+    this.trayGroup.add(trayHitbox);
     this.enableShadows(this.trayGroup);
     this.scene.add(this.trayGroup);
     this.registerClickable(this.trayGroup, { type: 'tray_serve' });
-    this.registerAnchor('tray', 1.18, benchY + 0.02, 2.02);
-    this.registerAnchor('tray_plate', 1.18, benchY + 0.08, 1.88);
+    this.registerAnchor('tray', 1.68, benchY + 0.14, 1.52);
+    this.registerAnchor('tray_plate', 1.68, benchY + 0.08, 1.82);
 
-    // 5. Right Side: Wooden Galla, Red Khata Book, Vintage Radio, Dustbin, Washing Bucket (widely spaced)
+    // 5. Right Side: Wooden Galla, Red Khata Book, Vintage Radio, Dustbin, Washing Bucket (neatly spaced)
     this.gallaRig = createGallaBox();
-    this.gallaRig.group.position.set(0.56, benchY, 1.04);
+    this.gallaRig.group.position.set(0.48, benchY, 1.04);
     addTouchHitbox(this.gallaRig.group, 0.24, 0.2, 0.09);
     this.enableShadows(this.gallaRig.group);
     this.scene.add(this.gallaRig.group);
     this.registerClickable(this.gallaRig.group, { type: 'galla' });
-    this.registerAnchor('galla', 0.56, benchY + 0.02, 1.22);
+    this.registerAnchor('galla', 0.48, benchY + 0.02, 1.20);
 
     const khata = createKhataBook(this.maxAniso);
-    khata.position.set(1.24, benchY, 1.08);
+    khata.position.set(1.06, benchY, 1.04);
     khata.rotation.y = -0.15;
     addTouchHitbox(khata, 0.2, 0.14, 0.05);
     this.enableShadows(khata);
     this.scene.add(khata);
     this.registerClickable(khata, { type: 'khata' });
-    this.registerAnchor('khata', 1.24, benchY + 0.02, 1.25);
+    this.registerAnchor('khata', 1.06, benchY + 0.02, 1.20);
 
     const radio = createVintageRadio();
-    radio.position.set(1.92, benchY, 1.04);
+    radio.position.set(1.66, benchY, 1.04);
     radio.rotation.y = -0.25;
     radio.traverse((child) => {
       if (
@@ -965,23 +1044,23 @@ export class NewariKhaja3DEngine {
     this.enableShadows(radio);
     this.scene.add(radio);
     this.registerClickable(radio, { type: 'radio' });
-    this.registerAnchor('radio', 1.92, benchY + 0.02, 1.22);
+    this.registerAnchor('radio', 1.66, benchY + 0.02, 1.20);
 
     const dustbin = createDustbin();
-    dustbin.position.set(1.72, benchY, 1.88);
+    dustbin.position.set(2.34, benchY, 1.08);
     addTouchHitbox(dustbin, 0.2, 0.26, 0.11);
     this.enableShadows(dustbin);
     this.scene.add(dustbin);
     this.registerClickable(dustbin, { type: 'dustbin' });
-    this.registerAnchor('dustbin', 1.72, benchY + 0.02, 2.02);
+    this.registerAnchor('dustbin', 2.34, benchY + 0.02, 1.22);
 
     const bucket = createWashingBucket();
-    bucket.position.set(2.18, benchY, 1.88);
+    bucket.position.set(2.36, benchY, 1.48);
     addTouchHitbox(bucket, 0.2, 0.24, 0.1);
     this.enableShadows(bucket);
     this.scene.add(bucket);
     this.registerClickable(bucket, { type: 'bucket' });
-    this.registerAnchor('bucket', 2.18, benchY + 0.02, 2.02);
+    this.registerAnchor('bucket', 2.36, benchY + 0.02, 1.60);
 
     // 6. Rising cooking steam wisps above main gas stove
     const steamMat = new THREE.MeshBasicMaterial({
@@ -992,7 +1071,7 @@ export class NewariKhaja3DEngine {
     });
     for (let s = 0; s < 4; s++) {
       const puff = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), steamMat);
-      puff.position.set(-1.36 + (s - 1.5) * 0.035, benchY + 0.26 + s * 0.08, 1.04);
+      puff.position.set(-1.46 + (s - 1.5) * 0.035, benchY + 0.26 + s * 0.08, 1.08);
       puff.visible = false;
       this.scene.add(puff);
       this.steamPuffs.push(puff);
@@ -1009,9 +1088,9 @@ export class NewariKhaja3DEngine {
     // Brass Sukunda Oil Lamps on upper counter corners
     const lamps = new THREE.Group();
     const lampL = createSukundaLampMesh();
-    lampL.position.set(-1.62, 1.165, 0.65);
+    lampL.position.set(-1.62, 1.165, 0.56);
     const lampR = createSukundaLampMesh();
-    lampR.position.set(1.18, 1.165, 0.65);
+    lampR.position.set(1.18, 1.165, 0.56);
     lamps.add(lampL, lampR);
     lamps.visible = false;
     this.scene.add(lamps);
@@ -1130,6 +1209,12 @@ export class NewariKhaja3DEngine {
     }
   }
 
+  public triggerStirBurst(stationIndex = 0) {
+    if (stationIndex >= 0 && stationIndex < this.stirBurstTimers.length) {
+      this.stirBurstTimers[stationIndex] = 0.55;
+    }
+  }
+
   public syncState(data: EngineSceneSync) {
     this.latestSync = data;
     if (data.weather) {
@@ -1153,6 +1238,16 @@ export class NewariKhaja3DEngine {
       this.stoveRig.panGroup.traverse((child) => {
         child.userData.clickAction = panAction;
       });
+    }
+
+    this.stoveRig.oilRing.visible = data.flameOn && data.panOnStove;
+    if (this.extraStoves[0]) {
+      this.extraStoves[0].oilRing.visible =
+        this.extraStoves[0].group.visible && data.flameOn;
+    }
+    if (this.extraStoves[1]) {
+      this.extraStoves[1].oilRing.visible =
+        this.extraStoves[1].group.visible && data.flameOn;
     }
 
     // Update visible unlocked ingredients
@@ -1234,20 +1329,35 @@ export class NewariKhaja3DEngine {
         this.readyPlateMeshes.delete(plateId);
       }
     }
-    const trayCount = Math.min(4, data.readyTray.length);
+    const totalPlates = data.readyTray.length;
     data.readyTray.forEach((plate, idx) => {
       let mesh = this.readyPlateMeshes.get(plate.id);
       if (!mesh) {
         mesh = createDishMesh(plate.dishId, this.maxAniso);
-        mesh.scale.setScalar(1.22);
         this.registerClickable(mesh, { type: 'ready_plate', plateId: plate.id });
         this.trayGroup.add(mesh);
         this.readyPlateMeshes.set(plate.id, mesh);
       }
-      const col = idx % 4;
-      const row = Math.floor(idx / 4);
-      const xOffset = (col - (trayCount - 1) / 2) * 0.16;
-      const zOffset = row > 0 ? -0.07 : 0.01;
+      mesh.scale.setScalar(0.72);
+      let xOffset = 0;
+      let zOffset = 0;
+      if (totalPlates === 1) {
+        xOffset = 0;
+        zOffset = 0;
+      } else if (totalPlates === 2) {
+        xOffset = idx === 0 ? -0.28 : 0.28;
+        zOffset = 0;
+      } else if (totalPlates === 3) {
+        xOffset = (idx - 1) * 0.30;
+        zOffset = 0;
+      } else {
+        const row = Math.floor(idx / 3);
+        const col = idx % 3;
+        const rowLen = Math.min(3, totalPlates - row * 3);
+        xOffset =
+          rowLen === 3 ? (col - 1) * 0.30 : rowLen === 2 ? (col === 0 ? -0.26 : 0.26) : 0;
+        zOffset = row === 0 ? -0.125 : 0.125;
+      }
       mesh.position.set(xOffset, 0.028, zOffset);
     });
 
@@ -1276,7 +1386,7 @@ export class NewariKhaja3DEngine {
     }
 
     const slotWorldX =
-      data.maxCustomers === 4 ? [-1.35, -0.45, 0.45, 1.35] : [-1.05, 0.0, 1.05];
+      data.maxCustomers === 4 ? [-1.50, -0.50, 0.50, 1.50] : [-1.28, 0.0, 1.28];
 
     for (const c of data.customers) {
       let entry = this.customerRigs.get(c.instanceId);
@@ -1363,20 +1473,21 @@ export class NewariKhaja3DEngine {
       entry.rig.leftArm.rotation.x = -swing * 0.7;
       entry.rig.rightArm.rotation.x = swing * 0.7;
 
-      // Show served 3D dishes right in front of the customer on the upper counter!
-      const servedCount = c.orders.filter((o) => o.served).length;
+      // Show served 3D dishes cleanly spaced in front of the customer on the upper counter
+      const servedOrders = c.orders.filter((o) => o.served);
+      const servedCount = servedOrders.length;
       if (servedCount !== entry.lastServedCount) {
         entry.lastServedCount = servedCount;
         while (entry.counterDishGroup.children.length > 0) {
           entry.counterDishGroup.remove(entry.counterDishGroup.children[0]);
         }
-        c.orders
-          .filter((o) => o.served)
-          .forEach((o, i) => {
-            const dish3d = createDishMesh(o.dishId, this.maxAniso);
-            dish3d.position.set(targetX - 0.16 + i * 0.22, 1.168, 0.52);
-            entry!.counterDishGroup.add(dish3d);
-          });
+        servedOrders.forEach((o, i) => {
+          const dish3d = createDishMesh(o.dishId, this.maxAniso);
+          dish3d.scale.setScalar(0.86);
+          const xPos = targetX + (i - (servedOrders.length - 1) / 2) * 0.26;
+          dish3d.position.set(xPos, 1.168, 0.54);
+          entry!.counterDishGroup.add(dish3d);
+        });
       }
 
       // Show 3D Nepali Rupee Banknotes on upper counter when paying!
@@ -1503,28 +1614,145 @@ export class NewariKhaja3DEngine {
       return false;
     };
 
-    const handlePointerDown = (e: PointerEvent) => {
+    const pickActionAt = (clientX: number, clientY: number): ClickAction | null => {
       const rect = canvas.getBoundingClientRect();
-      this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-      this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      if (this.isCssRotatedPortrait()) {
+        const lx = clientY - rect.top;
+        const ly = rect.right - clientX;
+        this.pointer.x = (lx / Math.max(1, rect.height)) * 2 - 1;
+        this.pointer.y = -(ly / Math.max(1, rect.width)) * 2 + 1;
+      } else {
+        this.pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+        this.pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      }
 
       this.raycaster.setFromCamera(this.pointer, this.camera);
       const hits = this.raycaster.intersectObjects(this.clickables, true);
       const validHit = hits.find(
         (h) => h.object.userData.clickAction && isVisibleInScene(h.object)
       );
-      if (validHit) {
-        const action = validHit.object.userData.clickAction as ClickAction;
-        this.onAction(action);
+      return validHit ? (validHit.object.userData.clickAction as ClickAction) : null;
+    };
+
+    const activePointers = new Set<number>();
+    const pointerCoords = new Map<number, { x: number; y: number }>();
+    let downPointerId: number | null = null;
+    let downX = 0;
+    let downY = 0;
+    let dragged = false;
+    let wasMultiTouch = false;
+
+    const handlePointerDown = (e: PointerEvent) => {
+      activePointers.add(e.pointerId);
+      pointerCoords.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activePointers.size > 1) {
+        wasMultiTouch = true;
+        dragged = true;
+        return;
+      }
+      if (e.pointerType === 'mouse' && e.button !== 0) {
+        return;
+      }
+      downPointerId = e.pointerId;
+      downX = e.clientX;
+      downY = e.clientY;
+      dragged = false;
+      wasMultiTouch = false;
+
+      // Immediately preview the touched dish/ingredient name on touch start
+      const preview = pickActionAt(e.clientX, e.clientY);
+      if (preview) {
+        this.onTouchPreview?.(preview);
       }
     };
 
     const handlePointerMove = (e: PointerEvent) => {
-      const rect = canvas.getBoundingClientRect();
-      const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-      const ny = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-      this.pointerParallaxX = nx * 0.08;
-      this.pointerParallaxY = ny * 0.04;
+      const prev = pointerCoords.get(e.pointerId);
+      if (e.pointerId === downPointerId && !dragged) {
+        const dx = e.clientX - downX;
+        const dy = e.clientY - downY;
+        if (dx * dx + dy * dy > 64) {
+          dragged = true;
+        }
+      }
+
+      if (this.isCssRotatedPortrait() && activePointers.has(e.pointerId)) {
+        if (pointerCoords.size === 2) {
+          const otherEntry = Array.from(pointerCoords.entries()).find(
+            ([id]) => id !== e.pointerId
+          );
+          if (prev && otherEntry) {
+            const [, other] = otherEntry;
+            const prevDist = Math.hypot(prev.x - other.x, prev.y - other.y);
+            const currDist = Math.hypot(e.clientX - other.x, e.clientY - other.y);
+            if (prevDist > 2 && currDist > 2) {
+              this.hasUserMovedCamera = true;
+              this.zoomCamera(prevDist / currDist);
+            }
+          }
+        } else if (pointerCoords.size === 1 && prev && dragged) {
+          this.hasUserMovedCamera = true;
+          const dlx = e.clientY - prev.y;
+          const dly = -(e.clientX - prev.x);
+          const rotScale = 0.8 * ((2 * Math.PI) / Math.max(200, this.container.clientHeight));
+          _vec3.copy(this.camera.position).sub(this.controls.target);
+          _spherical.setFromVector3(_vec3);
+          _spherical.theta -= dlx * rotScale;
+          _spherical.phi = THREE.MathUtils.clamp(
+            _spherical.phi - dly * rotScale,
+            this.controls.minPolarAngle,
+            this.controls.maxPolarAngle
+          );
+          _vec3.setFromSpherical(_spherical);
+          this.camera.position.copy(this.controls.target).add(_vec3);
+          this.camera.lookAt(this.controls.target);
+        }
+      }
+
+      if (pointerCoords.has(e.pointerId)) {
+        pointerCoords.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      }
+      if (e.pointerType === 'mouse' && e.buttons === 0) {
+        const hovered = pickActionAt(e.clientX, e.clientY);
+        this.onTouchPreview?.(hovered);
+      }
+    };
+
+    const handlePointerUp = (e: PointerEvent) => {
+      if (
+        e.pointerId === downPointerId &&
+        !dragged &&
+        !wasMultiTouch &&
+        (e.pointerType !== 'mouse' || e.button === 0)
+      ) {
+        const action = pickActionAt(e.clientX, e.clientY);
+        if (action) {
+          this.onTouchPreview?.(action);
+          this.onAction(action);
+        }
+      }
+      activePointers.delete(e.pointerId);
+      pointerCoords.delete(e.pointerId);
+      if (e.pointerId === downPointerId) {
+        downPointerId = null;
+      }
+      if (activePointers.size === 0) {
+        dragged = false;
+        wasMultiTouch = false;
+      }
+    };
+
+    const handlePointerCancel = (e: PointerEvent) => {
+      activePointers.delete(e.pointerId);
+      pointerCoords.delete(e.pointerId);
+      if (e.pointerId === downPointerId) {
+        downPointerId = null;
+      }
+      if (activePointers.size === 0) {
+        dragged = false;
+        wasMultiTouch = false;
+      }
     };
 
     const handleResize = () => {
@@ -1532,9 +1760,14 @@ export class NewariKhaja3DEngine {
       const w = Math.max(1, this.container.clientWidth);
       const h = Math.max(1, this.container.clientHeight);
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-      this.applyResponsiveCamera(w, h);
+      this.applyResponsiveCamera(w, h, !this.hasUserMovedCamera);
       this.renderer.setSize(w, h, true);
     };
+
+    const handleControlStart = () => {
+      this.hasUserMovedCamera = true;
+    };
+    this.controls.addEventListener('start', handleControlStart);
 
     const settleTimers: number[] = [];
     const handleOrientationResize = () => {
@@ -1563,6 +1796,8 @@ export class NewariKhaja3DEngine {
 
     canvas.addEventListener('pointerdown', handlePointerDown);
     canvas.addEventListener('pointermove', handlePointerMove);
+    canvas.addEventListener('pointerup', handlePointerUp);
+    canvas.addEventListener('pointercancel', handlePointerCancel);
     canvas.addEventListener('webglcontextlost', handleContextLost);
     canvas.addEventListener('webglcontextrestored', handleContextRestored);
     window.addEventListener('resize', handleResize);
@@ -1571,10 +1806,13 @@ export class NewariKhaja3DEngine {
     window.screen?.orientation?.addEventListener?.('change', handleOrientationResize);
 
     this.cleanupListeners = () => {
+      this.controls.removeEventListener('start', handleControlStart);
       resizeObserver?.disconnect();
       settleTimers.forEach((id) => window.clearTimeout(id));
       canvas.removeEventListener('pointerdown', handlePointerDown);
       canvas.removeEventListener('pointermove', handlePointerMove);
+      canvas.removeEventListener('pointerup', handlePointerUp);
+      canvas.removeEventListener('pointercancel', handlePointerCancel);
       canvas.removeEventListener('webglcontextlost', handleContextLost);
       canvas.removeEventListener('webglcontextrestored', handleContextRestored);
       window.removeEventListener('resize', handleResize);
@@ -1614,21 +1852,8 @@ export class NewariKhaja3DEngine {
       this.lastTime = now;
       this.elapsed += dt;
 
-      // Subtle damped camera parallax around responsive base position
-      this.camera.position.x = THREE.MathUtils.damp(
-        this.camera.position.x,
-        this.pointerParallaxX,
-        6,
-        dt
-      );
-      this.camera.position.y = THREE.MathUtils.damp(
-        this.camera.position.y,
-        this.baseCamY + this.pointerParallaxY,
-        6,
-        dt
-      );
-      this.camera.position.z = this.baseCamZ;
-      this.camera.lookAt(0, this.baseLookY, 0.15);
+      // Update smooth 360° orbit & zoom controls
+      this.controls.update();
 
       // Animate street traffic, spinning vehicle wheels & dog tail
       for (const v of this.trafficPool) {
@@ -1668,7 +1893,7 @@ export class NewariKhaja3DEngine {
         p.rig.head.rotation.y = Math.sin(this.elapsed * 1.1 + i * 1.4) * 0.12;
       }
 
-      // Flame pulse + cooking steam wisps
+      // Flame pulse, sizzling oil ring, spatula stirring + cooking steam wisps
       if (this.stoveRig.flameRing.visible) {
         const s = 1 + Math.sin(this.elapsed * 22) * 0.06;
         this.stoveRig.flameRing.scale.set(s, s, 1);
@@ -1677,15 +1902,68 @@ export class NewariKhaja3DEngine {
       const isCookingMain = Boolean(
         this.latestSync?.flameOn &&
           this.latestSync?.panOnStove &&
-          this.latestSync?.stations[0]?.addedIngredients.length
+          (this.latestSync?.stations[0]?.cooking ||
+            this.latestSync?.stations[0]?.addedIngredients.length)
       );
+
+      for (let idx = 0; idx < this.stirBurstTimers.length; idx++) {
+        if (this.stirBurstTimers[idx] > 0) {
+          this.stirBurstTimers[idx] = Math.max(0, this.stirBurstTimers[idx] - dt);
+        }
+      }
+
+      // Main pan spatula stirring motion + sizzling oil pulse
+      if (this.stoveRig.oilRing.visible) {
+        const oilScale = 0.94 + Math.sin(this.elapsed * 14) * 0.06;
+        this.stoveRig.oilRing.scale.set(oilScale, oilScale, 1);
+      }
+      if (isCookingMain || this.stirBurstTimers[0] > 0) {
+        const speed = this.stirBurstTimers[0] > 0 ? 18 : 7.5;
+        const phase = this.elapsed * speed;
+        this.stoveRig.spatulaGroup.position.set(
+          0.02 + Math.cos(phase) * 0.048,
+          0.072 + Math.abs(Math.sin(phase)) * 0.008,
+          Math.sin(phase) * 0.048
+        );
+        this.stoveRig.spatulaGroup.rotation.set(
+          0.18 + Math.sin(phase) * 0.14,
+          0.35 + phase * 0.15,
+          -0.46 + Math.cos(phase) * 0.14
+        );
+      } else {
+        this.stoveRig.spatulaGroup.position.set(0.095, 0.068, 0.055);
+        this.stoveRig.spatulaGroup.rotation.set(0.2, 0.35, -0.52);
+      }
+
+      // Extra stove spatula motion when cooking
+      [1, 2].forEach((slotIdx) => {
+        const rig = this.extraStoves[slotIdx - 1];
+        if (!rig || !rig.group.visible) return;
+        const active =
+          Boolean(this.latestSync?.flameOn && this.latestSync?.stations[slotIdx]?.cooking) ||
+          this.stirBurstTimers[slotIdx] > 0;
+        if (active) {
+          const speed = this.stirBurstTimers[slotIdx] > 0 ? 18 : 7.5;
+          const phase = this.elapsed * speed + slotIdx;
+          rig.spatulaGroup.position.set(
+            0.02 + Math.cos(phase) * 0.048,
+            0.072,
+            Math.sin(phase) * 0.048
+          );
+          rig.spatulaGroup.rotation.set(0.18, 0.35, -0.46 + Math.cos(phase) * 0.14);
+        } else {
+          rig.spatulaGroup.position.set(0.095, 0.068, 0.055);
+          rig.spatulaGroup.rotation.set(0.2, 0.35, -0.52);
+        }
+      });
+
       this.steamPuffs.forEach((puff, idx) => {
         puff.visible = isCookingMain;
         if (isCookingMain) {
           const cycle = (this.elapsed * 0.65 + idx * 0.25) % 1;
           puff.position.y = 1.12 + cycle * 0.36;
-          puff.position.x = -1.36 + Math.sin(this.elapsed * 2.2 + idx) * 0.04;
-          puff.position.z = 1.04;
+          puff.position.x = -1.46 + Math.sin(this.elapsed * 2.2 + idx) * 0.04;
+          puff.position.z = 1.08;
           const sc = 0.65 + cycle * 1.1;
           puff.scale.setScalar(sc);
         }
@@ -1734,9 +2012,9 @@ export class NewariKhaja3DEngine {
         const smooth = t * t * (3 - 2 * t);
         const arcY = Math.sin(smooth * Math.PI) * 0.16;
         this.stoveRig.panGroup.position.set(
-          THREE.MathUtils.lerp(0.58, 0, smooth),
+          THREE.MathUtils.lerp(0.62, 0, smooth),
           THREE.MathUtils.lerp(0.014, 0.128, smooth) + arcY,
-          THREE.MathUtils.lerp(0.02, 0, smooth)
+          0
         );
       }
 
@@ -1750,6 +2028,12 @@ export class NewariKhaja3DEngine {
       const h = this.container.clientHeight;
       const projected: Record<string, ProjectedPoint> = {};
 
+      const isProjectedVisible = () =>
+        _vec3.z >= -1 &&
+        _vec3.z < 1 &&
+        Math.abs(_vec3.x) <= 1.25 &&
+        Math.abs(_vec3.y) <= 1.25;
+
       for (const [id, obj] of this.labelAnchors.entries()) {
         obj.getWorldPosition(_vec3);
         _vec3.project(this.camera);
@@ -1757,7 +2041,7 @@ export class NewariKhaja3DEngine {
           id,
           x: ((_vec3.x + 1) / 2) * w,
           y: (-(_vec3.y - 1) / 2) * h,
-          visible: _vec3.z < 1,
+          visible: isProjectedVisible(),
         };
       }
 
@@ -1768,7 +2052,7 @@ export class NewariKhaja3DEngine {
           id: `cust_${custId}`,
           x: ((_vec3.x + 1) / 2) * w,
           y: (-(_vec3.y - 1) / 2) * h,
-          visible: _vec3.z < 1,
+          visible: isProjectedVisible(),
         };
 
         entry.counterAnchor.getWorldPosition(_vec3);
@@ -1777,7 +2061,7 @@ export class NewariKhaja3DEngine {
           id: `cust_counter_${custId}`,
           x: ((_vec3.x + 1) / 2) * w,
           y: (-(_vec3.y - 1) / 2) * h,
-          visible: _vec3.z < 1,
+          visible: isProjectedVisible(),
         };
 
         entry.cashAnchor.getWorldPosition(_vec3);
@@ -1786,7 +2070,7 @@ export class NewariKhaja3DEngine {
           id: `cust_cash_${custId}`,
           x: ((_vec3.x + 1) / 2) * w,
           y: (-(_vec3.y - 1) / 2) * h,
-          visible: _vec3.z < 1,
+          visible: isProjectedVisible(),
         };
       }
 
@@ -1797,7 +2081,7 @@ export class NewariKhaja3DEngine {
           id: 'dog_bark',
           x: ((_vec3.x + 1) / 2) * w,
           y: (-(_vec3.y - 1) / 2) * h,
-          visible: this.dogState.barkTimer > 0 && _vec3.z < 1,
+          visible: this.dogState.barkTimer > 0 && isProjectedVisible(),
         };
       }
 
@@ -2141,6 +2425,7 @@ export class NewariKhaja3DEngine {
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     this.cleanupListeners();
+    this.controls.dispose();
 
     this.scene.traverse((obj) => {
       if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {

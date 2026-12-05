@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
+  Calendar,
+  Clock,
   Cloud,
   CloudRain,
+  Coins,
   Flame,
   Maximize2,
   Minimize2,
@@ -15,17 +15,14 @@ import {
   Target,
   Volume2,
   VolumeX,
-  XCircle,
 } from 'lucide-react';
 import {
   getDailyStreakReward,
   getLocalDateKey,
   loadStoredStreak,
-  previewDailyStreak,
   recordDailyVisit,
   saveStoredStreak,
   type DailyStreakState,
-  type StreakVisitStatus,
 } from './game/streak';
 import {
   COMBO_WINDOW_SEC,
@@ -55,7 +52,7 @@ import {
   type IngredientId,
   type WeatherType,
 } from './game/data';
-import { nepaliAudio, type NepaliSubtitleEvent } from './audio/nepaliAudio';
+import { nepaliAudio } from './audio/nepaliAudio';
 import { TitleScreen } from './components/TitleScreen';
 import {
   Khaja3DViewport,
@@ -127,6 +124,59 @@ function loadSave(): PersistentSave | null {
   }
 }
 
+function buildCustomerOrderSpeech(
+  orders: { dishId: DishId; served: boolean }[],
+  isReminder = false
+): { nepali: string; roman: string } | null {
+  const remaining = orders.filter((o) => !o.served);
+  if (remaining.length === 0) return null;
+
+  const counts = new Map<DishId, number>();
+  for (const item of remaining) {
+    counts.set(item.dishId, (counts.get(item.dishId) ?? 0) + 1);
+  }
+
+  const nepCountWord = (n: number) =>
+    n === 1 ? 'एक' : n === 2 ? 'दुई' : n === 3 ? 'तीन' : `${n}`;
+  const romCountWord = (n: number) =>
+    n === 1 ? 'ek' : n === 2 ? 'dui' : n === 3 ? 'tin' : `${n}`;
+
+  const nepParts: string[] = [];
+  const romParts: string[] = [];
+
+  for (const [dishId, count] of counts.entries()) {
+    const def = DISHES.find((d) => d.id === dishId);
+    if (!def) continue;
+    const unitNep = def.isDrink ? 'गिलास' : def.id === 'juju_dhau' ? 'कचौरा' : 'प्लेट';
+    const unitRom = def.isDrink ? 'glass' : def.id === 'juju_dhau' ? 'kachaura' : 'plate';
+    nepParts.push(`${nepCountWord(count)} ${unitNep} ${def.nepaliName}`);
+    romParts.push(`${romCountWord(count)} ${unitRom} ${def.romanName}`);
+  }
+
+  if (nepParts.length === 0) return null;
+
+  const joinNep = (parts: string[]) =>
+    parts.length === 1
+      ? parts[0]
+      : `${parts.slice(0, -1).join(', ')} र ${parts[parts.length - 1]}`;
+  const joinRom = (parts: string[]) =>
+    parts.length === 1
+      ? parts[0]
+      : `${parts.slice(0, -1).join(', ')} ra ${parts[parts.length - 1]}`;
+
+  if (isReminder) {
+    return {
+      nepali: `दाई, मलाई अझै ${joinNep(nepParts)} दिनुस् न!`,
+      roman: `Dai, malai ajhai ${joinRom(romParts)} dinus na!`,
+    };
+  }
+
+  return {
+    nepali: `दाई, मलाई ${joinNep(nepParts)} दिनुस् न!`,
+    roman: `Dai, malai ${joinRom(romParts)} dinus na!`,
+  };
+}
+
 function makeInitialStations(count: number): PrepStation3D[] {
   return Array.from({ length: count }, (_, slotIndex) => ({
     slotIndex,
@@ -137,14 +187,6 @@ function makeInitialStations(count: number): PrepStation3D[] {
     cookDuration: 2,
     ready: false,
   }));
-}
-
-function toNepaliDigits(num: number): string {
-  const map = ['०', '१', '२', '३', '४', '५', '६', '७', '८', '९'];
-  return String(num)
-    .split('')
-    .map((ch) => (ch >= '0' && ch <= '9' ? map[Number(ch)] : ch))
-    .join('');
 }
 
 function isSubsetIngredients(have: IngredientId[], recipe: IngredientId[]): boolean {
@@ -210,14 +252,6 @@ export default function App() {
   const [comboCount, setComboCount] = useState<number>(0);
   const [comboTimeLeft, setComboTimeLeft] = useState<number>(0);
   const [bestComboToday, setBestComboToday] = useState<number>(0);
-  const [streakBanner, setStreakBanner] = useState<{
-    id: number;
-    status: StreakVisitStatus;
-    streakCount: number;
-    previousStreak: number;
-    bonusPct: number;
-    multiplier: number;
-  } | null>(null);
 
   const [dailyMission, setDailyMission] = useState<DailyMissionDefinition>(() =>
     getDailyMissionForDay(
@@ -230,23 +264,10 @@ export default function App() {
   const [missionFavoritesServedCount, setMissionFavoritesServedCount] = useState<number>(0);
   const [missionDishServedCount, setMissionDishServedCount] = useState<number>(0);
   const [missionClaimed, setMissionClaimed] = useState<boolean>(false);
-  const [missionCollapsed, setMissionCollapsed] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.innerWidth < 1024 || window.innerHeight < 560 : false
-  );
-  const [missionBanner, setMissionBanner] = useState<{
-    id: string;
-    title: string;
-    rewardRs: number;
-    rewardXp: number;
-  } | null>(null);
 
   const [weather, setWeather] = useState<WeatherType>(() =>
     getStartingWeatherForDay(existingSave?.day ?? INITIAL_SAVE.day)
   );
-  const [weatherBanner, setWeatherBanner] = useState<{
-    id: number;
-    weather: WeatherType;
-  } | null>(null);
   const weatherTimerRef = useRef<number>(WEATHER_PHASE_SEC);
 
   const comboBoost = useMemo(
@@ -277,13 +298,6 @@ export default function App() {
   const [musicEnabled, setMusicEnabled] = useState(false);
   const [radioSpeaking, setRadioSpeaking] = useState(false);
   const [radioNewsBusy, setRadioNewsBusy] = useState(false);
-  const [radioNews, setRadioNews] = useState<{
-    id: number;
-    nepali: string;
-    roman: string;
-  } | null>(null);
-  const [subtitle, setSubtitle] = useState<NepaliSubtitleEvent | null>(null);
-  const [voiceError, setVoiceError] = useState<string | null>(null);
   const [earnPopup, setEarnPopup] = useState<{
     id: number;
     amount: number;
@@ -293,13 +307,6 @@ export default function App() {
     combo?: number;
     xpMultiplier?: number;
     reason?: string | null;
-  } | null>(null);
-  const [levelUpBanner, setLevelUpBanner] = useState<{
-    level: number;
-    title: string;
-    nepaliTitle: string;
-    rewardRs: number;
-    nepaliUnlockSummary: string;
   } | null>(null);
 
   const prevLevelRef = useRef<number>(bonuses.tier.level);
@@ -390,47 +397,32 @@ export default function App() {
     existingSave,
   ]);
 
-  // Ensure mobile browsers / installed PWAs allow free portrait <-> landscape auto-rotation
+  // Attempt landscape orientation lock on mobile browsers / installed PWAs
   useEffect(() => {
+    if (!isMobileViewport()) return;
     try {
       const orientation = window.screen?.orientation as
-        | (ScreenOrientation & { unlock?: () => void })
+        | (ScreenOrientation & { lock?: (mode: string) => Promise<void> })
         | undefined;
-      orientation?.unlock?.();
+      orientation?.lock?.('landscape').catch(() => {});
     } catch {
-      // ignore unsupported orientation API
+      // ignore unsupported orientation API (CSS .title-auto-landscape handles portrait screens)
     }
   }, []);
 
-  // Subtitles & AI Voice status
+  // Log AI Voice API issues silently without cluttering gameplay with text
   useEffect(() => {
-    let timer: number | undefined;
-    let errTimer: number | undefined;
-    const unsub = nepaliAudio.subscribeSubtitles((evt) => {
-      setSubtitle(evt);
-      if (timer) window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        setSubtitle((curr) => (curr?.id === evt.id ? null : curr));
-      }, 3600);
-    });
     const unsubErr = nepaliAudio.subscribeVoiceError((err) => {
-      setVoiceError(err);
-      if (errTimer) window.clearTimeout(errTimer);
       if (err) {
-        errTimer = window.setTimeout(() => {
-          setVoiceError(null);
-        }, 4500);
+        console.warn('[NepaliAudio]', err);
       }
     });
     return () => {
-      unsub();
       unsubErr();
-      if (timer) window.clearTimeout(timer);
-      if (errTimer) window.clearTimeout(errTimer);
     };
   }, []);
 
-  // Level-up reward & celebration
+  // Level-up reward & audio celebration
   useEffect(() => {
     const newLevel = bonuses.tier.level;
     if (gameState === 'TITLE_MENU') {
@@ -443,13 +435,6 @@ export default function App() {
       if (tier.rewardRs > 0) {
         setMoney((m) => m + tier.rewardRs);
       }
-      setLevelUpBanner({
-        level: tier.level,
-        title: tier.title,
-        nepaliTitle: tier.nepaliTitle,
-        rewardRs: tier.rewardRs,
-        nepaliUnlockSummary: tier.nepaliUnlockSummary,
-      });
       nepaliAudio.playLevelUp();
       nepaliAudio.speakNepali(
         'Kaji Dai',
@@ -457,10 +442,6 @@ export default function App() {
         `Badhai chha Sahuji! Aba tapai ko pasal Level ${tier.level} ma pugyo!`,
         { priority: true }
       );
-      const t = window.setTimeout(() => {
-        setLevelUpBanner((curr) => (curr?.level === tier.level ? null : curr));
-      }, 5200);
-      return () => window.clearTimeout(t);
     }
   }, [bonuses.tier, gameState]);
 
@@ -505,7 +486,6 @@ export default function App() {
     setMusicEnabled(false);
     setRadioSpeaking(false);
     setRadioNewsBusy(false);
-    setRadioNews(null);
     nepaliAudio.stopRadio();
   }, []);
 
@@ -553,15 +533,9 @@ export default function App() {
         return;
       }
 
-      setVoiceError(null);
-      const newsId = Date.now();
-      setRadioNews({ id: newsId, nepali: data.nepali, roman: data.roman });
       nepaliAudio.speakRadioNews(data.nepali, data.roman, () => {
         setRadioSpeaking(false);
       });
-      window.setTimeout(() => {
-        setRadioNews((curr) => (curr?.id === newsId ? null : curr));
-      }, 9500);
     } catch {
       setRadioSpeaking(false);
     } finally {
@@ -583,7 +557,6 @@ export default function App() {
       radioNewsBusyRef.current = false;
       setRadioSpeaking(false);
       setRadioNewsBusy(false);
-      setRadioNews(null);
       nepaliAudio.stopRadio();
     }
   }, [gameState, turnRadioOff]);
@@ -638,14 +611,10 @@ export default function App() {
   // Periodic Radio Samachar while radio stays ON
   useEffect(() => {
     if (gameState !== 'PLAYING' || muted || !musicEnabled || bazaarOpen) return;
-    const initialTimer = window.setTimeout(() => {
-      void triggerRadioNews();
-    }, 6500);
     const interval = window.setInterval(() => {
       void triggerRadioNews();
-    }, 38000);
+    }, 36000);
     return () => {
-      window.clearTimeout(initialTimer);
       window.clearInterval(interval);
     };
   }, [gameState, muted, musicEnabled, bazaarOpen, triggerRadioNews]);
@@ -653,13 +622,16 @@ export default function App() {
   const toggleMute = useCallback(() => {
     setMuted((prev) => {
       const next = !prev;
+      if (!next) {
+        nepaliAudio.unlock();
+      }
       nepaliAudio.setMuted(next, next);
       return next;
     });
   }, []);
 
-  const commitDailyStreakVisit = useCallback((announceFirstDay = false) => {
-    const { nextState, status, previousStreak } = recordDailyVisit(
+  const commitDailyStreakVisit = useCallback(() => {
+    const { nextState } = recordDailyVisit(
       stateRef.current.streakState,
       new Date()
     );
@@ -667,26 +639,6 @@ export default function App() {
     stateRef.current.streakReward = getDailyStreakReward(Math.max(1, nextState.streakCount));
     setStreakState(nextState);
     saveStoredStreak(nextState);
-
-    if (
-      status === 'continued' ||
-      status === 'reset' ||
-      (status === 'started' && announceFirstDay)
-    ) {
-      const reward = getDailyStreakReward(nextState.streakCount);
-      const bannerId = Date.now();
-      setStreakBanner({
-        id: bannerId,
-        status,
-        streakCount: nextState.streakCount,
-        previousStreak,
-        bonusPct: reward.bonusPct,
-        multiplier: reward.revenueMultiplier,
-      });
-      window.setTimeout(() => {
-        setStreakBanner((curr) => (curr?.id === bannerId ? null : curr));
-      }, 5200);
-    }
   }, []);
 
   // Automatically record streak progression if midnight crosses while playing
@@ -694,7 +646,7 @@ export default function App() {
     if (gameState !== 'PLAYING') return;
     const todayKey = getLocalDateKey();
     if (streakState.lastPlayedDate && streakState.lastPlayedDate !== todayKey) {
-      commitDailyStreakVisit(false);
+      commitDailyStreakVisit();
     }
   }, [gameState, localClock.dateText, streakState.lastPlayedDate, commitDailyStreakVisit]);
 
@@ -714,8 +666,6 @@ export default function App() {
     setMissionFavoritesServedCount(0);
     setMissionDishServedCount(0);
     setMissionClaimed(false);
-    setMissionBanner(null);
-    setWeatherBanner(null);
     weatherTimerRef.current = WEATHER_PHASE_SEC;
     setPanOnStove(false);
     setCustomers([]);
@@ -736,12 +686,11 @@ export default function App() {
     if (isMobileViewport()) {
       void enterFullscreen(true);
     }
-    commitDailyStreakVisit(true);
+    commitDailyStreakVisit();
     prevLevelRef.current = 1;
     setMoney(INITIAL_SAVE.money);
     setDay(1);
     setXp(0);
-    setLevelUpBanner(null);
     setUnlockedDishes([...INITIAL_SAVE.unlockedDishes]);
     setOwnedDecor([]);
     setOwnedEquipment([]);
@@ -766,7 +715,7 @@ export default function App() {
     if (isMobileViewport()) {
       void enterFullscreen(true);
     }
-    commitDailyStreakVisit(false);
+    commitDailyStreakVisit();
     setWeather(getStartingWeatherForDay(day));
     setDailyMission(getDailyMissionForDay(day, bonuses.tier.level, unlockedDishes));
     resetDayBoard(bonuses.burnerCount);
@@ -790,7 +739,7 @@ export default function App() {
 
   const startNextDay = useCallback(() => {
     nepaliAudio.unlock();
-    commitDailyStreakVisit(false);
+    commitDailyStreakVisit();
     const nextDay = day + 1;
     setDay(nextDay);
     setWeather(getStartingWeatherForDay(nextDay));
@@ -896,6 +845,10 @@ export default function App() {
     };
 
     setCustomers((prev) => [...prev, newCustomer]);
+    const arrivalSpeech = buildCustomerOrderSpeech(orders, false);
+    if (arrivalSpeech) {
+      nepaliAudio.prewarmNepali(newCustomer.name, arrivalSpeech.nepali);
+    }
   }, []);
 
   // Move finished dishes (st.ready === true) onto readyTray safely outside React's state updater
@@ -951,12 +904,13 @@ export default function App() {
       const prevPhase = prevMap.get(c.instanceId);
       if (prevPhase === 'walking_in' && c.phase === 'ordering') {
         nepaliAudio.playCustomerArrive();
-        const firstDish = DISHES.find((d) => d.id === c.orders[0]?.dishId);
-        if (firstDish) {
+        const orderSpeech = buildCustomerOrderSpeech(c.orders, false);
+        if (orderSpeech) {
           nepaliAudio.speakNepali(
             c.name,
-            `दाई, एक प्लेट ${firstDish.nepaliName} दिनुस् न!`,
-            `Dai, ek plate ${firstDish.romanName} dinus na!`
+            orderSpeech.nepali,
+            orderSpeech.roman,
+            { queue: true }
           );
         }
       }
@@ -1035,11 +989,6 @@ export default function App() {
           const nextWeather = getNextWeather(stateRef.current.weather);
           stateRef.current.weather = nextWeather;
           setWeather(nextWeather);
-          const bannerId = Date.now();
-          setWeatherBanner({ id: bannerId, weather: nextWeather });
-          window.setTimeout(() => {
-            setWeatherBanner((curr) => (curr?.id === bannerId ? null : curr));
-          }, 4000);
           if (nextWeather === 'rainy') {
             nepaliAudio.speakNepali(
               'Kaji Dai',
@@ -1170,13 +1119,10 @@ export default function App() {
       if (!dishDef) return;
 
       if (dishDef.needsHeat && !stateRef.current.panOnStove) {
-        nepaliAudio.playIngredientDrop();
-        nepaliAudio.speakNepali(
-          'Kaji Dai',
-          'पहिले भाँडा ग्यासमाथि राख्नुस् है!',
-          'Paila bhadha gas mathi rakhnus hai!'
-        );
-        return;
+        stateRef.current.panOnStove = true;
+        setPanOnStove(true);
+        stateRef.current.flameOn = true;
+        setFlameOn(true);
       }
 
       const currStations = stateRef.current.stations;
@@ -1295,20 +1241,14 @@ export default function App() {
         const preferredDish = orderedMatches[0] ?? matchingDishes[0];
 
         if (preferredDish.needsHeat) {
-          if (!stateRef.current.panOnStove && currStations[0]?.targetDishId === null) {
-            nepaliAudio.playIngredientDrop();
-            nepaliAudio.speakNepali(
-              'Kaji Dai',
-              'पहिले भाँडा ग्यासमाथि राख्नुस् है!',
-              'Paila bhadha gas mathi rakhnus hai!'
-            );
-            return;
+          if (!stateRef.current.panOnStove) {
+            stateRef.current.panOnStove = true;
+            setPanOnStove(true);
+            stateRef.current.flameOn = true;
+            setFlameOn(true);
           }
           const heatSlot = [0, 2, 3].find(
-            (i) =>
-              currStations[i] &&
-              currStations[i].targetDishId === null &&
-              (i !== 0 || stateRef.current.panOnStove)
+            (i) => currStations[i] && currStations[i].targetDishId === null
           );
           if (heatSlot !== undefined) {
             targetIdx = heatSlot;
@@ -1319,24 +1259,13 @@ export default function App() {
           ) {
             targetIdx = 1;
           } else {
-            if (!stateRef.current.panOnStove) {
-              nepaliAudio.playIngredientDrop();
-              nepaliAudio.speakNepali(
-                'Kaji Dai',
-                'पहिले भाँडा ग्यासमाथि राख्नुस् है!',
-                'Paila bhadha gas mathi rakhnus hai!'
-              );
-              return;
-            }
             return;
           }
         } else {
           if (currStations[1] && currStations[1].targetDishId === null) {
             targetIdx = 1;
           } else {
-            targetIdx = currStations.findIndex(
-              (s) => s.targetDishId === null && (s.slotIndex !== 0 || stateRef.current.panOnStove)
-            );
+            targetIdx = currStations.findIndex((s) => s.targetDishId === null);
           }
         }
       }
@@ -1377,13 +1306,12 @@ export default function App() {
       if (completedDish) {
         if (completedDish.needsHeat) {
           if (targetIdx === 0 && !stateRef.current.panOnStove) {
-            nepaliAudio.playIngredientDrop();
-            nepaliAudio.speakNepali(
-              'Kaji Dai',
-              'पहिले भाँडा ग्यासमाथि राख्नुस् है!',
-              'Paila bhadha gas mathi rakhnus hai!'
-            );
-            return;
+            stateRef.current.panOnStove = true;
+            setPanOnStove(true);
+          }
+          if (!stateRef.current.flameOn) {
+            stateRef.current.flameOn = true;
+            setFlameOn(true);
           }
           nepaliAudio.playSizzle();
           const duration = Math.max(
@@ -1503,7 +1431,19 @@ export default function App() {
       return order;
     });
 
-    if (servedCount === 0) return;
+    if (servedCount === 0) {
+      const repeatSpeech = buildCustomerOrderSpeech(target.orders, true);
+      if (repeatSpeech) {
+        nepaliAudio.playCustomerArrive();
+        nepaliAudio.speakNepali(
+          target.name,
+          repeatSpeech.nepali,
+          repeatSpeech.roman,
+          { priority: true }
+        );
+      }
+      return;
+    }
     stateRef.current.readyTray = nextTray;
     setReadyTray(nextTray);
     if (favServedCount > 0) {
@@ -1539,8 +1479,8 @@ export default function App() {
       setChangeGivenNotes([]);
       nepaliAudio.speakNepali(
         target.name,
-        `मिठो छ दाई! यो रु. ${target.paidTotal} लिनुस्!`,
-        `Mitho chha dai! Yo Rs. ${target.paidTotal} linus!`
+        'मिठो छ दाई! यो पैसा लिनुस्!',
+        'Mitho chha dai! Yo paisa linus!'
       );
     } else {
       setCustomers((prev) =>
@@ -1620,8 +1560,8 @@ export default function App() {
       setChangeGivenNotes([]);
       nepaliAudio.speakNepali(
         target.name,
-        `लिनुस् पैसा रु. ${target.paidTotal}!`,
-        `Linus paisa Rs. ${target.paidTotal}!`
+        'लिनुस् पैसा साहुजी!',
+        'Linus paisa Sahuji!'
       );
     } else {
       setCustomers((prev) =>
@@ -1642,6 +1582,7 @@ export default function App() {
   const handle3DAction = useCallback(
     (action: ClickAction) => {
       if (gameState !== 'PLAYING' || bazaarOpen) return;
+      nepaliAudio.unlock();
 
       const currStations = stateRef.current.stations;
       const currTray = stateRef.current.readyTray;
@@ -1692,11 +1633,65 @@ export default function App() {
               )
             );
             nepaliAudio.playDishReady();
+          } else if (st?.cooking && !st.ready) {
+            if (!stateRef.current.flameOn) {
+              stateRef.current.flameOn = true;
+              setFlameOn(true);
+            }
+            nepaliAudio.playSizzle();
+            setStations((prev) =>
+              prev.map((s) => {
+                if (s.slotIndex !== action.index || !s.cooking || s.ready) return s;
+                const boosted = s.cookProgress + 0.22;
+                if (boosted >= 1) {
+                  return { ...s, cooking: false, cookProgress: 1, ready: true };
+                }
+                return { ...s, cookProgress: boosted };
+              })
+            );
           } else {
             setSelectedStationIndex(action.index);
           }
           break;
         }
+        case 'stir_station': {
+          const st = currStations[action.index];
+          if (st?.cooking && !st.ready) {
+            if (!stateRef.current.flameOn) {
+              stateRef.current.flameOn = true;
+              setFlameOn(true);
+            }
+            nepaliAudio.playSizzle();
+            setStations((prev) =>
+              prev.map((s) => {
+                if (s.slotIndex !== action.index || !s.cooking || s.ready) return s;
+                const boosted = s.cookProgress + 0.22;
+                if (boosted >= 1) {
+                  return { ...s, cooking: false, cookProgress: 1, ready: true };
+                }
+                return { ...s, cookProgress: boosted };
+              })
+            );
+          }
+          break;
+        }
+        case 'clear_station':
+          setStations((prev) =>
+            prev.map((s) =>
+              s.slotIndex === action.index
+                ? {
+                    ...s,
+                    targetDishId: null,
+                    addedIngredients: [],
+                    cooking: false,
+                    cookProgress: 0,
+                    ready: false,
+                  }
+                : s
+            )
+          );
+          nepaliAudio.playIngredientDrop();
+          break;
         case 'ready_plate':
           handleQuickServePlate(action.plateId);
           break;
@@ -2095,37 +2090,18 @@ export default function App() {
     setMissionClaimed(true);
     setMoney((m) => m + dailyMission.rewardRs);
     setXp((prev) => prev + dailyMission.rewardXp);
-    setMissionBanner({
-      id: dailyMission.id,
-      title: dailyMission.title,
-      rewardRs: dailyMission.rewardRs,
-      rewardXp: dailyMission.rewardXp,
-    });
     nepaliAudio.playShopUpgrade();
     nepaliAudio.speakNepali(
       'Kaji Dai',
       'स्याबास साहुजी! आजको मिसन पूरा भयो!',
       'Syabas Sahuji! Aaja ko mission pura bhayo!'
     );
-    const t = window.setTimeout(() => {
-      setMissionBanner((curr) => (curr?.id === dailyMission.id ? null : curr));
-    }, 4500);
-    return () => window.clearTimeout(t);
   }, [gameState, missionCompleted, missionClaimed, dailyMission]);
 
   if (gameState === 'TITLE_MENU') {
-    const savedTier = getShopBonuses(ownedDecor, ownedEquipment, xp).tier;
-    const streakPreview = previewDailyStreak(streakState);
     return (
       <TitleScreen
         hasSavedGame={Boolean(existingSave)}
-        savedDay={day}
-        savedMoney={money}
-        savedShopTitle={`Lv.${savedTier.level} · ${savedTier.title}`}
-        streakCount={streakPreview.displayStreakCount}
-        bestStreak={streakState.bestStreak}
-        streakStatus={streakPreview.status}
-        streakReward={streakPreview.reward}
         muted={muted}
         onToggleMute={toggleMute}
         onStartNew={startNewCareer}
@@ -2135,10 +2111,9 @@ export default function App() {
   }
 
   const dayTarget = getDayTargetSales(day, bonuses.tier.level);
-  const weatherDef = getWeatherDefinition(weather);
 
   return (
-    <div className="fixed inset-0 w-screen h-dvh overflow-hidden bg-[#140e0b] text-[#fbf6ee] touch-none">
+    <div className="game-auto-landscape fixed inset-0 w-screen h-dvh overflow-hidden bg-[#140e0b] text-[#fbf6ee] touch-none">
       <Khaja3DViewport
         flameOn={flameOn}
         panOnStove={panOnStove}
@@ -2179,36 +2154,24 @@ export default function App() {
         onCloseGallaDrawer={() => setActivePayingCustomerId(null)}
       />
 
-      {/* UNIFIED COMPACT TOP HUD BAR (prevents left/right pill collisions on mobile landscape) */}
-      <div className="pointer-events-none fixed top-0 inset-x-0 z-20 pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] pt-1.5 sm:px-3 sm:pt-2 flex items-start justify-between gap-2">
-        {/* LEFT STATUS PILL (Day · Lv · Local Time · Weather) */}
-        <div
-          title={weatherDef.effectSummary}
-          className="pointer-events-auto flex flex-col gap-1 px-2.5 py-1 lg:px-3.5 lg:py-2 rounded-xl bg-[#382315]/95 border border-amber-800/70 shadow-lg text-[11px] sm:text-xs font-semibold text-amber-100 min-w-0 max-w-[54vw] sm:max-w-none"
-        >
-          <div className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap overflow-hidden">
-            <span className="text-amber-300 shrink-0">दिन {toNepaliDigits(day)}</span>
-            <span aria-hidden="true" className="text-amber-500/70">·</span>
-            <span className="px-1.5 py-0.5 rounded bg-amber-500 text-[#140e0b] font-extrabold text-[10px] sm:text-[11px] shrink-0">
-              Lv.{bonuses.tier.level}
+      {/* COMPACT ICON & NUMBER ONLY TOP HUD BAR */}
+      <div className="pointer-events-none fixed top-0 inset-x-0 z-20 pl-[max(0.35rem,env(safe-area-inset-left))] pr-[max(0.35rem,env(safe-area-inset-right))] pt-1 sm:px-3 sm:pt-2 flex items-start justify-between gap-1.5 sm:gap-2">
+        {/* LEFT STATUS PILL (Icons + numbers only) */}
+        <div className="pointer-events-auto flex flex-col gap-1 px-1.5 py-1 sm:px-2.5 lg:px-3 lg:py-1.5 rounded-xl bg-[#382315]/95 border border-amber-800/70 shadow-lg text-[10px] sm:text-xs font-semibold text-amber-100 min-w-0">
+          <div className="flex items-center gap-1 sm:gap-2 whitespace-nowrap">
+            <span className="inline-flex items-center gap-0.5 sm:gap-1 text-amber-300 font-mono-tabular shrink-0">
+              <Calendar className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+              <span>{day}</span>
             </span>
-            <span className="hidden lg:inline text-amber-200/90 text-[11px] shrink-0">
-              {bonuses.tier.nepaliTitle}
+            <span className="px-1 sm:px-1.5 py-0.5 rounded bg-amber-500 text-[#140e0b] font-extrabold text-[9px] sm:text-[11px] font-mono-tabular shrink-0">
+              {bonuses.tier.level}★
             </span>
-            <span aria-hidden="true" className="text-amber-500/70">·</span>
+            <span className="inline-flex items-center gap-0.5 sm:gap-1 font-mono-tabular text-amber-100 shrink-0">
+              <Clock className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-300 shrink-0" />
+              <span>{localClock.timeText}</span>
+            </span>
             <span
-              className="font-mono-tabular text-amber-100 shrink-0"
-              title={`Local Date & Time (${localClock.regionLabel})`}
-            >
-              <span className="hidden md:inline">{localClock.compactDateText} · </span>
-              {localClock.timeText}
-            </span>
-            <span className="hidden xl:inline text-[10px] text-amber-200/75 shrink-0">
-              ({localClock.regionLabel})
-            </span>
-            <span aria-hidden="true" className="text-amber-500/70">·</span>
-            <span
-              className={`inline-flex items-center gap-1 shrink-0 ${
+              className={`inline-flex items-center shrink-0 ${
                 weather === 'rainy'
                   ? 'text-sky-300'
                   : weather === 'cloudy'
@@ -2217,58 +2180,47 @@ export default function App() {
               }`}
             >
               {weather === 'rainy' ? (
-                <CloudRain className="w-3.5 h-3.5 shrink-0" />
+                <CloudRain className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
               ) : weather === 'cloudy' ? (
-                <Cloud className="w-3.5 h-3.5 shrink-0" />
+                <Cloud className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
               ) : (
-                <Sun className="w-3.5 h-3.5 shrink-0" />
-              )}
-              <span>{weatherDef.label}</span>
-            </span>
-            <span aria-hidden="true" className="text-amber-500/70">·</span>
-            <span
-              className="inline-flex items-center gap-1 text-orange-300 shrink-0 font-mono-tabular"
-              title={`Daily Streak: ${streakReward.streakCount} consecutive day(s) · ${streakReward.revenueMultiplier}× Revenue & XP (+${streakReward.bonusPct}%)`}
-            >
-              <Flame className="w-3.5 h-3.5 text-orange-400 shrink-0" />
-              <span>{streakReward.streakCount}d</span>
-              {streakReward.bonusPct > 0 && (
-                <span className="hidden sm:inline text-emerald-300">
-                  · {streakReward.revenueMultiplier}×
-                </span>
+                <Sun className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
               )}
             </span>
-          </div>
-
-          <div className="hidden lg:flex items-center gap-2">
-            <div className="flex-1 h-1.5 min-w-[110px] rounded-full bg-[#1e120a] overflow-hidden border border-amber-900/60">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-amber-500 to-emerald-400 transition-all duration-300"
-                style={{ width: `${bonuses.levelProgress.progressPct}%` }}
+            <span className="inline-flex items-center gap-0.5 text-orange-300 shrink-0 font-mono-tabular">
+              <Flame className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-orange-400 shrink-0" />
+              <span>{streakReward.streakCount}</span>
+            </span>
+            <span className="inline-flex items-center gap-0.5 font-mono-tabular shrink-0">
+              <Target
+                className={`w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0 ${
+                  missionCompleted
+                    ? 'text-emerald-400'
+                    : missionFailed
+                      ? 'text-red-400'
+                      : 'text-amber-400'
+                }`}
               />
-            </div>
-            <span className="text-[10px] font-mono-tabular text-amber-200/85">
-              {bonuses.levelProgress.nextTier
-                ? `${bonuses.levelProgress.effectiveXp}/${bonuses.levelProgress.nextTargetXp} XP`
-                : 'MAX LV'}
+              <span>
+                {Math.min(missionProgress, dailyMission.target)}/{dailyMission.target}
+              </span>
             </span>
           </div>
 
-          <div className="hidden xl:flex items-center gap-1.5 text-[10px] font-medium text-amber-200/85 whitespace-nowrap">
-            <span>{weatherDef.nepaliLabel}</span>
-            <span aria-hidden="true">·</span>
-            <span>{weatherDef.effectSummary}</span>
+          <div className="hidden lg:block h-1 w-full rounded-full bg-[#1e120a] overflow-hidden border border-amber-900/60">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-amber-500 to-emerald-400 transition-all duration-300"
+              style={{ width: `${bonuses.levelProgress.progressPct}%` }}
+            />
           </div>
         </div>
 
-        {/* RIGHT CONTROLS PILL (Sales · Stars · Bazaar · Mute · Pause) */}
-        <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2.5 px-2.5 py-1 lg:px-3.5 lg:py-1.5 rounded-xl bg-[#382315]/95 border border-amber-800/70 shadow-lg shrink-0">
-          <div className="text-[11px] sm:text-xs whitespace-nowrap">
-            <span className="hidden lg:inline text-amber-200/80 mr-1.5">आजको बिक्री</span>
-            <span className="font-bold font-mono-tabular text-amber-300 text-xs sm:text-sm">
-              रु {daySales.toLocaleString()}
-            </span>
-          </div>
+        {/* RIGHT CONTROLS PILL (Numbers + icon buttons only) */}
+        <div className="pointer-events-auto flex items-center gap-1 sm:gap-2 px-1.5 py-1 sm:px-2.5 lg:px-3 lg:py-1.5 rounded-xl bg-[#382315]/95 border border-amber-800/70 shadow-lg shrink-0">
+          <span className="inline-flex items-center gap-0.5 sm:gap-1 font-bold font-mono-tabular text-amber-300 text-[10px] sm:text-sm whitespace-nowrap">
+            <Coins className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-400 shrink-0" />
+            <span>{daySales.toLocaleString()}</span>
+          </span>
 
           <div className="hidden lg:flex items-center gap-0.5 text-amber-400">
             {Array.from({ length: 5 }).map((_, i) => (
@@ -2278,7 +2230,7 @@ export default function App() {
               />
             ))}
             {comboBoost.repBonus > 0 && (
-              <span className="ml-1 px-1.5 py-0.5 rounded-full bg-orange-500 text-[#140e0b] text-[10px] font-extrabold">
+              <span className="ml-1 px-1 py-0.5 rounded-full bg-orange-500 text-[#140e0b] text-[10px] font-extrabold font-mono-tabular">
                 +{comboBoost.repBonus}★
               </span>
             )}
@@ -2286,19 +2238,18 @@ export default function App() {
 
           <button
             onClick={() => setBazaarOpen(true)}
-            className="relative flex items-center gap-1 px-2 py-1 sm:px-2.5 sm:py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#140e0b] text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
+            aria-label="Open Shop"
+            className="relative flex items-center gap-1 px-2 py-1 sm:px-2.5 sm:py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#140e0b] text-[11px] sm:text-xs font-bold font-mono-tabular cursor-pointer whitespace-nowrap shrink-0"
           >
             <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
-            <span>बजार · रु {money.toLocaleString()}</span>
+            <span>{money.toLocaleString()}</span>
             {DISHES.some(
               (d) =>
                 !unlockedDishes.includes(d.id) &&
                 money >= d.unlockCost &&
                 bonuses.tier.level >= d.requiredShopLevel
             ) && (
-              <span className="ml-0.5 px-1 sm:px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-extrabold">
-                नयाँ!
-              </span>
+              <span className="w-2 h-2 rounded-full bg-emerald-600 ring-1 ring-white shrink-0" />
             )}
           </button>
 
@@ -2316,7 +2267,6 @@ export default function App() {
                 void toggleFullscreen().then(setIsFullscreen);
               }}
               aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-              title={isFullscreen ? 'Exit Fullscreen' : 'Full Screen'}
               className="p-1.5 rounded-full bg-[#4e321e] hover:bg-[#613f26] text-amber-200 cursor-pointer shrink-0"
             >
               {isFullscreen ? (
@@ -2340,286 +2290,46 @@ export default function App() {
       {earnPopup && (
         <div
           key={earnPopup.id}
-          className={`pointer-events-none fixed right-2 sm:right-3 z-30 px-3 py-1 rounded-full bg-emerald-600 text-white text-xs font-extrabold border border-emerald-200 shadow-lg whitespace-nowrap ${
-            comboTimeLeft > 0 ? 'top-24 lg:top-28' : 'top-12 lg:top-16'
+          className={`pointer-events-none fixed right-2 sm:right-3 z-30 px-2.5 py-0.5 rounded-full bg-emerald-600 text-white text-xs font-extrabold font-mono-tabular border border-emerald-200 shadow-lg whitespace-nowrap flex items-center gap-1 ${
+            comboTimeLeft > 0 ? 'top-20 lg:top-24' : 'top-12 lg:top-14'
           }`}
         >
-          +रु {earnPopup.amount}{' '}
-          {earnPopup.tip > 0
-            ? `(Tip +रु ${earnPopup.tip}${earnPopup.reason ? ` · ${earnPopup.reason}` : ''})`
-            : ''}
-          {earnPopup.streakBonusRs && earnPopup.streakBonusRs > 0
-            ? ` · 🔥${earnPopup.streakDays}d +रु ${earnPopup.streakBonusRs}`
-            : ''}
-          {earnPopup.combo && earnPopup.combo >= 2
-            ? ` · ⚡${earnPopup.combo}× (${earnPopup.xpMultiplier}× XP)`
-            : ''}
+          <Coins className="w-3 h-3 shrink-0" />
+          <span>+{earnPopup.amount}</span>
         </div>
       )}
 
-      {/* BACK-TO-BACK CUSTOMER COMBO COUNTER PILL */}
+      {/* BACK-TO-BACK COMBO COUNTER PILL (Icon + multiplier + bar only) */}
       {comboTimeLeft > 0 && comboCount >= 1 && (
-        <div className="pointer-events-none fixed top-11 right-2 lg:top-16 lg:right-3 z-20">
+        <div className="pointer-events-none fixed top-11 right-2 lg:top-14 lg:right-3 z-20">
           <div
-            className={`px-2.5 py-1 lg:px-3 lg:py-1.5 rounded-xl border shadow-lg transition-all ${
+            className={`px-2.5 py-1 rounded-xl border shadow-lg transition-all ${
               comboBoost.active
                 ? 'bg-gradient-to-r from-[#7c2d12]/95 via-[#9a3412]/95 to-[#b45309]/95 border-amber-300 text-amber-50'
                 : 'bg-[#2a1a10]/92 border-amber-700/70 text-amber-100'
             }`}
           >
-            <div className="flex items-center justify-between gap-2 text-[10px] sm:text-xs font-extrabold whitespace-nowrap">
+            <div className="flex items-center justify-between gap-2 text-[11px] font-extrabold font-mono-tabular whitespace-nowrap">
               <span className="flex items-center gap-1">
                 <Flame className="w-3.5 h-3.5 text-amber-300" />
-                {comboBoost.active ? (
-                  <span>{comboCount}× COMBO!</span>
-                ) : (
-                  <span>Streak 1/{COMBO_WINDOW_SEC}s</span>
-                )}
+                <span>{comboCount}×</span>
               </span>
-
-              {comboBoost.active ? (
-                <span className="px-1.5 py-0.5 rounded bg-amber-300 text-[#140e0b] text-[10px] font-black font-mono-tabular">
-                  {comboBoost.xpMultiplier}× XP · +{comboBoost.repBonus}★
-                </span>
-              ) : (
-                <span className="hidden sm:inline text-[10px] font-medium text-amber-200/85">
-                  अर्को छिटो दिनुस् → 1.5× XP
-                </span>
-              )}
+              <span className="text-[10px] text-amber-200">{Math.ceil(comboTimeLeft)}s</span>
             </div>
 
-            <div className="mt-1 flex items-center gap-1.5">
-              <div className="flex-1 h-1.5 min-w-[85px] sm:min-w-[110px] rounded-full bg-black/40 overflow-hidden">
-                <div
-                  className={`h-full rounded-full transition-all duration-75 ${
-                    comboBoost.active
-                      ? 'bg-gradient-to-r from-yellow-300 via-amber-400 to-emerald-400'
-                      : 'bg-amber-400'
-                  }`}
-                  style={{
-                    width: `${Math.min(100, Math.round((comboTimeLeft / COMBO_WINDOW_SEC) * 100))}%`,
-                  }}
-                />
-              </div>
-              <span className="text-[9px] font-mono-tabular text-amber-200">
-                {Math.ceil(comboTimeLeft)}s
-              </span>
+            <div className="mt-1 h-1.5 min-w-[72px] rounded-full bg-black/40 overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all duration-75 ${
+                  comboBoost.active
+                    ? 'bg-gradient-to-r from-yellow-300 via-amber-400 to-emerald-400'
+                    : 'bg-amber-400'
+                }`}
+                style={{
+                  width: `${Math.min(100, Math.round((comboTimeLeft / COMBO_WINDOW_SEC) * 100))}%`,
+                }}
+              />
             </div>
           </div>
-        </div>
-      )}
-
-      {/* DAILY MISSION OBJECTIVE CORNER WIDGET (top-left below header, away from 3D stove/ingredients) */}
-      <div className="pointer-events-none fixed top-11 left-2 lg:top-[84px] lg:left-3 z-20">
-        <div
-          className={`pointer-events-auto rounded-xl border shadow-lg transition-colors ${
-            missionCompleted
-              ? 'bg-[#17281d]/95 border-emerald-500/70 text-emerald-50'
-              : missionFailed
-                ? 'bg-[#2a1515]/95 border-red-500/60 text-red-50'
-                : 'bg-[#2a1a10]/95 border-amber-800/70 text-amber-50'
-          } ${missionCollapsed ? 'px-2.5 py-1' : 'px-3 py-2 w-[210px] sm:w-[245px]'}`}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 min-w-0 text-[11px] font-semibold">
-              {missionCompleted ? (
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              ) : missionFailed ? (
-                <XCircle className="w-3.5 h-3.5 text-red-400 shrink-0" />
-              ) : (
-                <Target className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-              )}
-              <span className="truncate">
-                {missionCollapsed
-                  ? `Mission: ${Math.min(missionProgress, dailyMission.target)}/${dailyMission.target}`
-                  : `Daily Mission · ${dailyMission.nepaliTitle}`}
-              </span>
-            </div>
-            <button
-              onClick={() => setMissionCollapsed((c) => !c)}
-              aria-label={missionCollapsed ? 'Expand daily mission' : 'Collapse daily mission'}
-              className="p-0.5 rounded hover:bg-white/10 text-amber-200/80 cursor-pointer shrink-0"
-            >
-              {missionCollapsed ? (
-                <ChevronDown className="w-3.5 h-3.5" />
-              ) : (
-                <ChevronUp className="w-3.5 h-3.5" />
-              )}
-            </button>
-          </div>
-
-          {!missionCollapsed && (
-            <>
-              <p className="mt-1 text-[11px] leading-snug text-stone-200">
-                {dailyMission.description}
-              </p>
-
-              <div className="mt-1.5 flex items-center gap-2">
-                <div className="flex-1 h-1.5 rounded-full bg-black/45 overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-200 ${
-                      missionCompleted
-                        ? 'bg-emerald-400'
-                        : missionFailed
-                          ? 'bg-red-400'
-                          : 'bg-amber-400'
-                    }`}
-                    style={{
-                      width: `${Math.min(
-                        100,
-                        Math.round((missionProgress / Math.max(1, dailyMission.target)) * 100)
-                      )}%`,
-                    }}
-                  />
-                </div>
-                <span className="text-[10px] font-mono-tabular font-semibold text-amber-200 shrink-0">
-                  {dailyMission.kind === 'tips_earned'
-                    ? `रु ${Math.min(missionProgress, dailyMission.target)}/${dailyMission.target}`
-                    : `${Math.min(missionProgress, dailyMission.target)}/${dailyMission.target}`}
-                </span>
-              </div>
-
-              <div className="mt-1 flex items-center justify-between text-[10px] font-mono-tabular">
-                {missionCompleted ? (
-                  <span className="text-emerald-300 font-semibold">
-                    Cleared · +रु {dailyMission.rewardRs} · +{dailyMission.rewardXp} XP
-                  </span>
-                ) : missionFailed ? (
-                  <span className="text-red-300 font-semibold">
-                    Failed (customer left)
-                  </span>
-                ) : (
-                  <span className="text-amber-300/90">
-                    Reward: +रु {dailyMission.rewardRs} · +{dailyMission.rewardXp} XP
-                  </span>
-                )}
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* DAILY MISSION COMPLETE CELEBRATION BANNER */}
-      {missionBanner && (
-        <div className="pointer-events-auto fixed top-14 lg:top-20 left-1/2 -translate-x-1/2 z-30 w-max max-w-[90vw]">
-          <button
-            onClick={() => setMissionBanner(null)}
-            className="flex flex-col items-center px-5 py-2.5 rounded-xl bg-emerald-700 border border-emerald-300 text-white shadow-2xl cursor-pointer"
-          >
-            <span className="text-xs font-bold text-emerald-100">
-              Daily Mission Complete · आजको मिसन पूरा!
-            </span>
-            <span className="text-sm font-extrabold">
-              {missionBanner.title} · +रु {missionBanner.rewardRs} · +{missionBanner.rewardXp} XP
-            </span>
-          </button>
-        </div>
-      )}
-
-      {/* DAILY STREAK WELCOME / MULTIPLIER TOAST BANNER */}
-      {streakBanner && !missionBanner && (
-        <div className="pointer-events-auto fixed top-14 lg:top-20 left-1/2 -translate-x-1/2 z-30 w-max max-w-[90vw]">
-          <button
-            onClick={() => setStreakBanner(null)}
-            className="flex flex-col items-center px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#7c2d12] via-[#b45309] to-[#7c2d12] border border-amber-300 text-amber-50 shadow-2xl cursor-pointer"
-          >
-            <span className="text-xs font-bold text-amber-200 flex items-center gap-1.5">
-              <Flame className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-              <span>
-                {streakBanner.status === 'continued'
-                  ? `Daily Streak Day ${streakBanner.streakCount} · लगातार ${toNepaliDigits(streakBanner.streakCount)} दिन!`
-                  : streakBanner.status === 'reset'
-                    ? `Streak Reset (was ${streakBanner.previousStreak}d) · नयाँ सुरुवात!`
-                    : 'Day 1 Streak Started · पहिलो दिन!'}
-              </span>
-            </span>
-            <span className="text-sm font-extrabold font-mono-tabular">
-              {streakBanner.bonusPct > 0
-                ? `${streakBanner.multiplier}× Revenue & XP Active (+${streakBanner.bonusPct}%)`
-                : 'Return tomorrow to unlock 1.1× Revenue & XP!'}
-            </span>
-          </button>
-        </div>
-      )}
-
-      {/* WEATHER CHANGE TOAST BANNER */}
-      {weatherBanner && !missionBanner && !streakBanner && (
-        <div className="pointer-events-none fixed top-12 lg:top-20 left-1/2 -translate-x-1/2 z-20 w-max max-w-[90vw]">
-          <div className="flex items-center gap-2 px-4 py-1.5 rounded-xl bg-[#1e293b]/95 border border-sky-400/60 text-sky-100 shadow-xl text-xs font-semibold">
-            {weatherBanner.weather === 'rainy' ? (
-              <CloudRain className="w-4 h-4 text-sky-300 shrink-0" />
-            ) : weatherBanner.weather === 'cloudy' ? (
-              <Cloud className="w-4 h-4 text-slate-200 shrink-0" />
-            ) : (
-              <Sun className="w-4 h-4 text-amber-300 shrink-0" />
-            )}
-            <span>
-              {getWeatherDefinition(weatherBanner.weather).label} ·{' '}
-              {getWeatherDefinition(weatherBanner.weather).nepaliEffectSummary}
-            </span>
-          </div>
-        </div>
-      )}
-
-      {/* RETRO RADIO SAMACHAR TICKER BANNER */}
-      {radioNews && !muted && (
-        <div
-          key={radioNews.id}
-          className="pointer-events-none fixed top-12 lg:top-16 left-1/2 -translate-x-1/2 z-20 w-max max-w-[92vw] sm:max-w-xl px-2 sm:px-4"
-        >
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#1e293b]/95 border border-amber-400/70 shadow-xl text-[11px] sm:text-xs text-amber-100">
-            <span className="px-1.5 py-0.5 rounded bg-red-600 text-white text-[10px] font-extrabold shrink-0">
-              📻 रेडियो समाचार
-            </span>
-            <span className="font-semibold text-amber-50">{radioNews.nepali}</span>
-          </div>
-        </div>
-      )}
-
-      {/* LEVEL-UP CELEBRATION BANNER */}
-      {levelUpBanner && (
-        <div className="pointer-events-auto fixed top-20 left-1/2 -translate-x-1/2 z-30 w-max max-w-[90vw]">
-          <button
-            onClick={() => setLevelUpBanner(null)}
-            className="flex flex-col items-center px-6 py-3 rounded-2xl bg-gradient-to-r from-[#b45309] via-[#d97706] to-[#b45309] text-white border-2 border-amber-200 shadow-2xl cursor-pointer animate-bounce"
-          >
-            <span className="text-xs font-bold uppercase tracking-wider text-amber-100">
-              🎉 Level Up! · {levelUpBanner.nepaliTitle}
-            </span>
-            <span className="text-lg font-extrabold text-white">
-              Level {levelUpBanner.level} Unlocked
-              {levelUpBanner.rewardRs > 0 ? ` · +रु ${levelUpBanner.rewardRs} Bonus!` : ''}
-            </span>
-            <span className="text-xs font-medium text-amber-50 mt-0.5">
-              {levelUpBanner.nepaliUnlockSummary}
-            </span>
-          </button>
-        </div>
-      )}
-
-      {/* SUBTLE NEPALI AI VOICE SUBTITLE TOAST */}
-      {subtitle && (
-        <div
-          key={subtitle.id}
-          className="pointer-events-none fixed bottom-16 left-1/2 -translate-x-1/2 z-20 px-4 py-1.5 rounded-lg bg-[#1c120d]/92 border border-amber-700/60 text-center shadow-lg"
-        >
-          <span className="text-xs font-semibold text-amber-200 mr-2">{subtitle.nepali}</span>
-          <span className="text-[11px] text-stone-300">
-            ({subtitle.speaker}: {subtitle.roman})
-          </span>
-        </div>
-      )}
-
-      {/* AI VOICE CONFIG/API ERROR TOAST (Only shown if /api/tts reports an issue) */}
-      {voiceError && !muted && (
-        <div className="pointer-events-auto fixed bottom-3 right-3 z-20 max-w-xs px-3 py-1.5 rounded-lg bg-red-950/95 border border-red-600/70 text-[11px] text-red-100 shadow-lg flex items-center gap-2">
-          <span className="flex-1">AI Voice: {voiceError}</span>
-          <button
-            onClick={() => setVoiceError(null)}
-            className="text-red-300 hover:text-white font-bold cursor-pointer"
-          >
-            ×
-          </button>
         </div>
       )}
 

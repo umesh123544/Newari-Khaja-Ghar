@@ -29,7 +29,7 @@ export default defineConfig(() => {
           background_color: '#140e0b',
           display: 'fullscreen',
           display_override: ['fullscreen', 'standalone'],
-          orientation: 'any',
+          orientation: 'landscape',
           start_url: '/',
           scope: '/',
           icons: [

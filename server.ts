@@ -4,14 +4,21 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express, { type Request, type Response } from 'express';
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import {
+  GoogleGenAI,
+  Modality,
+  ThinkingLevel,
+  Type,
+  type LiveServerMessage,
+} from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const ALLOWED_VOICES = new Set(['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr']);
-const MAX_CACHE_ENTRIES = 120;
+const MAX_CACHE_ENTRIES = 180;
 const ttsCache = new Map<string, string>();
+const unaryTtsCooldownUntil = new Map<string, number>();
 
 const geminiApiKey = process.env.GEMINI_API_KEY;
 const ai = geminiApiKey
@@ -45,19 +52,165 @@ function setCachedTts(key: string, audioBase64: string) {
   ttsCache.set(key, audioBase64);
 }
 
+function pcm24kToWavBase64(pcmChunks: Buffer[]): string {
+  const pcm = Buffer.concat(pcmChunks);
+  const sampleRate = 24000;
+  const numChannels = 1;
+  const bitsPerSample = 16;
+  const byteRate = (sampleRate * numChannels * bitsPerSample) / 8;
+  const blockAlign = (numChannels * bitsPerSample) / 8;
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + pcm.length, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(numChannels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([header, pcm]).toString('base64');
+}
+
+async function synthesizeWithGeminiLive(
+  text: string,
+  voiceName: string,
+  style: string
+): Promise<string> {
+  if (!ttsAi) {
+    throw new Error('GEMINI_API_KEY is not configured.');
+  }
+  const pcmChunks: Buffer[] = [];
+  let settled = false;
+  let sessionRef: {
+    sendClientContent: (params: unknown) => void;
+    close: () => void;
+  } | null = null;
+
+  return new Promise<string>((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try {
+        sessionRef?.close();
+      } catch {
+        // ignore
+      }
+      if (pcmChunks.length > 0) {
+        resolve(pcm24kToWavBase64(pcmChunks));
+      } else {
+        reject(new Error('Gemini Live voice timed out.'));
+      }
+    }, 9000);
+
+    const finishSuccess = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      try {
+        sessionRef?.close();
+      } catch {
+        // ignore
+      }
+      if (pcmChunks.length === 0) {
+        reject(new Error('Gemini Live returned empty audio.'));
+        return;
+      }
+      resolve(pcm24kToWavBase64(pcmChunks));
+    };
+
+    const finishError = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      try {
+        sessionRef?.close();
+      } catch {
+        // ignore
+      }
+      reject(err instanceof Error ? err : new Error(String(err)));
+    };
+
+    ttsAi.live
+      .connect({
+        model: 'gemini-4-live',
+        config: {
+          responseModalities: [Modality.AUDIO],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName },
+            },
+          },
+          systemInstruction:
+            `You are a native Nepali voice actor. Style: ${style}. Read aloud ONLY the user's exact Nepali phrase verbatim with natural Kathmandu pronunciation and add zero extra words or commentary.`,
+        },
+        callbacks: {
+          onmessage: (message: LiveServerMessage) => {
+            const parts = message.serverContent?.modelTurn?.parts ?? [];
+            for (const part of parts) {
+              if (part.inlineData?.data) {
+                pcmChunks.push(Buffer.from(part.inlineData.data, 'base64'));
+              }
+            }
+            if (message.serverContent?.turnComplete) {
+              finishSuccess();
+            }
+          },
+          onerror: (e: unknown) => {
+            finishError(e);
+          },
+          onclose: () => {
+            if (!settled && pcmChunks.length > 0) {
+              finishSuccess();
+            }
+          },
+        },
+      })
+      .then((session) => {
+        sessionRef = session as unknown as typeof sessionRef;
+        if (settled) {
+          try {
+            session.close();
+          } catch {
+            // ignore
+          }
+          return;
+        }
+        session.sendClientContent({
+          turns: [
+            {
+              role: 'user',
+              parts: [{ text }],
+            },
+          ],
+          turnComplete: true,
+        });
+      })
+      .catch(finishError);
+  });
+}
+
 function extractGeminiError(err: unknown, fallback: string): { status: number; message: string } {
   const raw = err instanceof Error ? err.message : fallback;
+  console.error('[Gemini Server Error]', raw);
   const status =
     raw.includes('429') || raw.includes('RESOURCE_EXHAUSTED')
       ? 429
       : raw.includes('403') || raw.includes('PERMISSION_DENIED')
       ? 403
+      : raw.includes('400') || raw.includes('INVALID_ARGUMENT')
+      ? 400
       : raw.includes('503') || raw.includes('UNAVAILABLE')
       ? 503
       : 500;
   if (status === 503) return { status, message: 'AI service temporarily busy. Please try again shortly.' };
-  if (status === 429) return { status, message: 'AI rate limit reached. Please wait a moment.' };
+  if (status === 429) return { status, message: `AI rate limit reached (429): ${raw.slice(0, 180)}` };
   if (status === 403) return { status, message: 'Check GEMINI_API_KEY in Settings > Secrets.' };
+  if (status === 400) return { status, message: `Invalid AI request: ${raw.slice(0, 180)}` };
   return { status, message: fallback };
 }
 
@@ -69,8 +222,7 @@ async function withTransientRetry<T>(fn: () => Promise<T>, retries = 2): Promise
     } catch (err) {
       lastErr = err;
       const msg = err instanceof Error ? err.message : '';
-      const isTransient =
-        msg.includes('503') || msg.includes('UNAVAILABLE') || msg.includes('429');
+      const isTransient = msg.includes('503') || msg.includes('UNAVAILABLE');
       if (!isTransient || attempt === retries) break;
       await new Promise((r) => setTimeout(r, 450 * (attempt + 1)));
     }
@@ -117,47 +269,65 @@ async function createServer() {
       return;
     }
 
-    try {
-      const response = await withTransientRetry(() =>
-        ttsAi.models.generateContent({
-          model: 'gemini-3.8-flash-lite-tts',
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  text: rawText,
-                  speechMetadata: {
-                    style,
+    let lastErr: unknown = null;
+    const now = Date.now();
+    for (const ttsModel of ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'] as const) {
+      if ((unaryTtsCooldownUntil.get(ttsModel) ?? 0) > now) {
+        continue;
+      }
+      try {
+        const response = await withTransientRetry(() =>
+          ttsAi.models.generateContent({
+            model: ttsModel,
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  {
+                    text: rawText,
+                    speechMetadata: {
+                      style,
+                    },
                   },
+                ],
+              },
+            ],
+            config: {
+              responseModalities: ['AUDIO'],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: { voiceName },
                 },
-              ],
-            },
-          ],
-          config: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName },
               },
             },
-          },
-        })
-      );
+          })
+        );
 
-      const base64Audio =
-        response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+        const base64Audio =
+          response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
 
-      if (!base64Audio) {
-        res.status(502).json({ error: 'TTS model returned empty audio.' });
-        return;
+        if (base64Audio) {
+          setCachedTts(cacheKey, base64Audio);
+          res.json({ audioBase64: base64Audio, mimeType: 'audio/wav', cached: false });
+          return;
+        }
+      } catch (err) {
+        lastErr = err;
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
+          unaryTtsCooldownUntil.set(ttsModel, Date.now() + 180_000);
+        }
       }
+    }
 
-      setCachedTts(cacheKey, base64Audio);
-      res.json({ audioBase64: base64Audio, mimeType: 'audio/wav', cached: false });
-    } catch (err) {
+    try {
+      const liveWavBase64 = await synthesizeWithGeminiLive(rawText, voiceName, style);
+      setCachedTts(cacheKey, liveWavBase64);
+      res.json({ audioBase64: liveWavBase64, mimeType: 'audio/wav', cached: false });
+      return;
+    } catch (liveErr) {
       const { status, message } = extractGeminiError(
-        err,
+        liveErr ?? lastErr,
         'Failed to generate AI voice audio.'
       );
       res.status(status).json({ error: message });

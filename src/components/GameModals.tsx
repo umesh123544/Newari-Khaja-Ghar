@@ -1,10 +1,27 @@
-import { CheckCircle2, Flame, Target, XCircle } from 'lucide-react';
-import { PWAInstallButton, ShareGameButton } from './PWAInstallButton';
+import {
+  Calendar,
+  CheckCircle2,
+  Coins,
+  Flame,
+  Frown,
+  Home,
+  Pause,
+  Play,
+  ShoppingBag,
+  Smile,
+  Sparkles,
+  Star,
+  Target,
+  Trash2,
+  Wallet,
+  XCircle,
+  Zap,
+} from 'lucide-react';
 
 interface DaySummaryMission {
-  title: string;
-  nepaliTitle: string;
-  description: string;
+  title?: string;
+  nepaliTitle?: string;
+  description?: string;
   progress: number;
   target: number;
   completed: boolean;
@@ -34,12 +51,12 @@ interface DaySummaryModalProps {
   bestCombo?: number;
   dailyStreak?: DaySummaryStreak;
   dailyMission?: DaySummaryMission;
-  shopLevelTitle: string;
+  shopLevelTitle?: string;
   shopLevel: number;
   xpProgressPct: number;
   effectiveXp: number;
   nextTargetXp: number;
-  nextLevelTitle: string | null;
+  nextLevelTitle?: string | null;
   totalMoney: number;
   onOpenBazaar: () => void;
   onNextDay: () => void;
@@ -60,7 +77,6 @@ export function DaySummaryModal({
   xpProgressPct,
   effectiveXp,
   nextTargetXp,
-  nextLevelTitle,
   totalMoney,
   onOpenBazaar,
   onNextDay,
@@ -69,163 +85,177 @@ export function DaySummaryModal({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-2 sm:p-4 overflow-hidden"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="day-summary-title"
+      aria-label="Day Summary"
     >
-      <div className="w-full max-w-lg max-h-[92dvh] overflow-y-auto rounded-xl bg-[#1f1612] border border-amber-900/50 text-[#fbf6ee] p-5 sm:p-8 shadow-2xl">
-        <div className="flex items-start gap-4 mb-5">
+      <div className="@container w-full max-w-2xl max-h-[94%] overflow-y-auto rounded-xl sm:rounded-2xl bg-[#1f1612] border border-amber-900/60 text-[#fbf6ee] p-3.5 sm:p-5 shadow-2xl flex flex-col gap-2.5 sm:gap-3">
+        {/* Header: Portrait + Title + Level + XP bar */}
+        <div className="flex items-center gap-3">
           <img
             src="/src/assets/images/shop_owner_dai_1796187021777.jpg"
-            alt="Newari Khaja Ghar owner portrait"
+            alt="Shop owner"
             referrerPolicy="no-referrer"
-            className="w-16 h-16 rounded-lg object-cover border border-amber-700/50 shrink-0"
+            className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl object-cover border border-amber-700/60 shrink-0"
           />
-          <div className="flex-1 min-w-0">
-            <p className="text-xs font-medium text-amber-300">
-              Day {day} Closed · दिन {day} समाप्त
-            </p>
-            <h2 id="day-summary-title" className="font-display text-2xl font-bold text-amber-50 mt-0.5">
-              {goalMet ? 'Ramro Byapar! · राम्रो व्यापार!' : 'Good Effort Today!'}
-            </h2>
-            <p className="text-xs text-stone-300 mt-1">
-              Level {shopLevel}: {shopLevelTitle}
-            </p>
-            <div className="mt-2">
-              <div className="h-2 w-full rounded-full bg-[#140e0b] overflow-hidden border border-amber-900/50">
+          <div className="flex-1 min-w-0 font-mono-tabular">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-[#140e0b] border border-amber-800/60 text-amber-300 text-xs sm:text-sm font-extrabold">
+                  <Calendar className="w-3.5 h-3.5" />
+                  <span>दिन {day} समाप्त · Day {day}</span>
+                </span>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-500 text-[#140e0b] text-xs font-extrabold">
+                  <Star className="w-3.5 h-3.5 fill-current" />
+                  <span>Lv.{shopLevel}</span>
+                </span>
+              </div>
+              <span
+                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                  goalMet
+                    ? 'bg-emerald-600/25 border border-emerald-500/60 text-emerald-300'
+                    : 'bg-amber-950/60 border border-amber-700/50 text-amber-300'
+                }`}
+              >
+                {goalMet && <CheckCircle2 className="w-3.5 h-3.5" />}
+                <span>{goalMet ? 'लक्ष्य पूरा · Goal Met!' : 'राम्रो प्रयास · Keep Going'}</span>
+              </span>
+            </div>
+
+            <div className="mt-1.5 flex items-center gap-2">
+              {shopLevelTitle && (
+                <span className="text-[11px] text-amber-200/80 font-sans truncate shrink-0">
+                  {shopLevelTitle}
+                </span>
+              )}
+              <div className="h-2 flex-1 rounded-full bg-[#140e0b] overflow-hidden border border-amber-900/50">
                 <div
                   className="h-full rounded-full bg-gradient-to-r from-amber-500 to-emerald-400"
                   style={{ width: `${xpProgressPct}%` }}
                 />
               </div>
-              <p className="text-[11px] text-amber-200/80 mt-1 font-mono-tabular">
-                {nextLevelTitle
-                  ? `XP ${effectiveXp}/${nextTargetXp} → Next: ${nextLevelTitle}`
-                  : `MAX LEVEL REACHED (${effectiveXp} XP)`}
-              </p>
+              <span className="text-[10px] sm:text-[11px] text-amber-200/80 shrink-0">
+                {effectiveXp}/{nextTargetXp} XP
+              </span>
             </div>
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 mb-4">
-          <div className="p-3.5 rounded-lg bg-[#16100d] border border-amber-900/30">
-            <p className="text-xs text-stone-400">Today&apos;s Sales</p>
-            <p className="text-xl font-bold font-mono-tabular text-amber-300 mt-0.5">
-              Rs. {daySales.toLocaleString()}
-            </p>
-            <p className="text-xs text-stone-400 mt-0.5 font-mono-tabular">
-              Goal: Rs. {dayTarget.toLocaleString()}
-            </p>
+        {/* Stat Grid with Nepali/English labels */}
+        <div className="grid grid-cols-2 @md:grid-cols-4 gap-2 font-mono-tabular">
+          <div className="p-2.5 rounded-xl bg-[#16100d] border border-amber-900/35 flex flex-col justify-between gap-1">
+            <div className="flex items-center justify-between text-[11px] text-stone-400 font-sans">
+              <span>आजको बिक्री · Sales</span>
+              <Coins className="w-4 h-4 text-amber-400 shrink-0" />
+            </div>
+            <div className="flex items-baseline justify-between">
+              <span className="text-base font-extrabold text-amber-300">
+                रु {daySales.toLocaleString()}
+              </span>
+              <span className="text-[10px] text-stone-400">/ {dayTarget.toLocaleString()}</span>
+            </div>
           </div>
-          <div className="p-3.5 rounded-lg bg-[#16100d] border border-amber-900/30">
-            <p className="text-xs text-stone-400">Total Cash</p>
-            <p className="text-xl font-bold font-mono-tabular text-emerald-400 mt-0.5">
-              Rs. {totalMoney.toLocaleString()}
-            </p>
-            <p className="text-xs text-stone-400 mt-0.5 font-mono-tabular">
-              Tips: Rs. {dayTips.toLocaleString()}
-            </p>
+
+          <div className="p-2.5 rounded-xl bg-[#16100d] border border-amber-900/35 flex flex-col justify-between gap-1">
+            <div className="flex items-center justify-between text-[11px] text-stone-400 font-sans">
+              <span>जम्मा पैसा · Cash</span>
+              <Wallet className="w-4 h-4 text-emerald-400 shrink-0" />
+            </div>
+            <div className="flex items-baseline justify-between">
+              <span className="text-base font-extrabold text-emerald-400">
+                रु {totalMoney.toLocaleString()}
+              </span>
+              <span className="text-[10px] text-emerald-300/80 flex items-center gap-0.5">
+                <Sparkles className="w-2.5 h-2.5" />+{dayTips.toLocaleString()}
+              </span>
+            </div>
           </div>
-          <div className="p-3.5 rounded-lg bg-[#16100d] border border-amber-900/30">
-            <p className="text-xs text-stone-400">Customers Served</p>
-            <p className="text-lg font-semibold font-mono-tabular text-stone-100 mt-0.5">
-              {customersServed} Happy
-            </p>
-            {bestCombo >= 2 && (
-              <p className="text-xs text-amber-400 mt-0.5 font-mono-tabular">
-                Best Streak: ⚡ {bestCombo}× Combo
-              </p>
+
+          <div className="p-2.5 rounded-xl bg-[#16100d] border border-amber-900/35 flex flex-col justify-between gap-1">
+            <div className="flex items-center justify-between text-[11px] text-stone-400 font-sans">
+              <span>सेवा · Served</span>
+              <Smile className="w-4 h-4 text-emerald-400 shrink-0" />
+            </div>
+            <div className="flex items-baseline justify-between">
+              <span className="text-base font-extrabold text-stone-100">{customersServed}</span>
+              {bestCombo >= 2 && (
+                <span className="text-[10px] text-amber-400 flex items-center gap-0.5">
+                  <Zap className="w-2.5 h-2.5" />
+                  {bestCombo}× Combo
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="p-2.5 rounded-xl bg-[#16100d] border border-amber-900/35 flex flex-col justify-between gap-1">
+            <div className="flex items-center justify-between text-[11px] text-stone-400 font-sans">
+              <span>फर्किएका · Lost</span>
+              <Frown className="w-4 h-4 text-red-400 shrink-0" />
+            </div>
+            <span className="text-base font-extrabold text-stone-100">{customersLost}</span>
+          </div>
+        </div>
+
+        {/* Daily Streak & Daily Mission Row */}
+        {(dailyStreak || dailyMission) && (
+          <div className="grid grid-cols-1 @md:grid-cols-2 gap-2 font-mono-tabular">
+            {dailyStreak && (
+              <div className="px-3 py-2 rounded-xl bg-[#16100d] border border-orange-700/45 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-extrabold text-orange-300">
+                  <Flame className="w-4 h-4 text-orange-400 shrink-0" />
+                  <span className="font-sans">
+                    स्ट्रीक · {dailyStreak.streakCount} दिन ({dailyStreak.multiplier}×)
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 text-[11px] font-bold text-emerald-400 shrink-0">
+                  {dailyStreak.earnedBonusRs > 0 && <span>+रु {dailyStreak.earnedBonusRs}</span>}
+                  {dailyStreak.earnedBonusXp > 0 && (
+                    <span className="text-amber-300">+{dailyStreak.earnedBonusXp} XP</span>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {dailyMission && (
+              <div className="px-3 py-2 rounded-xl bg-[#16100d] border border-amber-900/40 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-bold min-w-0">
+                  {dailyMission.completed ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  ) : dailyMission.failed ? (
+                    <XCircle className="w-4 h-4 text-red-400 shrink-0" />
+                  ) : (
+                    <Target className="w-4 h-4 text-amber-400 shrink-0" />
+                  )}
+                  <span className="font-sans truncate">
+                    {dailyMission.nepaliTitle ?? dailyMission.title} (
+                    {Math.min(dailyMission.progress, dailyMission.target)}/{dailyMission.target})
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-400 shrink-0">
+                  <span>+रु {dailyMission.rewardRs}</span>
+                  <span className="text-amber-300">+{dailyMission.rewardXp} XP</span>
+                </div>
+              </div>
             )}
           </div>
-          <div className="p-3.5 rounded-lg bg-[#16100d] border border-amber-900/30">
-            <p className="text-xs text-stone-400">Walked Away</p>
-            <p className="text-lg font-semibold font-mono-tabular text-stone-100 mt-0.5">
-              {customersLost} Left
-            </p>
-          </div>
-        </div>
-
-        {dailyStreak && (
-          <div className="mb-3 p-3.5 rounded-lg bg-[#16100d] border border-orange-700/45 flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-orange-200">
-                <Flame className="w-4 h-4 text-orange-400 shrink-0" />
-                <span>
-                  Daily Return Streak · {dailyStreak.streakCount} Day
-                  {dailyStreak.streakCount === 1 ? '' : 's'}
-                </span>
-              </div>
-              <p className="text-xs text-stone-300 mt-0.5 font-mono-tabular">
-                {dailyStreak.bonusPct > 0
-                  ? `${dailyStreak.multiplier}× Revenue & XP Active (+${dailyStreak.bonusPct}%)`
-                  : 'Play again tomorrow to unlock 1.1× Revenue & XP (+10%)'}
-              </p>
-            </div>
-            <div className="text-right shrink-0 font-mono-tabular">
-              {dailyStreak.bonusPct > 0 ? (
-                <>
-                  <p className="text-xs font-bold text-emerald-400">
-                    +रु {dailyStreak.earnedBonusRs.toLocaleString()} · +{dailyStreak.earnedBonusXp} XP
-                  </p>
-                  <p className="text-[11px] text-amber-300/80">
-                    Tomorrow: {dailyStreak.nextMultiplier}×
-                  </p>
-                </>
-              ) : (
-                <p className="text-xs font-semibold text-amber-300">
-                  Best: {dailyStreak.bestStreak}d
-                </p>
-              )}
-            </div>
-          </div>
         )}
 
-        {dailyMission && (
-          <div className="mb-6 p-3.5 rounded-lg bg-[#16100d] border border-amber-900/40 flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-200">
-                {dailyMission.completed ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                ) : dailyMission.failed ? (
-                  <XCircle className="w-4 h-4 text-red-400 shrink-0" />
-                ) : (
-                  <Target className="w-4 h-4 text-amber-400 shrink-0" />
-                )}
-                <span className="truncate">
-                  Daily Mission · {dailyMission.nepaliTitle}
-                </span>
-              </div>
-              <p className="text-xs text-stone-300 mt-0.5">{dailyMission.description}</p>
-            </div>
-            <div className="text-right shrink-0">
-              {dailyMission.completed ? (
-                <p className="text-xs font-bold text-emerald-400 font-mono-tabular">
-                  Cleared · +रु {dailyMission.rewardRs} · +{dailyMission.rewardXp} XP
-                </p>
-              ) : dailyMission.failed ? (
-                <p className="text-xs font-semibold text-red-400">Failed</p>
-              ) : (
-                <p className="text-xs font-semibold text-amber-300 font-mono-tabular">
-                  {Math.min(dailyMission.progress, dailyMission.target)}/{dailyMission.target}
-                </p>
-              )}
-            </div>
-          </div>
-        )}
-
-        <div className="flex flex-wrap items-center justify-end gap-3">
+        {/* Bottom Action Buttons */}
+        <div className="flex items-center justify-end gap-2.5 pt-0.5">
           <button
             onClick={onOpenBazaar}
-            className="px-5 py-2.5 rounded-lg bg-[#2d201a] hover:bg-[#3a2921] border border-amber-800/50 text-amber-100 text-sm font-medium transition-colors cursor-pointer whitespace-nowrap"
+            className="px-4 py-2 rounded-xl bg-[#2d201a] hover:bg-[#3a2921] border border-amber-800/60 text-amber-200 transition-colors cursor-pointer flex items-center gap-2 text-xs sm:text-sm font-bold"
           >
-            Buy Food &amp; Decor
+            <ShoppingBag className="w-4 h-4" />
+            <span>बजार पसल · Shop</span>
           </button>
           <button
             onClick={onNextDay}
-            className="px-6 py-2.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-[#140e0b] text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
+            className="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#140e0b] text-xs sm:text-sm font-extrabold transition-colors cursor-pointer flex items-center gap-2"
           >
-            Start Day {day + 1} · भोलि खोलौँ
+            <Play className="w-4 h-4 fill-current" />
+            <span>दिन {day + 1} सुरु · Next Day</span>
           </button>
         </div>
       </div>
@@ -236,7 +266,7 @@ export function DaySummaryModal({
 interface PauseModalProps {
   streakCount: number;
   streakMultiplier: number;
-  streakBonusPct: number;
+  streakBonusPct?: number;
   onResume: () => void;
   onOpenBazaar: () => void;
   onExitToTitle: () => void;
@@ -246,7 +276,7 @@ interface PauseModalProps {
 export function PauseModal({
   streakCount,
   streakMultiplier,
-  streakBonusPct,
+  streakBonusPct = 0,
   onResume,
   onOpenBazaar,
   onExitToTitle,
@@ -254,52 +284,62 @@ export function PauseModal({
 }: PauseModalProps) {
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-2 sm:p-4 overflow-hidden"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="pause-title"
+      aria-label="Menu"
     >
-      <div className="w-full max-w-sm max-h-[92dvh] overflow-y-auto rounded-xl bg-[#1f1612] border border-amber-900/50 text-[#fbf6ee] p-6 shadow-2xl">
-        <h2 id="pause-title" className="font-display text-2xl font-bold text-amber-100">
-          Shop Paused · पसल रोकियो
-        </h2>
-        <p className="text-sm text-stone-300 mt-1">
-          Take a sip of chiya or visit Ason Bazaar to upgrade your Khaja Ghar.
-        </p>
-        <p className="mt-2 mb-5 flex items-center gap-1.5 text-xs font-mono-tabular text-orange-200">
-          <Flame className="w-3.5 h-3.5 text-orange-400 shrink-0" />
-          <span>
-            Daily Streak: {streakCount}d · {streakMultiplier}× Revenue &amp; XP
-            {streakBonusPct > 0 ? ` (+${streakBonusPct}%)` : ''}
-          </span>
-        </p>
+      <div className="w-full max-w-md max-h-[94%] overflow-hidden rounded-2xl bg-[#1f1612] border border-amber-900/60 text-[#fbf6ee] p-4 sm:p-5 shadow-2xl flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="p-2 rounded-xl bg-[#2c1f19] border border-amber-800/60 text-amber-300">
+              <Pause className="w-5 h-5" />
+            </span>
+            <div>
+              <h2 className="font-display text-base sm:text-lg text-amber-200 leading-tight">
+                मेनु · Game Menu
+              </h2>
+              <p className="text-[11px] text-stone-400">पसल रोकिएको छ · Paused</p>
+            </div>
+          </div>
 
-        <div className="flex flex-col gap-2.5">
+          <div className="px-2.5 py-1 rounded-xl bg-[#140e0b] border border-orange-700/50 text-xs font-extrabold text-orange-300 flex items-center gap-1.5 font-mono-tabular">
+            <Flame className="w-4 h-4 text-orange-400" />
+            <span>{streakCount} दिन</span>
+            <span className="text-amber-300">
+              · {streakMultiplier}×{streakBonusPct > 0 ? ` (+${streakBonusPct}%)` : ''}
+            </span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5 w-full">
           <button
             onClick={onResume}
-            className="w-full py-2.5 px-4 rounded-lg bg-amber-600 hover:bg-amber-500 text-[#140e0b] font-semibold text-sm transition-colors cursor-pointer"
+            className="py-3 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#140e0b] text-xs sm:text-sm font-extrabold transition-colors cursor-pointer flex items-center justify-center gap-2 shadow"
           >
-            Resume Shop
+            <Play className="w-4 h-4 fill-current shrink-0" />
+            <span>फेरि खेल्नुस् · Resume</span>
           </button>
           <button
             onClick={onOpenBazaar}
-            className="w-full py-2.5 px-4 rounded-lg bg-[#2c1f19] hover:bg-[#3b2a22] border border-amber-900/40 text-amber-100 font-medium text-sm transition-colors cursor-pointer"
+            className="py-3 px-3 rounded-xl bg-[#2c1f19] hover:bg-[#3b2a22] border border-amber-800/50 text-amber-200 text-xs sm:text-sm font-bold transition-colors cursor-pointer flex items-center justify-center gap-2"
           >
-            Open Bazaar Shop
+            <ShoppingBag className="w-4 h-4 shrink-0" />
+            <span>बजार पसल · Shop</span>
           </button>
-          <PWAInstallButton variant="menu" />
-          <ShareGameButton variant="menu" />
           <button
             onClick={onExitToTitle}
-            className="w-full py-2.5 px-4 rounded-lg bg-[#241914] hover:bg-[#31221b] text-stone-200 font-medium text-sm transition-colors cursor-pointer"
+            className="py-3 px-3 rounded-xl bg-[#241914] hover:bg-[#31221b] border border-amber-900/40 text-stone-200 text-xs sm:text-sm font-bold transition-colors cursor-pointer flex items-center justify-center gap-2"
           >
-            Back to Title Screen
+            <Home className="w-4 h-4 shrink-0" />
+            <span>मुख्य मेनु · Home</span>
           </button>
           <button
             onClick={onResetProgress}
-            className="w-full py-2 px-4 rounded-lg text-red-300/90 hover:text-red-200 hover:bg-red-950/30 text-xs font-medium transition-colors cursor-pointer mt-2"
+            className="py-3 px-3 rounded-xl bg-[#241914] hover:bg-red-950/60 border border-red-900/40 text-red-400 text-xs sm:text-sm font-bold transition-colors cursor-pointer flex items-center justify-center gap-2"
           >
-            Reset All Shop Progress
+            <Trash2 className="w-4 h-4 shrink-0" />
+            <span>नयाँ सुरु · Reset</span>
           </button>
         </div>
       </div>

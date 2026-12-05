@@ -478,7 +478,7 @@ export function makeGarmentTexture(
 }
 
 export function makeLicensePlateTexture(
-  plateText = 'बा ८२ प ४५१२',
+  plateText = '75 1234',
   bgHex = '#b91c1c',
   fgHex = '#ffffff',
   maxAniso = 4
@@ -494,11 +494,12 @@ export function makeLicensePlateTexture(
   ctx.lineWidth = 6;
   ctx.strokeRect(5, 5, 246, 118);
 
+  const digits = plateText.replace(/[^\d]/g, '') || '1234';
   ctx.fillStyle = fgHex;
-  ctx.font = 'bold 34px sans-serif';
+  ctx.font = 'bold 42px monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(plateText, 128, 66);
+  ctx.fillText(digits.slice(-4), 128, 66);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -800,32 +801,26 @@ export function makeCalendarTexture(
   const month = now.getMonth();
   const today = now.getDate();
 
-  let headerText = `${year}-${String(month + 1).padStart(2, '0')}`;
-  try {
-    headerText = new Intl.DateTimeFormat(undefined, {
-      month: 'short',
-      year: 'numeric',
-    })
-      .format(now)
-      .toUpperCase();
-  } catch {
-    // fallback above
-  }
-
   ctx.fillStyle = '#b91c1c';
   ctx.fillRect(0, 0, 256, 62);
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 26px sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText(headerText, 128, 41);
 
-  // Weekday initials row
-  const weekdays = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
-  ctx.font = 'bold 13px sans-serif';
-  weekdays.forEach((wd, col) => {
-    ctx.fillStyle = col === 6 ? '#dc2626' : '#78716c';
-    ctx.fillText(wd, 26 + col * 34, 86);
-  });
+  // Decorative Newari sun-moon crest + numeric month/year (no letters)
+  ctx.fillStyle = '#fde68a';
+  ctx.beginPath();
+  ctx.arc(44, 31, 13, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 26px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(`${year} · ${String(month + 1).padStart(2, '0')}`, 142, 40);
+
+  // Decorative weekday indicator dots (no letters)
+  for (let col = 0; col < 7; col++) {
+    ctx.fillStyle = col === 6 ? '#dc2626' : '#a8a29e';
+    ctx.beginPath();
+    ctx.arc(26 + col * 34, 82, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   const firstDay = new Date(year, month, 1).getDay();
   const daysInMonth = new Date(year, month + 1, 0).getDate();
@@ -872,31 +867,63 @@ export function makeMenuBoardTexture(
   ctx.fillStyle = '#1b241e';
   ctx.fillRect(18, 18, 476, 476);
 
+  // Ornamental top plate & lotus divider instead of words
   ctx.fillStyle = '#fde68a';
-  ctx.font = 'bold 38px sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('मूल्य सूची · MENU', 256, 74);
+  ctx.beginPath();
+  ctx.arc(256, 60, 22, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#d97706';
+  ctx.beginPath();
+  ctx.arc(256, 60, 14, 0, Math.PI * 2);
+  ctx.fill();
 
-  ctx.strokeStyle = 'rgba(253,230,138,0.4)';
+  ctx.strokeStyle = 'rgba(253,230,138,0.45)';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(46, 94);
-  ctx.lineTo(466, 94);
+  ctx.moveTo(46, 98);
+  ctx.lineTo(466, 98);
   ctx.stroke();
+
+  const dishSwatches: Record<DishId, { plate: string; accent: string }> = {
+    chiura_choila: { plate: '#65a30d', accent: '#b91c1c' },
+    bara: { plate: '#d97706', accent: '#fef08a' },
+    aalu_tama: { plate: '#9a3412', accent: '#facc15' },
+    yomari: { plate: '#65a30d', accent: '#fffbeb' },
+    chatamari: { plate: '#e7e5e4', accent: '#ea580c' },
+    juju_dhau: { plate: '#c2410c', accent: '#fffbeb' },
+    thwon_aila: { plate: '#f59e0b', accent: '#f5f5f4' },
+    samay_baji: { plate: '#fbbf24', accent: '#991b1b' },
+  };
 
   const visible = DISHES.filter((d) => unlockedDishes.includes(d.id));
   visible.forEach((dish, idx) => {
-    const y = 142 + idx * 45;
+    const y = 136 + idx * 45;
     const price = getDishEffectivePrice(dish, priceMultiplier, drinkBonusRs);
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#faf5ed';
-    ctx.font = '600 24px sans-serif';
-    ctx.fillText(dish.romanName, 44, y);
+    const swatch = dishSwatches[dish.id];
+
+    // Visual plate icon + dotted chalk leader + price digits (no words)
+    ctx.fillStyle = swatch.plate;
+    ctx.beginPath();
+    ctx.arc(74, y - 4, 15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = swatch.accent;
+    ctx.beginPath();
+    ctx.arc(74, y - 4, 7, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(250, 245, 237, 0.25)';
+    ctx.setLineDash([4, 8]);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(106, y - 4);
+    ctx.lineTo(360, y - 4);
+    ctx.stroke();
+    ctx.setLineDash([]);
 
     ctx.textAlign = 'right';
     ctx.fillStyle = '#fbbf24';
-    ctx.font = 'bold 24px monospace';
-    ctx.fillText(`Rs ${price}`, 468, y);
+    ctx.font = 'bold 26px monospace';
+    ctx.fillText(`${price}`, 464, y + 4);
   });
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -906,7 +933,7 @@ export function makeMenuBoardTexture(
 }
 
 export function makeSignTexture(
-  text: string,
+  _text: string,
   bgHex: string,
   fgHex: string,
   maxAniso = 4
@@ -922,11 +949,22 @@ export function makeSignTexture(
   ctx.lineWidth = 8;
   ctx.strokeRect(4, 4, 504, 120);
 
+  // Decorative Newari stepped border & brass diamond motif (zero text)
+  ctx.strokeStyle = fgHex;
+  ctx.lineWidth = 3;
+  ctx.strokeRect(18, 18, 476, 92);
+
   ctx.fillStyle = fgHex;
-  ctx.font = 'bold 54px sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(text, 256, 66);
+  [128, 256, 384].forEach((cx, i) => {
+    const r = i === 1 ? 26 : 14;
+    ctx.beginPath();
+    ctx.moveTo(cx, 64 - r);
+    ctx.lineTo(cx + r, 64);
+    ctx.lineTo(cx, 64 + r);
+    ctx.lineTo(cx - r, 64);
+    ctx.closePath();
+    ctx.fill();
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -935,7 +973,7 @@ export function makeSignTexture(
 }
 
 export function makeJarLabelTexture(
-  title: string,
+  _title: string,
   bgHex: string,
   fgHex = '#1c1512',
   maxAniso = 4
@@ -951,11 +989,15 @@ export function makeJarLabelTexture(
   ctx.lineWidth = 6;
   ctx.strokeRect(8, 8, 240, 112);
 
+  // Decorative diamond crest + horizontal ledger lines (no text)
   ctx.fillStyle = fgHex;
-  ctx.font = 'bold 34px sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(title, 128, 66);
+  ctx.beginPath();
+  ctx.moveTo(128, 30);
+  ctx.lineTo(156, 64);
+  ctx.lineTo(128, 98);
+  ctx.lineTo(100, 64);
+  ctx.closePath();
+  ctx.fill();
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -974,10 +1016,11 @@ export function makeQRTexture(maxAniso = 4): THREE.CanvasTexture {
 
   ctx.fillStyle = '#dc2626';
   ctx.fillRect(0, 0, 256, 48);
+  // White coin emblem on top red bar (no text)
   ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 22px sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('SCAN & PAY', 128, 32);
+  ctx.beginPath();
+  ctx.arc(128, 24, 12, 0, Math.PI * 2);
+  ctx.fill();
 
   ctx.fillStyle = '#18181b';
   const startX = 40;
@@ -994,9 +1037,18 @@ export function makeQRTexture(maxAniso = 4): THREE.CanvasTexture {
     }
   }
 
+  // Green verification badge at bottom (no text)
   ctx.fillStyle = '#16a34a';
-  ctx.font = 'bold 20px sans-serif';
-  ctx.fillText('नेवारी खाजा घर', 128, 286);
+  ctx.beginPath();
+  ctx.arc(128, 282, 16, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(120, 282);
+  ctx.lineTo(126, 288);
+  ctx.lineTo(137, 275);
+  ctx.stroke();
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -1013,14 +1065,14 @@ export function makeBanknoteTexture(
   canvas.height = 128;
   const ctx = canvas.getContext('2d')!;
 
-  const map: Record<RupeeDenomination, { bg: string; border: string; label: string }> = {
-    5: { bg: '#f3e5d8', border: '#9a3412', label: 'रु. ५' },
-    10: { bg: '#efe1d1', border: '#78350f', label: 'रु. १०' },
-    20: { bg: '#fde6d2', border: '#c2410c', label: 'रु. २०' },
-    50: { bg: '#e2e8f0', border: '#1e40af', label: 'रु. ५०' },
-    100: { bg: '#dcfce7', border: '#166534', label: 'रु. १००' },
-    500: { bg: '#fef3c7', border: '#92400e', label: 'रु. ५००' },
-    1000: { bg: '#fce7f3', border: '#9d174d', label: 'रु. १०००' },
+  const map: Record<RupeeDenomination, { bg: string; border: string }> = {
+    5: { bg: '#f3e5d8', border: '#9a3412' },
+    10: { bg: '#efe1d1', border: '#78350f' },
+    20: { bg: '#fde6d2', border: '#c2410c' },
+    50: { bg: '#e2e8f0', border: '#1e40af' },
+    100: { bg: '#dcfce7', border: '#166534' },
+    500: { bg: '#fef3c7', border: '#92400e' },
+    1000: { bg: '#fce7f3', border: '#9d174d' },
   };
   const cfg = map[value];
 
@@ -1030,17 +1082,19 @@ export function makeBanknoteTexture(
   ctx.lineWidth = 8;
   ctx.strokeRect(4, 4, 248, 120);
 
+  // Security oval seal + pure numeric denomination (no words)
   ctx.fillStyle = cfg.border;
-  ctx.font = 'bold 20px sans-serif';
-  ctx.textAlign = 'left';
-  ctx.fillText('नेपाल राष्ट्र बैंक', 18, 34);
+  ctx.globalAlpha = 0.22;
+  ctx.beginPath();
+  ctx.ellipse(54, 64, 24, 34, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 1;
 
-  ctx.font = 'bold 40px monospace';
-  ctx.fillText(`Rs. ${value}`, 18, 92);
-
-  ctx.textAlign = 'right';
-  ctx.font = 'bold 34px sans-serif';
-  ctx.fillText(cfg.label, 236, 88);
+  ctx.fillStyle = cfg.border;
+  ctx.font = 'bold 52px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(String(value), 148, 66);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -1231,7 +1285,7 @@ export function makeGasCylinderLabelTexture(maxAniso = 4): THREE.CanvasTexture {
   ctx.fillStyle = '#b91c1c';
   ctx.fillRect(0, 0, 512, 128);
 
-  // Cream/white commercial LPG identification band
+  // Cream/white commercial LPG identification band with dual flame emblems (no text)
   ctx.fillStyle = '#fef9c3';
   ctx.fillRect(0, 20, 512, 88);
 
@@ -1239,29 +1293,18 @@ export function makeGasCylinderLabelTexture(maxAniso = 4): THREE.CanvasTexture {
   ctx.fillRect(0, 20, 512, 7);
   ctx.fillRect(0, 101, 512, 7);
 
-  for (let i = 0; i < 2; i++) {
-    const ox = i * 256;
-    // Flame badge
+  for (let i = 0; i < 4; i++) {
+    const ox = i * 128 + 64;
     ctx.fillStyle = '#b91c1c';
     ctx.beginPath();
-    ctx.arc(ox + 42, 64, 21, 0, Math.PI * 2);
+    ctx.arc(ox, 64, 22, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#facc15';
     ctx.beginPath();
-    ctx.moveTo(ox + 42, 46);
-    ctx.quadraticCurveTo(ox + 56, 62, ox + 42, 78);
-    ctx.quadraticCurveTo(ox + 28, 62, ox + 42, 46);
+    ctx.moveTo(ox, 45);
+    ctx.quadraticCurveTo(ox + 15, 62, ox, 79);
+    ctx.quadraticCurveTo(ox - 15, 62, ox, 45);
     ctx.fill();
-
-    ctx.fillStyle = '#991b1b';
-    ctx.font = 'bold 26px "Noto Sans Devanagari", sans-serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('नेपाल ग्यास', ox + 72, 54);
-
-    ctx.fillStyle = '#1f2937';
-    ctx.font = 'bold 14px sans-serif';
-    ctx.fillText('NEPAL GAS • LPG 14.2 kg', ox + 72, 82);
   }
 
   const tex = new THREE.CanvasTexture(canvas);

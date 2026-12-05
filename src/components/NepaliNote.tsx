@@ -76,22 +76,14 @@ export function NepaliNote({
         aria-hidden="true"
       />
 
-      {/* Center large denomination */}
-      <div className="relative z-10 flex-1 flex flex-col items-center justify-center leading-none">
-        {!compact && (
-          <span className="self-end text-[8px] font-semibold tracking-tight text-white/90 -mt-0.5 mb-0.5">
-            नेपाल राष्ट्र बैंक
-          </span>
-        )}
+      {/* Center large numeric denomination */}
+      <div className="relative z-10 flex-1 flex items-center justify-center leading-none">
         <span
           className={`${
-            compact ? 'text-sm' : 'text-lg'
+            compact ? 'text-sm' : 'text-lg sm:text-xl'
           } font-extrabold font-mono-tabular tracking-tight drop-shadow-sm`}
         >
           {value}
-        </span>
-        <span className="self-end text-[9px] font-bold text-white/95 leading-none mt-0.5">
-          रु {style.nepaliNum}
         </span>
       </div>
     </div>

@@ -36,6 +36,8 @@ export interface StoveRig {
   knob: THREE.Mesh;
   panGroup: THREE.Group;
   contentsGroup: THREE.Group;
+  spatulaGroup: THREE.Group;
+  oilRing: THREE.Mesh;
 }
 
 let cachedHammeredBump: THREE.CanvasTexture | null = null;
@@ -469,12 +471,27 @@ export function createStoveAndTawa(isSoftwareGl: boolean): StoveRig {
   spatulaGroup.add(blade);
   panGroup.add(spatulaGroup);
 
+  const oilRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.06, 0.125, 24),
+    new THREE.MeshBasicMaterial({
+      color: 0xfbbf24,
+      transparent: true,
+      opacity: 0.42,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  oilRing.rotation.x = -Math.PI / 2;
+  oilRing.position.y = 0.014;
+  oilRing.visible = false;
+  panGroup.add(oilRing);
+
   const contentsGroup = new THREE.Group();
   contentsGroup.position.y = 0.018;
   panGroup.add(contentsGroup);
 
   group.add(panGroup);
-  return { group, flameRing, knob, panGroup, contentsGroup };
+  return { group, flameRing, knob, panGroup, contentsGroup, spatulaGroup, oilRing };
 }
 
 export function createGasCylinderMesh(maxAniso = 4): THREE.Group {
@@ -676,6 +693,8 @@ export function createIngredientProp(
       new THREE.MeshBasicMaterial({ map: labelTex })
     );
     label.position.set(0, 0.065, 0.057);
+    label.visible = false;
+    label.userData.isLabelMesh = true;
     group.add(label);
     return group;
   }
@@ -769,6 +788,8 @@ export function createIngredientProp(
       new THREE.MeshBasicMaterial({ map: labelTex })
     );
     label.position.set(0, 0.018, 0.071);
+    label.visible = false;
+    label.userData.isLabelMesh = true;
     group.add(label);
     return group;
   }
@@ -827,6 +848,8 @@ export function createIngredientProp(
       new THREE.MeshBasicMaterial({ map: labelTex })
     );
     label.position.set(0, 0.082, 0.067);
+    label.visible = false;
+    label.userData.isLabelMesh = true;
     group.add(label);
     return group;
   }
@@ -952,6 +975,8 @@ export function createIngredientProp(
     new THREE.MeshBasicMaterial({ map: labelTex })
   );
   label.position.set(0, 0.068, 0.082);
+  label.visible = false;
+  label.userData.isLabelMesh = true;
   group.add(label);
 
   return group;
@@ -1512,9 +1537,9 @@ export function createWashingBucket(): THREE.Group {
 
 export function createServingTray(maxAniso = 4): THREE.Group {
   const g = new THREE.Group();
-  g.add(createContactShadow(0.36, 0.2, 0.45));
+  g.add(createContactShadow(0.49, 0.28, 0.45));
 
-  const trayShape = makeRoundedBoxShape(0.64, 0.31, 0.036);
+  const trayShape = makeRoundedBoxShape(0.94, 0.50, 0.036);
   const baseGeo = new THREE.ExtrudeGeometry(trayShape, {
     depth: 0.016,
     bevelEnabled: true,
@@ -1544,8 +1569,8 @@ export function createServingTray(maxAniso = 4): THREE.Group {
   });
 
   // Engraved brass inner trim border around tray deck
-  const trimShape = makeRoundedBoxShape(0.6, 0.275, 0.028);
-  const holePath = makeRoundedBoxShape(0.576, 0.252, 0.024);
+  const trimShape = makeRoundedBoxShape(0.90, 0.465, 0.028);
+  const holePath = makeRoundedBoxShape(0.874, 0.44, 0.024);
   trimShape.holes.push(holePath);
   const trimGeo = new THREE.ExtrudeGeometry(trimShape, { depth: 0.003, bevelEnabled: false });
   trimGeo.rotateX(Math.PI / 2);
@@ -1554,16 +1579,16 @@ export function createServingTray(maxAniso = 4): THREE.Group {
   g.add(trim);
 
   // Carved brass side handles
-  [-0.32, 0.32].forEach((hx) => {
-    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.042, 0.0065, 8, 14, Math.PI), brassMat);
+  [-0.47, 0.47].forEach((hx) => {
+    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.044, 0.0065, 8, 14, Math.PI), brassMat);
     handle.rotation.z = hx < 0 ? Math.PI / 2 : -Math.PI / 2;
     handle.rotation.x = Math.PI / 2;
     handle.position.set(hx, 0.022, 0);
     g.add(handle);
   });
 
-  // 3 inlaid ornamental Newari mandala & brass serving charger mats across the tray
-  [-0.185, 0, 0.185].forEach((cx, idx) => {
+  // 3 inlaid ornamental Newari mandala & brass serving charger mats spaced wide across the tray
+  [-0.30, 0, 0.30].forEach((cx, idx) => {
     const chargerTex = getPlateTexture(idx === 1 ? 'brass_thal' : 'ceramic_mandala', maxAniso);
     const charger = new THREE.Mesh(
       new THREE.CircleGeometry(0.088, 28),

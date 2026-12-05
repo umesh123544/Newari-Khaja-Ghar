@@ -80,7 +80,7 @@ export function ShareGameButton({ variant = 'header' }: PWAInstallButtonProps) {
           aria-modal="true"
           aria-labelledby="share-dialog-title"
         >
-          <div className="w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-xl bg-[#1f1612] border border-amber-800/60 text-[#fbf6ee] p-5 shadow-2xl">
+          <div className="w-full max-w-sm max-h-[95dvh] overflow-hidden rounded-xl bg-[#1f1612] border border-amber-800/60 text-[#fbf6ee] p-4 shadow-2xl">
             <div className="flex items-start justify-between gap-3 mb-3">
               <div>
                 <h3
@@ -187,7 +187,7 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
             aria-modal="true"
             aria-labelledby="ios-install-title"
           >
-            <div className="w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-xl bg-[#1f1612] border border-amber-800/60 text-[#fbf6ee] p-6 shadow-2xl">
+            <div className="w-full max-w-sm max-h-[95dvh] overflow-hidden rounded-xl bg-[#1f1612] border border-amber-800/60 text-[#fbf6ee] p-4 shadow-2xl">
               <div className="flex items-start justify-between gap-3">
                 <h3
                   id="ios-install-title"
@@ -240,9 +240,11 @@ export function OfflineIndicator() {
   if (isOnline) return null;
 
   return (
-    <div className="pointer-events-none fixed bottom-3 left-3 z-50 flex items-center gap-2 rounded-lg bg-amber-700/95 border border-amber-300/60 px-3 py-1.5 text-xs font-semibold text-amber-50 shadow-lg">
-      <WifiOff className="w-3.5 h-3.5 shrink-0" />
-      <span>Offline Mode · अफलाइन मोड</span>
+    <div
+      aria-label="Offline"
+      className="pointer-events-none fixed bottom-3 left-3 z-50 flex items-center justify-center rounded-lg bg-amber-700/95 border border-amber-300/60 p-2 text-amber-50 shadow-lg"
+    >
+      <WifiOff className="w-4 h-4 shrink-0" />
     </div>
   );
 }

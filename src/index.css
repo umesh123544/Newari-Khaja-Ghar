@@ -10,16 +10,19 @@
   html,
   body,
   #root {
+    position: fixed;
+    inset: 0;
     width: 100%;
-    height: 100%;
+    height: 100dvh;
     margin: 0;
     padding: 0;
+    overflow: hidden;
     overscroll-behavior: none;
+    touch-action: none;
   }
 
   body {
     font-family: var(--font-sans);
-    overflow: hidden;
     user-select: none;
     -webkit-tap-highlight-color: transparent;
   }
@@ -33,6 +36,22 @@
 .font-mono-tabular {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+
+/* Auto-rotate Title Page & Gameplay to full landscape when a mobile device is held in portrait */
+@media (max-width: 900px) and (orientation: portrait) {
+  .title-auto-landscape,
+  .game-auto-landscape {
+    position: fixed !important;
+    top: 50% !important;
+    left: 50% !important;
+    width: 100dvh !important;
+    height: 100vw !important;
+    overflow: hidden !important;
+    touch-action: none !important;
+    transform: translate(-50%, -50%) rotate(90deg) !important;
+    transform-origin: center center !important;
+  }
 }
 
 /* Sculpted 3D extruded title lettering (mahogany/bronze side walls + metallic gold front face) */
