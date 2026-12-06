@@ -32,6 +32,7 @@ export interface CustomerRig {
   rightArm: THREE.Group;
   head: THREE.Group;
   anchor: THREE.Object3D;
+  skullMat: THREE.MeshPhysicalMaterial;
 }
 
 export interface StoveRig {
@@ -2026,25 +2027,51 @@ export function createBanknoteMesh(value: RupeeDenomination, maxAniso: number): 
 // 3. REALISTIC TEXTURED NEPALI CUSTOMERS (PAINTED FACE, WOVEN FABRICS, SHADOW)
 // ============================================================================
 
+const CUSTOMER_SKIN_HEX: Record<CustomerArchetypeId, string> = {
+  pasal_dai: '#d99b72',
+  college_didi: '#e8b694',
+  bhaktapur_baje: '#cfa07e',
+  sarangi_artist: '#d3936b',
+  office_kanchha: '#d89e79',
+  mountain_trekker: '#f0c2a4',
+  doctor_didi: '#e2ad89',
+  festive_aama: '#cfa07e',
+  local_sahuji: '#d4946b',
+  food_critic: '#dcb08c',
+};
+
+export function getCustomerFaceConfig(archetypeId: CustomerArchetypeId) {
+  return {
+    skinHex: CUSTOMER_SKIN_HEX[archetypeId],
+    browHex:
+      archetypeId === 'bhaktapur_baje' || archetypeId === 'festive_aama'
+        ? '#d6d3d1'
+        : '#1c1917',
+    mustache:
+      archetypeId === 'bhaktapur_baje' ||
+      archetypeId === 'local_sahuji' ||
+      archetypeId === 'sarangi_artist',
+    tika:
+      archetypeId === 'college_didi' ||
+      archetypeId === 'doctor_didi' ||
+      archetypeId === 'festive_aama',
+    stubble:
+      archetypeId === 'pasal_dai' ||
+      archetypeId === 'mountain_trekker' ||
+      archetypeId === 'food_critic',
+    wrinkles: archetypeId === 'bhaktapur_baje' || archetypeId === 'festive_aama',
+  };
+}
+
 export function createCustomerMesh(
   archetypeId: CustomerArchetypeId,
-  maxAniso = 4
+  maxAniso = 4,
+  customFaceTex?: THREE.CanvasTexture
 ): CustomerRig {
   const group = new THREE.Group();
   group.add(createContactShadow(0.28, 0.24, 0.55));
 
-  const skinHexMap: Record<CustomerArchetypeId, string> = {
-    pasal_dai: '#d99b72',
-    college_didi: '#e8b694',
-    bhaktapur_baje: '#cfa07e',
-    sarangi_artist: '#d3936b',
-    office_kanchha: '#d89e79',
-    mountain_trekker: '#f0c2a4',
-    doctor_didi: '#e2ad89',
-    festive_aama: '#cfa07e',
-    local_sahuji: '#d4946b',
-    food_critic: '#dcb08c',
-  };
+  const skinHexMap = CUSTOMER_SKIN_HEX;
   const shirtHexMap: Record<CustomerArchetypeId, string> = {
     pasal_dai: '#dbeafe',
     college_didi: '#be185d',
@@ -2956,37 +2983,30 @@ export function createCustomerMesh(
   const head = new THREE.Group();
   head.position.y = 1.4;
 
-  const faceTex = makeFaceTexture(
-    skinHexMap[archetypeId],
-    {
-      browHex:
-        archetypeId === 'bhaktapur_baje' || archetypeId === 'festive_aama'
-          ? '#d6d3d1'
-          : '#1c1917',
-      mustache:
-        archetypeId === 'bhaktapur_baje' ||
-        archetypeId === 'local_sahuji' ||
-        archetypeId === 'sarangi_artist',
-      tika:
-        archetypeId === 'college_didi' ||
-        archetypeId === 'doctor_didi' ||
-        archetypeId === 'festive_aama',
-      stubble:
-        archetypeId === 'pasal_dai' ||
-        archetypeId === 'mountain_trekker' ||
-        archetypeId === 'food_critic',
-      wrinkles: archetypeId === 'bhaktapur_baje' || archetypeId === 'festive_aama',
-    },
-    maxAniso
-  );
+  const faceCfg = getCustomerFaceConfig(archetypeId);
+  const faceTex =
+    customFaceTex ??
+    makeFaceTexture(
+      faceCfg.skinHex,
+      {
+        browHex: faceCfg.browHex,
+        mustache: faceCfg.mustache,
+        tika: faceCfg.tika,
+        stubble: faceCfg.stubble,
+        wrinkles: faceCfg.wrinkles,
+        mood: 'happy',
+      },
+      maxAniso
+    );
+  const skullMat = new THREE.MeshPhysicalMaterial({
+    map: faceTex,
+    roughness: 0.48,
+    clearcoat: 0.08,
+    clearcoatRoughness: 0.65,
+  });
   const skull = new THREE.Mesh(
     new THREE.SphereGeometry(0.142, 28, 20),
-    new THREE.MeshPhysicalMaterial({
-      map: faceTex,
-      roughness: 0.48,
-      clearcoat: 0.08,
-      clearcoatRoughness: 0.65,
-    })
+    skullMat
   );
   skull.rotation.y = -Math.PI / 2;
   skull.scale.set(0.98, 1.07, 0.93);
@@ -3154,10 +3174,10 @@ export function createCustomerMesh(
   group.add(head);
 
   const anchor = new THREE.Object3D();
-  anchor.position.set(0, 1.91, 0);
+  anchor.position.set(0, 1.71, 0);
   group.add(anchor);
 
-  return { group, leftLeg, rightLeg, leftArm, rightArm, head, anchor };
+  return { group, leftLeg, rightLeg, leftArm, rightArm, head, anchor, skullMat };
 }
 
 function createNepaliTopiMesh(

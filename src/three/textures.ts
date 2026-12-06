@@ -763,9 +763,11 @@ export function makeFaceTexture(
     tika?: boolean;
     stubble?: boolean;
     wrinkles?: boolean;
+    mood?: PatienceMood;
   } = {},
   maxAniso = 4
 ): THREE.CanvasTexture {
+  const mood: PatienceMood = opts.mood ?? 'happy';
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 256;
@@ -786,7 +788,10 @@ export function makeFaceTexture(
 
   // Forehead highlight, jawline contour shadow, and soft temple shading
   const foreheadGlow = ctx.createRadialGradient(cx, 88, 6, cx, 88, 52);
-  foreheadGlow.addColorStop(0, 'rgba(255, 240, 224, 0.16)');
+  foreheadGlow.addColorStop(
+    0,
+    mood === 'angry' ? 'rgba(220, 75, 55, 0.20)' : 'rgba(255, 240, 224, 0.16)'
+  );
   foreheadGlow.addColorStop(1, 'rgba(255, 240, 224, 0)');
   ctx.fillStyle = foreheadGlow;
   ctx.beginPath();
@@ -801,18 +806,23 @@ export function makeFaceTexture(
   ctx.arc(cx, 204, 68, 0, Math.PI * 2);
   ctx.fill();
 
-  // Natural cheek warmth & eye-socket ambient occlusion
+  // Natural cheek warmth & eye-socket ambient occlusion modulated by mood
+  const cheekAlpha =
+    mood === 'angry' ? 0.36 : mood === 'happy' ? 0.28 : mood === 'calm' ? 0.20 : 0.12;
+  const cheekColor =
+    mood === 'angry' ? `rgba(218, 46, 38, ${cheekAlpha})` : `rgba(198, 86, 62, ${cheekAlpha})`;
+
   [-36, 36].forEach((ox) => {
-    const cheek = ctx.createRadialGradient(cx + ox, 152, 2, cx + ox, 152, 25);
-    cheek.addColorStop(0, 'rgba(198, 86, 62, 0.24)');
+    const cheek = ctx.createRadialGradient(cx + ox, 152, 2, cx + ox, 152, 26);
+    cheek.addColorStop(0, cheekColor);
     cheek.addColorStop(1, 'rgba(198, 86, 62, 0)');
     ctx.fillStyle = cheek;
     ctx.beginPath();
-    ctx.arc(cx + ox, 152, 25, 0, Math.PI * 2);
+    ctx.arc(cx + ox, 152, 26, 0, Math.PI * 2);
     ctx.fill();
 
     const socket = ctx.createRadialGradient(cx + ox * 0.76, 122, 3, cx + ox * 0.76, 122, 19);
-    socket.addColorStop(0, 'rgba(72, 36, 20, 0.25)');
+    socket.addColorStop(0, mood === 'angry' ? 'rgba(62, 24, 12, 0.34)' : 'rgba(72, 36, 20, 0.24)');
     socket.addColorStop(1, 'rgba(72, 36, 20, 0)');
     ctx.fillStyle = socket;
     ctx.beginPath();
@@ -820,11 +830,14 @@ export function makeFaceTexture(
     ctx.fill();
   });
 
-  // Realistic human eyes (soft shadowed sclera, rich layered iris ring, deep pupil, catchlight, lash line)
+  // Realistic human eyes + expressive eyelids + mood-matched eyebrows
   [-26, 26].forEach((ex) => {
+    const sideSign = ex < 0 ? -1 : 1;
+    const eyeRy = mood === 'worried' ? 6.6 : mood === 'angry' ? 5.2 : 5.9;
+
     ctx.fillStyle = '#f6f2eb';
     ctx.beginPath();
-    ctx.ellipse(cx + ex, 124, 10.5, 5.8, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx + ex, 124, 10.6, eyeRy, 0, 0, Math.PI * 2);
     ctx.fill();
 
     // Subtle upper sclera shadow under eyelid
@@ -834,9 +847,10 @@ export function makeFaceTexture(
     ctx.fill();
 
     // Deep walnut iris + limbal ring
+    const pupilShiftY = mood === 'angry' ? 0.6 : mood === 'worried' ? -0.4 : 0;
     ctx.fillStyle = '#3b2110';
     ctx.beginPath();
-    ctx.arc(cx + ex, 124, 5.0, 0, Math.PI * 2);
+    ctx.arc(cx + ex, 124 + pupilShiftY, 5.0, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = '#1a0c05';
     ctx.lineWidth = 0.9;
@@ -844,36 +858,131 @@ export function makeFaceTexture(
 
     ctx.fillStyle = '#09090b';
     ctx.beginPath();
-    ctx.arc(cx + ex, 124, 2.5, 0, Math.PI * 2);
+    ctx.arc(cx + ex, 124 + pupilShiftY, 2.5, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
     ctx.beginPath();
-    ctx.arc(cx + ex + 1.8, 122.1, 1.3, 0, Math.PI * 2);
+    ctx.arc(cx + ex + 1.8, 122.1 + pupilShiftY, 1.35, 0, Math.PI * 2);
     ctx.fill();
 
-    // Upper lash & crease
-    ctx.strokeStyle = 'rgba(35, 16, 8, 0.85)';
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.ellipse(cx + ex, 123.5, 11.4, 6.4, 0, Math.PI * 1.06, Math.PI * 1.94);
-    ctx.stroke();
+    if (mood === 'angry') {
+      // Stern lowered inner-slanted upper eyelid hood
+      ctx.fillStyle = skinHex;
+      ctx.beginPath();
+      ctx.moveTo(cx + ex - 12, 117);
+      ctx.lineTo(cx + ex + 12, 117);
+      if (sideSign < 0) {
+        ctx.lineTo(cx + ex + 12, 123.5);
+        ctx.lineTo(cx + ex - 12, 119.5);
+      } else {
+        ctx.lineTo(cx + ex + 12, 119.5);
+        ctx.lineTo(cx + ex - 12, 123.5);
+      }
+      ctx.closePath();
+      ctx.fill();
 
-    ctx.strokeStyle = 'rgba(85, 45, 25, 0.45)';
-    ctx.lineWidth = 1.1;
-    ctx.beginPath();
-    ctx.ellipse(cx + ex, 119.5, 11.2, 4.4, 0, Math.PI * 1.15, Math.PI * 1.85);
-    ctx.stroke();
+      ctx.strokeStyle = 'rgba(24, 10, 5, 0.92)';
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      if (sideSign < 0) {
+        ctx.moveTo(cx + ex - 11.5, 119.5);
+        ctx.lineTo(cx + ex + 11.5, 123.5);
+      } else {
+        ctx.moveTo(cx + ex - 11.5, 123.5);
+        ctx.lineTo(cx + ex + 11.5, 119.5);
+      }
+      ctx.stroke();
+    } else {
+      // Upper lash & eyelid crease
+      ctx.strokeStyle = 'rgba(35, 16, 8, 0.88)';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.ellipse(cx + ex, 123.5, 11.4, eyeRy + 0.6, 0, Math.PI * 1.06, Math.PI * 1.94);
+      ctx.stroke();
 
-    // Natural tapered eyebrow
+      ctx.strokeStyle = 'rgba(85, 45, 25, 0.45)';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.ellipse(cx + ex, 119.2, 11.2, 4.4, 0, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.stroke();
+    }
+
+    if (mood === 'happy') {
+      // Warm cheerful lower-lid cheek raise curve (smiling eyes!)
+      ctx.strokeStyle = 'rgba(120, 54, 30, 0.42)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.ellipse(cx + ex, 128.5, 9.5, 3.2, 0, 0.15 * Math.PI, 0.85 * Math.PI);
+      ctx.stroke();
+    }
+
+    // Expressive Eyebrow matching mood
     ctx.strokeStyle = opts.browHex ?? '#1c1917';
-    ctx.lineWidth = 4.2;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(cx + ex - 12, 110);
-    ctx.quadraticCurveTo(cx + ex, 104.5, cx + ex + 12, 109.5);
+    if (mood === 'happy') {
+      ctx.lineWidth = 4.2;
+      ctx.moveTo(cx + ex - 12, 108.5);
+      ctx.quadraticCurveTo(cx + ex, 101.5, cx + ex + 12, 108.5);
+    } else if (mood === 'calm') {
+      ctx.lineWidth = 4.2;
+      ctx.moveTo(cx + ex - 12, 110);
+      ctx.quadraticCurveTo(cx + ex, 104.5, cx + ex + 12, 109.5);
+    } else if (mood === 'worried') {
+      ctx.lineWidth = 4.6;
+      if (sideSign < 0) {
+        // Left brow: outer low, inner raised
+        ctx.moveTo(cx + ex - 12, 113.5);
+        ctx.quadraticCurveTo(cx + ex, 107.5, cx + ex + 12, 102.5);
+      } else {
+        // Right brow: inner raised, outer low
+        ctx.moveTo(cx + ex - 12, 102.5);
+        ctx.quadraticCurveTo(cx + ex, 107.5, cx + ex + 12, 113.5);
+      }
+    } else {
+      // Angry furrowed V-brows
+      ctx.lineWidth = 5.2;
+      if (sideSign < 0) {
+        ctx.moveTo(cx + ex - 13, 103.5);
+        ctx.quadraticCurveTo(cx + ex, 108, cx + ex + 13, 115);
+      } else {
+        ctx.moveTo(cx + ex - 13, 115);
+        ctx.quadraticCurveTo(cx + ex, 108, cx + ex + 13, 103.5);
+      }
+    }
     ctx.stroke();
   });
+
+  if (mood === 'angry') {
+    // Vertical angry brow-furrow crease lines between eyes
+    ctx.strokeStyle = 'rgba(72, 24, 12, 0.55)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(cx - 6, 105);
+    ctx.lineTo(cx - 4.5, 116);
+    ctx.moveTo(cx + 6, 105);
+    ctx.lineTo(cx + 4.5, 116);
+    ctx.stroke();
+  } else if (mood === 'worried') {
+    // Subtle worried forehead crease + tiny temple sweat bead
+    ctx.strokeStyle = 'rgba(85, 44, 24, 0.34)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(cx - 18, 94);
+    ctx.quadraticCurveTo(cx, 91, cx + 18, 94);
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(186, 230, 253, 0.9)';
+    ctx.strokeStyle = 'rgba(14, 116, 144, 0.72)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(cx + 46, 93);
+    ctx.quadraticCurveTo(cx + 51, 101, cx + 46, 105);
+    ctx.quadraticCurveTo(cx + 41, 101, cx + 46, 93);
+    ctx.fill();
+    ctx.stroke();
+  }
 
   // Natural nose bridge highlight, wing contour, nostril shadow & philtrum
   const noseGlow = ctx.createLinearGradient(cx - 4, 124, cx + 4, 150);
@@ -891,41 +1000,103 @@ export function makeFaceTexture(
   ctx.fillStyle = 'rgba(80,38,18,0.14)';
   ctx.fillRect(cx - 2.5, 156, 5, 12);
 
-  // Natural shaded lips with upper Cupid's bow & lower highlight
-  ctx.fillStyle = 'rgba(142, 62, 54, 0.78)';
-  ctx.beginPath();
-  ctx.moveTo(cx - 17, 174);
-  ctx.quadraticCurveTo(cx - 6, 168, cx, 171);
-  ctx.quadraticCurveTo(cx + 6, 168, cx + 17, 174);
-  ctx.quadraticCurveTo(cx, 182, cx - 17, 174);
-  ctx.fill();
+  // Expressive Mouth & Lips matching mood (clearly legible at shop camera distance)
+  if (mood === 'happy') {
+    // Wide cheerful open smile with warm ivory teeth gleam
+    ctx.fillStyle = 'rgba(138, 52, 46, 0.88)';
+    ctx.beginPath();
+    ctx.moveTo(cx - 22, 171.5);
+    ctx.quadraticCurveTo(cx, 174.5, cx + 22, 171.5);
+    ctx.quadraticCurveTo(cx + 15, 187.5, cx, 187.5);
+    ctx.quadraticCurveTo(cx - 15, 187.5, cx - 22, 171.5);
+    ctx.fill();
 
-  ctx.fillStyle = 'rgba(245, 185, 170, 0.28)';
-  ctx.beginPath();
-  ctx.ellipse(cx, 177.5, 8, 2.2, 0, 0, Math.PI * 2);
-  ctx.fill();
+    ctx.fillStyle = '#fff9f0';
+    ctx.beginPath();
+    ctx.moveTo(cx - 17, 173.2);
+    ctx.quadraticCurveTo(cx, 175.4, cx + 17, 173.2);
+    ctx.quadraticCurveTo(cx + 11, 182.2, cx, 182.2);
+    ctx.quadraticCurveTo(cx - 11, 182.2, cx - 17, 173.2);
+    ctx.fill();
 
-  ctx.strokeStyle = 'rgba(85, 30, 22, 0.62)';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(cx - 16, 174);
-  ctx.quadraticCurveTo(cx, 177.5, cx + 16, 174);
-  ctx.stroke();
+    ctx.strokeStyle = 'rgba(92, 26, 20, 0.85)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(cx - 22, 171.5);
+    ctx.quadraticCurveTo(cx, 189, cx + 22, 171.5);
+    ctx.stroke();
+  } else if (mood === 'calm') {
+    // Gentle friendly closed-lip smile
+    ctx.fillStyle = 'rgba(142, 62, 54, 0.8)';
+    ctx.beginPath();
+    ctx.moveTo(cx - 18, 173);
+    ctx.quadraticCurveTo(cx - 6, 169, cx, 172);
+    ctx.quadraticCurveTo(cx + 6, 169, cx + 18, 173);
+    ctx.quadraticCurveTo(cx, 184, cx - 18, 173);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(85, 30, 22, 0.78)';
+    ctx.lineWidth = 1.9;
+    ctx.beginPath();
+    ctx.moveTo(cx - 18, 173);
+    ctx.quadraticCurveTo(cx, 181, cx + 18, 173);
+    ctx.stroke();
+  } else if (mood === 'worried') {
+    // Uneasy downturned worried mouth
+    ctx.fillStyle = 'rgba(128, 52, 46, 0.78)';
+    ctx.beginPath();
+    ctx.ellipse(cx, 177.5, 13.5, 5.2, 0, Math.PI * 1.05, Math.PI * 1.95);
+    ctx.quadraticCurveTo(cx, 176.5, cx - 13.5, 177.5);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(65, 22, 16, 0.88)';
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx - 16, 181);
+    ctx.quadraticCurveTo(cx - 6, 172, cx, 173);
+    ctx.quadraticCurveTo(cx + 6, 172, cx + 16, 181);
+    ctx.stroke();
+  } else {
+    // Strong stern downward angry frown
+    ctx.fillStyle = 'rgba(98, 28, 24, 0.88)';
+    ctx.beginPath();
+    ctx.moveTo(cx - 19, 183.5);
+    ctx.quadraticCurveTo(cx, 168.5, cx + 19, 183.5);
+    ctx.quadraticCurveTo(cx, 174.5, cx - 19, 183.5);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(54, 14, 10, 0.94)';
+    ctx.lineWidth = 2.9;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx - 19, 183.5);
+    ctx.quadraticCurveTo(cx, 168.5, cx + 19, 183.5);
+    ctx.stroke();
+
+    // Chin tension shadow under frown
+    ctx.strokeStyle = 'rgba(72, 28, 14, 0.38)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(cx - 9, 187);
+    ctx.quadraticCurveTo(cx, 184.5, cx + 9, 187);
+    ctx.stroke();
+  }
 
   if (opts.mustache) {
     ctx.fillStyle = opts.browHex ?? '#1c1917';
     ctx.beginPath();
-    ctx.moveTo(cx - 24, 167);
-    ctx.quadraticCurveTo(cx, 156, cx + 24, 167);
-    ctx.quadraticCurveTo(cx + 12, 171, cx, 165);
-    ctx.quadraticCurveTo(cx - 12, 171, cx - 24, 167);
+    ctx.moveTo(cx - 24, 166);
+    ctx.quadraticCurveTo(cx, 155, cx + 24, 166);
+    ctx.quadraticCurveTo(cx + 12, 169, cx, 163.5);
+    ctx.quadraticCurveTo(cx - 12, 169, cx - 24, 166);
     ctx.fill();
   }
 
   if (opts.stubble) {
     ctx.fillStyle = 'rgba(28, 25, 23, 0.11)';
     ctx.beginPath();
-    ctx.ellipse(cx, 186, 36, 22, 0, 0, Math.PI);
+    ctx.ellipse(cx, 188, 36, 20, 0, 0, Math.PI);
     ctx.fill();
   }
 
@@ -1931,80 +2102,4 @@ export function makeDesignedPlateTexture(
 }
 
 export type PatienceMood = 'happy' | 'calm' | 'worried' | 'angry';
-
-export function makePatienceEmojiTexture(
-  mood: PatienceMood,
-  maxAniso = 4
-): THREE.CanvasTexture {
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-
-  const palette: Record<
-    PatienceMood,
-    { emoji: string; fill: string; ring: string; glow: string }
-  > = {
-    happy: {
-      emoji: '😊',
-      fill: 'rgba(236, 253, 245, 0.96)',
-      ring: '#10b981',
-      glow: 'rgba(16, 185, 129, 0.34)',
-    },
-    calm: {
-      emoji: '🙂',
-      fill: 'rgba(254, 252, 232, 0.96)',
-      ring: '#eab308',
-      glow: 'rgba(234, 179, 8, 0.34)',
-    },
-    worried: {
-      emoji: '😟',
-      fill: 'rgba(255, 247, 237, 0.96)',
-      ring: '#f97316',
-      glow: 'rgba(249, 115, 22, 0.42)',
-    },
-    angry: {
-      emoji: '😠',
-      fill: 'rgba(254, 242, 242, 0.98)',
-      ring: '#ef4444',
-      glow: 'rgba(239, 68, 68, 0.5)',
-    },
-  };
-
-  const style = palette[mood];
-  const cx = size / 2;
-  const cy = size / 2;
-
-  // Soft outer halo for contrast against sky or dark shop timber
-  const halo = ctx.createRadialGradient(cx, cy, 32, cx, cy, 62);
-  halo.addColorStop(0, style.glow);
-  halo.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  ctx.fillStyle = halo;
-  ctx.beginPath();
-  ctx.arc(cx, cy, 62, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Crisp circular badge with subtle pointer notch at bottom
-  ctx.fillStyle = style.fill;
-  ctx.beginPath();
-  ctx.arc(cx, cy - 2, 43, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.lineWidth = 5;
-  ctx.strokeStyle = style.ring;
-  ctx.stroke();
-
-  // Emoji glyph centered inside badge
-  ctx.font = '56px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(style.emoji, cx, cy + 1);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = maxAniso;
-  return tex;
-}
-
 

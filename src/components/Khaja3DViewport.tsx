@@ -379,7 +379,81 @@ export function Khaja3DViewport({
           </div>
         )}
 
-        {/* 1. Cash Collect Pill on Counter when Customer is Paying (No food items shown over heads) */}
+        {/* 1. Small, Clear Customer Order Bubble (replaces floating emoji; face shows expression) */}
+        {customers.map((c) => {
+          if (c.phase !== 'ordering') return null;
+          const pt = projected[`cust_${c.instanceId}`];
+          if (!pt || !pt.visible) return null;
+
+          const unservedCounts = new Map<DishId, number>();
+          for (const o of c.orders) {
+            if (!o.served) {
+              unservedCounts.set(o.dishId, (unservedCounts.get(o.dishId) ?? 0) + 1);
+            }
+          }
+          const orderEntries = Array.from(unservedCounts.entries());
+          if (orderEntries.length === 0) return null;
+
+          const patienceRatio = Math.max(0, c.patienceLeft / c.maxPatience);
+          const patienceBarColor =
+            patienceRatio > 0.55
+              ? 'bg-emerald-500'
+              : patienceRatio > 0.25
+                ? 'bg-amber-500'
+                : 'bg-red-500';
+
+          return (
+            <div
+              key={`order_${c.instanceId}`}
+              className="pointer-events-auto absolute -translate-x-1/2 -translate-y-full"
+              style={{ left: `${pt.x}px`, top: `${Math.max(58, pt.y)}px` }}
+            >
+              <div className="min-w-[66px] max-w-[118px] rounded-md bg-[#fffdf6]/95 text-[#2a1608] border border-[#b45309]/75 shadow-md overflow-hidden">
+                <div className="flex flex-col gap-0.5 p-0.5">
+                  {orderEntries.map(([dishId, count]) => {
+                    const dish = DISHES.find((d) => d.id === dishId);
+                    if (!dish) return null;
+                    const isReady = readyTray.some((p) => p.dishId === dishId);
+                    return (
+                      <button
+                        key={dishId}
+                        type="button"
+                        onClick={() => {
+                          if (isReady) {
+                            onActionRef.current({ type: 'customer', customerId: c.instanceId });
+                          } else {
+                            showDishPreview(dishId);
+                            onStartDishOnStation(dishId);
+                          }
+                        }}
+                        aria-label={`Order: ${dish.romanName}`}
+                        className={`w-full flex items-center gap-1 px-1 py-0.5 rounded text-left cursor-pointer transition-colors ${
+                          isReady
+                            ? 'bg-emerald-100/95 hover:bg-emerald-200/90 text-emerald-950'
+                            : 'hover:bg-amber-100/70 text-[#2a1608]'
+                        }`}
+                      >
+                        <DishIllustration dishId={dishId} className="w-3.5 h-3.5 shrink-0" />
+                        <span className="text-[9px] sm:text-[10px] font-bold leading-tight truncate">
+                          {count > 1 ? `${count}× ` : ''}
+                          {dish.romanName}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="h-[2.5px] w-full bg-stone-300/90">
+                  <div
+                    className={`h-full transition-all duration-150 ${patienceBarColor}`}
+                    style={{ width: `${Math.round(patienceRatio * 100)}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+          );
+        })}
+
+        {/* 1b. Cash Collect Pill on Counter when Customer is Paying */}
         {customers.map((c) => {
           if (c.phase !== 'paying') return null;
           const pt = projected[`cust_cash_${c.instanceId}`];

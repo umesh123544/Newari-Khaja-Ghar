@@ -32,6 +32,7 @@ import {
   createVehicleMesh,
   createVintageRadio,
   createWashingBucket,
+  getCustomerFaceConfig,
   type CustomerRig,
   type DogRig,
   type StoveRig,
@@ -40,11 +41,11 @@ import { nepaliAudio } from '../audio/nepaliAudio';
 import {
   makeBrickWallTexture,
   makeCalendarTexture,
+  makeFaceTexture,
   makeFoodBumpTexture,
   makeFoodTexture,
   makeMenuBoardTexture,
   makeNewariWindowTexture,
-  makePatienceEmojiTexture,
   makeRoadTexture,
   makeSignTexture,
   makeSkyDomeTexture,
@@ -168,7 +169,7 @@ export class NewariKhaja3DEngine {
     string,
     {
       rig: CustomerRig;
-      patienceSprite: THREE.Sprite;
+      phase: 'walking_in' | 'ordering' | 'paying' | 'walking_out';
       lastMood: PatienceMood;
       counterDishGroup: THREE.Group;
       cashGroup: THREE.Group;
@@ -178,7 +179,7 @@ export class NewariKhaja3DEngine {
       lastServedCount: number;
     }
   >();
-  private patienceTextures = new Map<PatienceMood, THREE.CanvasTexture>();
+  private customerFaceTextures = new Map<string, THREE.CanvasTexture>();
   private ingredientProps = new Map<IngredientId, THREE.Group>();
   private steamPuffs: THREE.Mesh[] = [];
 
@@ -1441,7 +1442,6 @@ export class NewariKhaja3DEngine {
           this.unregisterClickable(noteChild);
           entry.cashGroup.remove(noteChild);
         }
-        entry.patienceSprite.material.dispose();
         this.scene.remove(entry.rig.group);
         this.scene.remove(entry.counterDishGroup);
         this.scene.remove(entry.cashGroup);
@@ -1463,20 +1463,13 @@ export class NewariKhaja3DEngine {
     for (const c of data.customers) {
       let entry = this.customerRigs.get(c.instanceId);
       if (!entry) {
-        const rig = createCustomerMesh(c.archetypeId, this.maxAniso);
-        this.enableShadows(rig.group);
-
         const initialMood = this.computeCustomerMood(c);
-        const spriteMat = new THREE.SpriteMaterial({
-          map: this.getPatienceTexture(initialMood),
-          transparent: true,
-          depthWrite: false,
-        });
-        const patienceSprite = new THREE.Sprite(spriteMat);
-        patienceSprite.position.set(0, 1.71, 0.02);
-        patienceSprite.scale.set(0.255, 0.255, 1);
-        patienceSprite.renderOrder = 10;
-        rig.group.add(patienceSprite);
+        const rig = createCustomerMesh(
+          c.archetypeId,
+          this.maxAniso,
+          this.getCustomerFaceTexture(c.archetypeId, initialMood)
+        );
+        this.enableShadows(rig.group);
 
         this.registerClickable(rig.group, { type: 'customer', customerId: c.instanceId });
         this.scene.add(rig.group);
@@ -1492,7 +1485,7 @@ export class NewariKhaja3DEngine {
 
         entry = {
           rig,
-          patienceSprite,
+          phase: c.phase,
           lastMood: initialMood,
           counterDishGroup,
           cashGroup,
@@ -1504,11 +1497,12 @@ export class NewariKhaja3DEngine {
         this.customerRigs.set(c.instanceId, entry);
       }
 
+      entry.phase = c.phase;
       const currentMood = this.computeCustomerMood(c);
       if (currentMood !== entry.lastMood) {
         entry.lastMood = currentMood;
-        entry.patienceSprite.material.map = this.getPatienceTexture(currentMood);
-        entry.patienceSprite.material.needsUpdate = true;
+        entry.rig.skullMat.map = this.getCustomerFaceTexture(c.archetypeId, currentMood);
+        entry.rig.skullMat.needsUpdate = true;
       }
 
       const targetX = slotWorldX[c.slotIndex] ?? 0;
@@ -1588,11 +1582,27 @@ export class NewariKhaja3DEngine {
     }
   }
 
-  private getPatienceTexture(mood: PatienceMood): THREE.CanvasTexture {
-    let tex = this.patienceTextures.get(mood);
+  private getCustomerFaceTexture(
+    archetypeId: CustomerArchetypeId,
+    mood: PatienceMood
+  ): THREE.CanvasTexture {
+    const key = `${archetypeId}::${mood}`;
+    let tex = this.customerFaceTextures.get(key);
     if (!tex) {
-      tex = makePatienceEmojiTexture(mood, this.maxAniso);
-      this.patienceTextures.set(mood, tex);
+      const cfg = getCustomerFaceConfig(archetypeId);
+      tex = makeFaceTexture(
+        cfg.skinHex,
+        {
+          browHex: cfg.browHex,
+          mustache: cfg.mustache,
+          tika: cfg.tika,
+          stubble: cfg.stubble,
+          wrinkles: cfg.wrinkles,
+          mood,
+        },
+        this.maxAniso
+      );
+      this.customerFaceTextures.set(key, tex);
     }
     return tex;
   }
@@ -2082,32 +2092,47 @@ export class NewariKhaja3DEngine {
         }
       });
 
-      // Subtle idle head tilt & floating patience emoji animation for customers
+      // Expressive 3D facial attitude, head tilt & impatient posture matching each customer's mood
       let cIdx = 0;
       for (const entry of this.customerRigs.values()) {
-        entry.rig.head.rotation.y = Math.sin(this.elapsed * 1.3 + cIdx * 1.7) * 0.09;
-        entry.rig.head.rotation.z = Math.sin(this.elapsed * 0.9 + cIdx) * 0.03;
-
-        const floatY = 1.71 + Math.sin(this.elapsed * 3.1 + cIdx * 1.4) * 0.022;
+        const standingAtCounter = entry.phase === 'ordering' || entry.phase === 'paying';
         if (entry.lastMood === 'angry') {
-          entry.patienceSprite.position.set(
-            Math.sin(this.elapsed * 16 + cIdx) * 0.016,
-            floatY,
-            0.02
-          );
-          const sc = 0.285 + Math.sin(this.elapsed * 8.5) * 0.022;
-          entry.patienceSprite.scale.set(sc, sc, 1);
+          entry.rig.head.rotation.y = Math.sin(this.elapsed * 5.8 + cIdx * 1.4) * 0.14;
+          entry.rig.head.rotation.x = 0.08 + Math.sin(this.elapsed * 7.5 + cIdx) * 0.03;
+          entry.rig.head.rotation.z = Math.sin(this.elapsed * 4.5 + cIdx) * 0.05;
+          if (standingAtCounter) {
+            entry.rig.leftArm.rotation.x = -0.34 + Math.sin(this.elapsed * 8.2 + cIdx) * 0.09;
+            entry.rig.rightArm.rotation.x = -0.28 - Math.sin(this.elapsed * 8.2 + cIdx) * 0.09;
+            entry.rig.group.position.y = Math.abs(Math.sin(this.elapsed * 6.5 + cIdx)) * 0.013;
+          }
         } else if (entry.lastMood === 'worried') {
-          entry.patienceSprite.position.set(
-            Math.sin(this.elapsed * 5.2 + cIdx) * 0.011,
-            floatY,
-            0.02
-          );
-          const sc = 0.268 + Math.sin(this.elapsed * 4.5) * 0.014;
-          entry.patienceSprite.scale.set(sc, sc, 1);
+          entry.rig.head.rotation.y = Math.sin(this.elapsed * 2.7 + cIdx * 1.6) * 0.16;
+          entry.rig.head.rotation.x = 0.04 + Math.sin(this.elapsed * 2.2 + cIdx) * 0.025;
+          entry.rig.head.rotation.z = Math.sin(this.elapsed * 3.1 + cIdx) * 0.06;
+          if (standingAtCounter) {
+            entry.rig.leftArm.rotation.x = -0.14 + Math.sin(this.elapsed * 3.8 + cIdx) * 0.05;
+            entry.rig.rightArm.rotation.x = -0.12 - Math.sin(this.elapsed * 3.8 + cIdx) * 0.05;
+            entry.rig.group.position.y = 0;
+          }
+        } else if (entry.lastMood === 'calm') {
+          entry.rig.head.rotation.y = Math.sin(this.elapsed * 1.2 + cIdx * 1.7) * 0.09;
+          entry.rig.head.rotation.x = Math.sin(this.elapsed * 1.5 + cIdx) * 0.02;
+          entry.rig.head.rotation.z = Math.sin(this.elapsed * 0.9 + cIdx) * 0.025;
+          if (standingAtCounter) {
+            entry.rig.leftArm.rotation.x = 0;
+            entry.rig.rightArm.rotation.x = 0;
+            entry.rig.group.position.y = 0;
+          }
         } else {
-          entry.patienceSprite.position.set(0, floatY, 0.02);
-          entry.patienceSprite.scale.set(0.255, 0.255, 1);
+          // Happy cheerful nod & relaxed friendly stance
+          entry.rig.head.rotation.y = Math.sin(this.elapsed * 1.4 + cIdx * 1.7) * 0.08;
+          entry.rig.head.rotation.x = -0.02 + Math.sin(this.elapsed * 2.4 + cIdx) * 0.035;
+          entry.rig.head.rotation.z = Math.sin(this.elapsed * 1.1 + cIdx) * 0.035;
+          if (standingAtCounter) {
+            entry.rig.leftArm.rotation.x = -0.06;
+            entry.rig.rightArm.rotation.x = -0.06;
+            entry.rig.group.position.y = Math.max(0, Math.sin(this.elapsed * 3.2 + cIdx)) * 0.005;
+          }
         }
         cIdx++;
       }
@@ -2561,11 +2586,8 @@ export class NewariKhaja3DEngine {
       }
     });
 
-    for (const entry of this.customerRigs.values()) {
-      entry.patienceSprite.material.dispose();
-    }
-    this.patienceTextures.forEach((t) => t.dispose());
-    this.patienceTextures.clear();
+    this.customerFaceTextures.forEach((t) => t.dispose());
+    this.customerFaceTextures.clear();
     this.panFoodTextures.forEach((t) => t.dispose());
     this.panFoodTextures.clear();
     this.menuBoardTex?.dispose();
