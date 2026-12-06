@@ -9,15 +9,19 @@ import {
   makeDhakaTexture,
   makeFabricTexture,
   makeFaceTexture,
+  makeFoodBumpTexture,
   makeFoodTexture,
   makeGarmentTexture,
   makeGasCylinderLabelTexture,
   makeHammeredMetalBumpTexture,
   makeJarLabelTexture,
+  makeLeafCanopyTexture,
   makeLicensePlateTexture,
   makeQRTexture,
   makeSignTexture,
   makeTerracottaTexture,
+  makeTreeBarkBumpTexture,
+  makeTreeBarkTexture,
 } from './textures';
 
 export interface CustomerRig {
@@ -67,6 +71,44 @@ export function getPlateTexture(
     cachedPlateTextures[variant] = makeDesignedPlateTexture(variant, maxAniso);
   }
   return cachedPlateTextures[variant]!;
+}
+
+type FoodTexKind = 'chiura' | 'choila' | 'bara' | 'chatamari' | 'aalu_tama' | 'dhau';
+const cachedFoodTextures: Partial<Record<FoodTexKind, THREE.CanvasTexture>> = {};
+function getFoodTexture(kind: FoodTexKind, maxAniso = 4): THREE.CanvasTexture {
+  if (!cachedFoodTextures[kind]) {
+    cachedFoodTextures[kind] = makeFoodTexture(kind, maxAniso);
+  }
+  return cachedFoodTextures[kind]!;
+}
+
+type FoodBumpKind = 'chiura' | 'choila' | 'bara' | 'chatamari' | 'dhau';
+const cachedFoodBumps: Partial<Record<FoodBumpKind, THREE.CanvasTexture>> = {};
+function getFoodBumpTexture(kind: FoodBumpKind, maxAniso = 4): THREE.CanvasTexture {
+  if (!cachedFoodBumps[kind]) {
+    cachedFoodBumps[kind] = makeFoodBumpTexture(kind, maxAniso);
+  }
+  return cachedFoodBumps[kind]!;
+}
+
+let cachedBarkTex: THREE.CanvasTexture | null = null;
+let cachedBarkBump: THREE.CanvasTexture | null = null;
+const cachedLeafTextures: Partial<Record<'peepal' | 'blossom', THREE.CanvasTexture>> = {};
+
+function getTreeTextures(variant: 'peepal' | 'blossom', maxAniso = 4) {
+  if (!cachedBarkTex) cachedBarkTex = makeTreeBarkTexture(maxAniso);
+  if (!cachedBarkBump) cachedBarkBump = makeTreeBarkBumpTexture(maxAniso);
+  if (!cachedLeafTextures[variant]) {
+    cachedLeafTextures[variant] =
+      variant === 'blossom'
+        ? makeLeafCanopyTexture('#2a5c2a', '#4d7c0f', maxAniso)
+        : makeLeafCanopyTexture('#2f6b2f', '#65a30d', maxAniso);
+  }
+  return {
+    barkTex: cachedBarkTex,
+    barkBump: cachedBarkBump,
+    leafTex: cachedLeafTextures[variant]!,
+  };
 }
 
 export function createSculptedDesignedPlate(
@@ -986,37 +1028,151 @@ export function createDishMesh(dishId: DishId, maxAniso = 4): THREE.Group {
   const g = new THREE.Group();
   const hammeredBump = getHammeredBump(maxAniso);
 
-  if (dishId === 'aalu_tama' || dishId === 'juju_dhau') {
-    // Small engraved brass coaster plate beneath the terracotta bowl
-    const underPlate = createSculptedDesignedPlate('brass_thal', 0.105, 0.014, maxAniso);
+  const herbMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.62 });
+  const gingerMat = new THREE.MeshPhysicalMaterial({
+    color: 0xfef08a,
+    roughness: 0.35,
+    clearcoat: 0.35,
+  });
+  const chiliMat = new THREE.MeshPhysicalMaterial({
+    color: 0xdc2626,
+    roughness: 0.25,
+    clearcoat: 0.6,
+  });
+  const sesameMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.65 });
+  const eggWhiteMat = new THREE.MeshPhysicalMaterial({
+    color: 0xfffef8,
+    roughness: 0.24,
+    clearcoat: 0.55,
+    clearcoatRoughness: 0.16,
+  });
+  const eggYolkMat = new THREE.MeshPhysicalMaterial({
+    color: 0xf59e0b,
+    roughness: 0.12,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.08,
+  });
+
+  const addFreshGarnish = (gx: number, gy: number, gz: number, withGinger = true) => {
+    for (let i = 0; i < 3; i++) {
+      const a = (i * Math.PI * 2) / 3 + gx * 4;
+      const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.0075, 8, 6), herbMat);
+      leaf.scale.set(1.35, 0.25, 0.78);
+      leaf.position.set(gx + Math.cos(a) * 0.006, gy, gz + Math.sin(a) * 0.006);
+      leaf.rotation.set(0.18, a, 0.12);
+      g.add(leaf);
+    }
+    if (withGinger) {
+      for (let j = 0; j < 2; j++) {
+        const sliver = new THREE.Mesh(
+          new THREE.CapsuleGeometry(0.0016, 0.015, 4, 6),
+          gingerMat
+        );
+        sliver.rotation.set(Math.PI / 2, 0.4 + j * 0.9, 0.2);
+        sliver.position.set(gx + (j - 0.5) * 0.007, gy + 0.003, gz + 0.004);
+        g.add(sliver);
+      }
+    }
+    const chiliRing = new THREE.Mesh(new THREE.TorusGeometry(0.005, 0.0018, 6, 10), chiliMat);
+    chiliRing.rotation.x = Math.PI / 2 - 0.2;
+    chiliRing.position.set(gx - 0.008, gy + 0.003, gz - 0.005);
+    g.add(chiliRing);
+  };
+
+  const addChiuraMound = (mx: number, my: number, mz: number, r = 0.056) => {
+    const domeGeo = new THREE.SphereGeometry(r, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.52);
+    const pos = domeGeo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const px = pos.getX(i);
+      const py = pos.getY(i);
+      const pz = pos.getZ(i);
+      if (py > 0.002) {
+        const ripple = Math.sin(px * 110 + pz * 95) * 0.0018;
+        pos.setY(i, py * 0.62 + ripple);
+      }
+    }
+    domeGeo.computeVertexNormals();
+    const chiura = new THREE.Mesh(
+      domeGeo,
+      new THREE.MeshStandardMaterial({
+        map: getFoodTexture('chiura', maxAniso),
+        bumpMap: getFoodBumpTexture('chiura', maxAniso),
+        bumpScale: 0.0035,
+        roughness: 0.84,
+      })
+    );
+    chiura.position.set(mx, my, mz);
+    g.add(chiura);
+  };
+
+  const addChoilaCluster = (cx: number, cy: number, cz: number, count = 5, spread = 0.036) => {
+    const choilaTex = getFoodTexture('choila', maxAniso);
+    const choilaBump = getFoodBumpTexture('choila', maxAniso);
+    const meatMat = new THREE.MeshPhysicalMaterial({
+      map: choilaTex,
+      bumpMap: choilaBump,
+      bumpScale: 0.0035,
+      roughness: 0.34,
+      clearcoat: 0.65,
+      clearcoatRoughness: 0.22,
+    });
+    for (let i = 0; i < count; i++) {
+      const a = (i * Math.PI * 2) / count + 0.35;
+      const dist = i === 0 ? 0.004 : spread * (0.55 + (i % 2) * 0.42);
+      const chunkGeo = new THREE.DodecahedronGeometry(0.0155, 1);
+      chunkGeo.scale(1.25, 0.72, 0.92);
+      const chunk = new THREE.Mesh(chunkGeo, meatMat);
+      chunk.position.set(
+        cx + Math.cos(a) * dist,
+        cy + (i === 0 ? 0.008 : 0.004),
+        cz + Math.sin(a) * dist
+      );
+      chunk.rotation.set(i * 0.6, a, i * 0.4);
+      g.add(chunk);
+    }
+    addFreshGarnish(cx, cy + 0.016, cz, true);
+  };
+
+  if (dishId === 'aalu_tama' || dishId === 'juju_dhau' || dishId === 'kwati') {
+    const underPlate = createSculptedDesignedPlate('brass_thal', 0.106, 0.014, maxAniso);
     g.add(underPlate);
 
     const bowlProfile = [
       new THREE.Vector2(0, 0),
       new THREE.Vector2(0.048, 0),
-      new THREE.Vector2(0.078, 0.028),
-      new THREE.Vector2(0.09, 0.066),
-      new THREE.Vector2(0.081, 0.068),
+      new THREE.Vector2(0.079, 0.028),
+      new THREE.Vector2(0.091, 0.066),
+      new THREE.Vector2(0.082, 0.068),
       new THREE.Vector2(0.046, 0.012),
       new THREE.Vector2(0, 0.012),
     ];
     const bowl = new THREE.Mesh(
-      new THREE.LatheGeometry(bowlProfile, 24),
+      new THREE.LatheGeometry(bowlProfile, 26),
       new THREE.MeshPhysicalMaterial({
-        map: makeTerracottaTexture(dishId === 'juju_dhau' ? '#9a3412' : '#7c2d12', maxAniso),
-        roughness: dishId === 'juju_dhau' ? 0.48 : 0.7,
-        clearcoat: dishId === 'juju_dhau' ? 0.35 : 0,
+        map: makeTerracottaTexture(
+          dishId === 'juju_dhau' ? '#9a3412' : dishId === 'kwati' ? '#6b2511' : '#7c2d12',
+          maxAniso
+        ),
+        roughness: dishId === 'juju_dhau' ? 0.42 : 0.68,
+        clearcoat: dishId === 'juju_dhau' ? 0.42 : 0.05,
       })
     );
     bowl.position.y = 0.008;
     g.add(bowl);
 
     const contents = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.078, 0.076, 0.014, 20),
+      new THREE.CylinderGeometry(0.078, 0.076, 0.014, 24),
       new THREE.MeshPhysicalMaterial({
-        map: makeFoodTexture(dishId === 'aalu_tama' ? 'aalu_tama' : 'dhau', maxAniso),
-        roughness: dishId === 'aalu_tama' ? 0.2 : 0.36,
-        clearcoat: 0.55,
+        map: getFoodTexture(dishId === 'juju_dhau' ? 'dhau' : 'aalu_tama', maxAniso),
+        bumpMap:
+          dishId === 'juju_dhau'
+            ? getFoodBumpTexture('dhau', maxAniso)
+            : getFoodBumpTexture('choila', maxAniso),
+        bumpScale: dishId === 'juju_dhau' ? 0.0014 : 0.0022,
+        color: dishId === 'kwati' ? 0xc26d27 : 0xffffff,
+        roughness: dishId === 'juju_dhau' ? 0.24 : 0.16,
+        clearcoat: 0.72,
+        clearcoatRoughness: 0.14,
       })
     );
     contents.position.y = 0.064;
@@ -1024,41 +1180,87 @@ export function createDishMesh(dishId: DishId, maxAniso = 4): THREE.Group {
 
     if (dishId === 'aalu_tama') {
       [
-        [-0.025, 0.015],
-        [0.025, -0.018],
-        [0.0, 0.03],
-        [-0.015, -0.028],
+        [-0.024, 0.014],
+        [0.024, -0.016],
+        [0.002, 0.028],
+        [-0.014, -0.026],
       ].forEach(([px, pz], idx) => {
         const potato = new THREE.Mesh(
-          new THREE.DodecahedronGeometry(0.015),
-          new THREE.MeshStandardMaterial({
-            color: idx % 2 === 0 ? 0xfde047 : 0xb45309,
-            roughness: 0.62,
+          new THREE.DodecahedronGeometry(0.0155, 1),
+          new THREE.MeshPhysicalMaterial({
+            color: idx % 2 === 0 ? 0xfacc15 : 0xd97706,
+            roughness: 0.42,
+            clearcoat: 0.5,
           })
         );
-        potato.position.set(px, 0.076, pz);
+        potato.scale.set(1.1, 0.85, 0.95);
+        potato.position.set(px, 0.075, pz);
+        potato.rotation.set(idx, idx * 0.7, 0.3);
         g.add(potato);
       });
-    } else {
-      [
-        [-0.014, 0.008, 0x16a34a],
-        [0.012, -0.01, 0x16a34a],
-        [0.0, 0.0, 0xdc2626],
-      ].forEach(([gx, gz, col]) => {
-        const flake = new THREE.Mesh(
-          new THREE.DodecahedronGeometry(0.008),
-          new THREE.MeshStandardMaterial({ color: col, roughness: 0.5 })
+      // Tender bamboo-shoot strips (Tama) + herb garnish
+      for (let t = 0; t < 4; t++) {
+        const a = t * 1.45;
+        const tama = new THREE.Mesh(
+          new THREE.CapsuleGeometry(0.0032, 0.022, 4, 6),
+          gingerMat
         );
-        flake.scale.set(1.2, 0.45, 0.9);
-        flake.position.set(gx, 0.074, gz);
-        g.add(flake);
+        tama.rotation.set(Math.PI / 2, a, 0.15);
+        tama.position.set(Math.cos(a) * 0.024, 0.074, Math.sin(a) * 0.024);
+        g.add(tama);
+      }
+      addFreshGarnish(0, 0.076, 0, false);
+    } else if (dishId === 'kwati') {
+      const beanColors = [0x451a03, 0xfef3c7, 0x65a30d, 0x991b1b, 0xfde047, 0x78350f, 0x166534];
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI * 2) / 8;
+        const r = i % 2 === 0 ? 0.038 : 0.022;
+        const bean = new THREE.Mesh(
+          new THREE.SphereGeometry(0.0105, 10, 8),
+          new THREE.MeshPhysicalMaterial({
+            color: beanColors[i % beanColors.length],
+            roughness: 0.34,
+            clearcoat: 0.5,
+          })
+        );
+        bean.scale.set(1.25, 0.75, 0.88);
+        bean.rotation.y = a;
+        bean.position.set(Math.cos(a) * r, 0.074, Math.sin(a) * r);
+        g.add(bean);
+      }
+      addFreshGarnish(0, 0.077, 0, true);
+    } else {
+      // Rich saffron threads & crushed pistachios on Juju Dhau cream skin
+      for (let s = 0; s < 5; s++) {
+        const a = (s * Math.PI * 2) / 5;
+        const strand = new THREE.Mesh(
+          new THREE.CapsuleGeometry(0.0014, 0.013, 3, 6),
+          chiliMat
+        );
+        strand.rotation.set(Math.PI / 2, a + 0.5, 0);
+        strand.position.set(Math.cos(a) * 0.012, 0.073, Math.sin(a) * 0.012);
+        g.add(strand);
+      }
+      [
+        [-0.018, 0.012],
+        [0.016, -0.012],
+        [0.005, 0.02],
+        [-0.01, -0.022],
+      ].forEach(([gx, gz]) => {
+        const nut = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(0.0055),
+          new THREE.MeshStandardMaterial({ color: 0x65a30d, roughness: 0.52 })
+        );
+        nut.scale.set(1.2, 0.55, 0.9);
+        nut.position.set(gx, 0.073, gz);
+        g.add(nut);
       });
     }
     return g;
   }
 
   if (dishId === 'thwon_aila') {
-    const platter = createSculptedDesignedPlate('brass_thal', 0.128, 0.016, maxAniso);
+    const platter = createSculptedDesignedPlate('brass_thal', 0.13, 0.016, maxAniso);
     g.add(platter);
 
     const cupProfile = [
@@ -1070,21 +1272,30 @@ export function createDishMesh(dishId: DishId, maxAniso = 4): THREE.Group {
       new THREE.Vector2(0, 0.01),
     ];
     const cup = new THREE.Mesh(
-      new THREE.LatheGeometry(cupProfile, 20),
+      new THREE.LatheGeometry(cupProfile, 22),
       new THREE.MeshStandardMaterial({
         map: makeTerracottaTexture('#9a3412', maxAniso),
         roughness: 0.72,
       })
     );
-    cup.position.set(-0.036, 0.009, 0.01);
+    cup.position.set(-0.038, 0.009, 0.012);
     g.add(cup);
 
     const drink = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.048, 0.045, 0.01, 16),
-      new THREE.MeshPhysicalMaterial({ color: 0xfafaf9, roughness: 0.12, clearcoat: 0.8 })
+      new THREE.CylinderGeometry(0.048, 0.045, 0.01, 18),
+      new THREE.MeshPhysicalMaterial({ color: 0xfefce8, roughness: 0.08, clearcoat: 0.92 })
     );
-    drink.position.set(-0.036, 0.057, 0.01);
+    drink.position.set(-0.038, 0.057, 0.012);
     g.add(drink);
+
+    // Foamy rice-beer swirl bubble ring
+    const foamRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.036, 0.004, 6, 16),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 })
+    );
+    foamRing.rotation.x = Math.PI / 2;
+    foamRing.position.set(-0.038, 0.062, 0.012);
+    g.add(foamRing);
 
     const brassMat = new THREE.MeshStandardMaterial({
       color: 0xf59e0b,
@@ -1095,161 +1306,342 @@ export function createDishMesh(dishId: DishId, maxAniso = 4): THREE.Group {
     });
     const antiProfile = [
       new THREE.Vector2(0, 0),
-      new THREE.Vector2(0.028, 0),
+      new THREE.Vector2(0.029, 0),
       new THREE.Vector2(0.018, 0.02),
-      new THREE.Vector2(0.042, 0.058),
-      new THREE.Vector2(0.014, 0.1),
-      new THREE.Vector2(0.028, 0.125),
+      new THREE.Vector2(0.044, 0.058),
+      new THREE.Vector2(0.014, 0.102),
+      new THREE.Vector2(0.029, 0.128),
     ];
-    const anti = new THREE.Mesh(new THREE.LatheGeometry(antiProfile, 18), brassMat);
-    anti.position.set(0.046, 0.009, -0.012);
+    const anti = new THREE.Mesh(new THREE.LatheGeometry(antiProfile, 22), brassMat);
+    anti.position.set(0.046, 0.009, -0.014);
     g.add(anti);
 
-    const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.008, 0.055, 8), brassMat);
-    spout.position.set(0.078, 0.091, -0.012);
-    spout.rotation.z = -0.82;
-    g.add(spout);
+    const spoutCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.066, 0.058, -0.014),
+      new THREE.Vector3(0.086, 0.076, -0.014),
+      new THREE.Vector3(0.095, 0.104, -0.014),
+    ]);
+    g.add(new THREE.Mesh(new THREE.TubeGeometry(spoutCurve, 10, 0.005, 8, false), brassMat));
+
+    // Roasted soy & spiced snack side (Chakhna) on brass platter
+    const bhatmasMat = new THREE.MeshStandardMaterial({ color: 0x3b1704, roughness: 0.6 });
+    for (let b = 0; b < 5; b++) {
+      const bean = new THREE.Mesh(new THREE.SphereGeometry(0.006, 8, 6), bhatmasMat);
+      bean.position.set(-0.02 + b * 0.01, 0.014, -0.055 + (b % 2) * 0.012);
+      g.add(bean);
+    }
     return g;
   }
 
-  // Ornate Designed Plates:
-  // - chiura_choila: stitched Sal-leaf Tapari inside a slim brass support rim
-  // - samay_baji: engraved Newari brass Thali with inner Sal-leaf liner
-  // - bara / chatamari / yomari: glazed Newari Mandala ceramic plate
   const plateVariant =
-    dishId === 'chiura_choila'
+    dishId === 'chiura_choila' || dishId === 'kachela' || dishId === 'khaja_platter'
       ? 'tapari_leaf'
-      : dishId === 'samay_baji'
+      : dishId === 'samay_baji' || dishId === 'sel_roti' || dishId === 'bhoj_thali'
         ? 'brass_thal'
         : 'ceramic_mandala';
   const plate = createSculptedDesignedPlate(
     plateVariant,
-    dishId === 'samay_baji' ? 0.132 : 0.124,
+    dishId === 'samay_baji' || dishId === 'bhoj_thali' ? 0.136 : 0.124,
     0.024,
     maxAniso
   );
   g.add(plate);
 
-  if (dishId === 'samay_baji') {
-    const innerLeafMat = new THREE.Mesh(
-      new THREE.CircleGeometry(0.076, 24),
+  if (dishId === 'samay_baji' || dishId === 'bhoj_thali') {
+    const innerLeaf = new THREE.Mesh(
+      new THREE.CircleGeometry(0.084, 24),
       new THREE.MeshStandardMaterial({
         map: getPlateTexture('tapari_leaf', maxAniso),
         roughness: 0.78,
       })
     );
-    innerLeafMat.rotation.x = -Math.PI / 2;
-    innerLeafMat.position.y = 0.01;
-    g.add(innerLeafMat);
+    innerLeaf.rotation.x = -Math.PI / 2;
+    innerLeaf.position.y = 0.01;
+    g.add(innerLeaf);
   }
 
-  if (dishId === 'chiura_choila' || dishId === 'samay_baji') {
-    const chiura = new THREE.Mesh(
-      new THREE.SphereGeometry(0.056, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.5),
-      new THREE.MeshStandardMaterial({ map: makeFoodTexture('chiura'), roughness: 0.85 })
-    );
-    chiura.position.set(-0.032, 0.012, 0.01);
-    g.add(chiura);
-
-    const choilaTex = makeFoodTexture('choila');
-    [
-      [0.038, -0.018],
-      [0.054, 0.014],
-      [0.024, 0.022],
-      [0.042, 0.038],
-    ].forEach(([cx, cz], idx) => {
-      const choila = new THREE.Mesh(
-        new THREE.DodecahedronGeometry(0.018),
-        idx === 3
-          ? new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.65 })
-          : new THREE.MeshStandardMaterial({ map: choilaTex, roughness: 0.55 })
-      );
-      choila.position.set(cx, 0.024, cz);
-      g.add(choila);
-    });
+  if (dishId === 'chiura_choila' || dishId === 'samay_baji' || dishId === 'kachela') {
+    addChiuraMound(-0.036, 0.011, 0.012, 0.054);
+    addChoilaCluster(0.04, 0.022, 0.008, dishId === 'kachela' ? 6 : 5, 0.032);
 
     if (dishId === 'samay_baji') {
-      const egg = new THREE.Mesh(
-        new THREE.SphereGeometry(0.024, 12, 10),
-        new THREE.MeshPhysicalMaterial({ color: 0xfef9c3, roughness: 0.3, clearcoat: 0.4 })
-      );
-      egg.scale.set(1.25, 0.65, 1);
-      egg.position.set(0.022, 0.024, 0.055);
-      g.add(egg);
+      // Boiled egg white oval + golden halved yolk
+      const eggBase = new THREE.Mesh(new THREE.SphereGeometry(0.021, 14, 10), eggWhiteMat);
+      eggBase.scale.set(1.22, 0.56, 0.92);
+      eggBase.position.set(0.018, 0.022, 0.058);
+      g.add(eggBase);
+      const eggYolk = new THREE.Mesh(new THREE.SphereGeometry(0.012, 10, 8), eggYolkMat);
+      eggYolk.scale.set(1, 0.5, 1);
+      eggYolk.position.set(0.018, 0.031, 0.058);
+      g.add(eggYolk);
 
       const bara = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.034, 0.032, 0.014, 14),
-        new THREE.MeshStandardMaterial({ map: makeFoodTexture('bara'), roughness: 0.58 })
+        new THREE.CylinderGeometry(0.032, 0.03, 0.014, 18),
+        new THREE.MeshPhysicalMaterial({
+          map: getFoodTexture('bara', maxAniso),
+          bumpMap: getFoodBumpTexture('bara', maxAniso),
+          bumpScale: 0.0028,
+          roughness: 0.48,
+          clearcoat: 0.25,
+        })
       );
-      bara.position.set(-0.038, 0.022, -0.048);
+      bara.position.set(-0.04, 0.022, -0.048);
       g.add(bara);
 
-      const bhatmas = new THREE.Mesh(
-        new THREE.SphereGeometry(0.024, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.5),
-        new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.72 })
-      );
-      bhatmas.position.set(0.032, 0.014, -0.05);
-      g.add(bhatmas);
+      // Spiced roasted black soybeans (Bhatmas Sadeko) & leafy Saag
+      const bhatmasMat = new THREE.MeshStandardMaterial({ color: 0x3b1704, roughness: 0.55 });
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3;
+        const bean = new THREE.Mesh(new THREE.SphereGeometry(0.007, 8, 6), bhatmasMat);
+        bean.position.set(0.032 + Math.cos(a) * 0.014, 0.017, -0.05 + Math.sin(a) * 0.014);
+        g.add(bean);
+      }
+      addFreshGarnish(-0.004, 0.018, -0.052, false);
     }
   } else if (dishId === 'bara' || dishId === 'chatamari') {
+    const isBara = dishId === 'bara';
     const pancake = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.092, 0.088, 0.015, 22),
-      new THREE.MeshStandardMaterial({
-        map: makeFoodTexture(dishId === 'bara' ? 'bara' : 'chatamari'),
-        roughness: 0.58,
+      new THREE.CylinderGeometry(0.092, 0.088, 0.015, 26),
+      new THREE.MeshPhysicalMaterial({
+        map: getFoodTexture(isBara ? 'bara' : 'chatamari', maxAniso),
+        bumpMap: getFoodBumpTexture(isBara ? 'bara' : 'chatamari', maxAniso),
+        bumpScale: 0.0032,
+        roughness: isBara ? 0.46 : 0.62,
+        clearcoat: isBara ? 0.28 : 0.14,
       })
     );
     pancake.position.y = 0.018;
     g.add(pancake);
 
-    const eggWhite = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.048, 0.05, 0.008, 16),
-      new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.25, clearcoat: 0.45 })
+    const crispyRim = new THREE.Mesh(
+      new THREE.TorusGeometry(0.088, 0.006, 8, 28),
+      new THREE.MeshStandardMaterial({ color: isBara ? 0x78350f : 0xb45309, roughness: 0.68 })
     );
+    crispyRim.rotation.x = Math.PI / 2;
+    crispyRim.position.y = 0.02;
+    g.add(crispyRim);
+
+    const eggWhite = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.051, 0.008, 18), eggWhiteMat);
+    eggWhite.scale.set(1.06, 1, 0.94);
     eggWhite.position.y = 0.029;
     g.add(eggWhite);
 
-    const yolk = new THREE.Mesh(
-      new THREE.SphereGeometry(0.021, 14, 10),
-      new THREE.MeshPhysicalMaterial({ color: 0xf59e0b, roughness: 0.12, clearcoat: 1.0 })
-    );
+    const yolk = new THREE.Mesh(new THREE.SphereGeometry(0.021, 16, 12), eggYolkMat);
     yolk.scale.set(1, 0.62, 1);
     yolk.position.y = 0.036;
     g.add(yolk);
 
-    if (dishId === 'chatamari') {
-      for (let i = 0; i < 6; i++) {
-        const a = (i * Math.PI) / 3;
+    if (!isBara) {
+      const keemaMat = new THREE.MeshPhysicalMaterial({
+        map: getFoodTexture('choila', maxAniso),
+        roughness: 0.42,
+        clearcoat: 0.5,
+      });
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI * 2) / 8;
         const garnish = new THREE.Mesh(
-          new THREE.DodecahedronGeometry(0.009),
-          new THREE.MeshStandardMaterial({ color: i % 2 === 0 ? 0x16a34a : 0x7f1d1d, roughness: 0.65 })
+          new THREE.DodecahedronGeometry(0.0085),
+          i % 3 === 0 ? herbMat : i % 3 === 1 ? chiliMat : keemaMat
         );
-        garnish.position.set(Math.cos(a) * 0.06, 0.03, Math.sin(a) * 0.06);
+        garnish.scale.set(1.2, 0.6, 0.9);
+        garnish.position.set(Math.cos(a) * 0.062, 0.03, Math.sin(a) * 0.062);
         g.add(garnish);
       }
     }
   } else if (dishId === 'yomari') {
     const yomariProfile = [
       new THREE.Vector2(0, 0),
-      new THREE.Vector2(0.018, 0.004),
-      new THREE.Vector2(0.034, 0.022),
-      new THREE.Vector2(0.031, 0.042),
-      new THREE.Vector2(0.016, 0.064),
-      new THREE.Vector2(0.005, 0.084),
-      new THREE.Vector2(0, 0.09),
+      new THREE.Vector2(0.02, 0.004),
+      new THREE.Vector2(0.035, 0.022),
+      new THREE.Vector2(0.031, 0.044),
+      new THREE.Vector2(0.015, 0.066),
+      new THREE.Vector2(0.005, 0.086),
+      new THREE.Vector2(0, 0.094),
     ];
-    const yomariGeo = new THREE.LatheGeometry(yomariProfile, 18);
+    const yomariGeo = new THREE.LatheGeometry(yomariProfile, 24);
     const doughMat = new THREE.MeshPhysicalMaterial({
-      color: 0xfffbeb,
-      roughness: 0.38,
-      clearcoat: 0.35,
+      color: 0xfffcf2,
+      roughness: 0.3,
+      clearcoat: 0.55,
+      clearcoatRoughness: 0.18,
     });
+    const ribMat = new THREE.MeshPhysicalMaterial({
+      color: 0xfef6dd,
+      roughness: 0.34,
+      clearcoat: 0.45,
+    });
+    const chakuMat = new THREE.MeshPhysicalMaterial({
+      color: 0x451a03,
+      roughness: 0.16,
+      clearcoat: 0.9,
+    });
+
     [-0.036, 0.036].forEach((ox, idx) => {
-      const yomari = new THREE.Mesh(yomariGeo, doughMat);
-      yomari.position.set(ox, 0.01, idx === 0 ? 0.01 : -0.01);
-      yomari.rotation.z = idx === 0 ? 0.12 : -0.14;
-      g.add(yomari);
+      const yGroup = new THREE.Group();
+      yGroup.add(new THREE.Mesh(yomariGeo, doughMat));
+      for (let r = 0; r < 6; r++) {
+        const a = (r * Math.PI) / 3;
+        const rib = new THREE.Mesh(new THREE.CapsuleGeometry(0.0028, 0.052, 4, 6), ribMat);
+        rib.position.set(Math.cos(a) * 0.026, 0.034, Math.sin(a) * 0.026);
+        rib.rotation.set(Math.sin(a) * 0.28, 0, -Math.cos(a) * 0.28);
+        yGroup.add(rib);
+      }
+      const chakuDrop = new THREE.Mesh(new THREE.SphereGeometry(0.005, 8, 6), chakuMat);
+      chakuDrop.position.set(0, 0.024, 0.033);
+      yGroup.add(chakuDrop);
+      yGroup.position.set(ox, 0.01, idx === 0 ? 0.012 : -0.01);
+      yGroup.rotation.z = idx === 0 ? 0.14 : -0.16;
+      g.add(yGroup);
     });
+    for (let s = 0; s < 6; s++) {
+      const seed = new THREE.Mesh(new THREE.SphereGeometry(0.003, 6, 4), sesameMat);
+      seed.scale.set(1.4, 0.5, 0.8);
+      seed.position.set(-0.03 + s * 0.012, 0.015, 0.045 - (s % 2) * 0.02);
+      g.add(seed);
+    }
+  } else if (dishId === 'bhutan' || dishId === 'sanya_khuna') {
+    const choilaTex = getFoodTexture('choila', maxAniso);
+    const choilaBump = getFoodBumpTexture('choila', maxAniso);
+    const glazedMeat = new THREE.MeshPhysicalMaterial({
+      map: choilaTex,
+      bumpMap: choilaBump,
+      bumpScale: 0.003,
+      roughness: 0.3,
+      clearcoat: 0.72,
+    });
+    const jellyMat = new THREE.MeshPhysicalMaterial({
+      color: 0xfacc15,
+      roughness: 0.14,
+      clearcoat: 0.95,
+      transparent: true,
+      opacity: 0.88,
+    });
+    for (let i = 0; i < 7; i++) {
+      const a = (i * Math.PI * 2) / 7;
+      const r = i === 0 ? 0.01 : 0.044;
+      const chunk = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(0.0185, 1),
+        dishId === 'sanya_khuna' && i % 2 === 1 ? jellyMat : glazedMeat
+      );
+      chunk.scale.set(1.18, 0.78, 0.92);
+      chunk.position.set(Math.cos(a) * r, 0.024, Math.sin(a) * r);
+      chunk.rotation.set(i, a, 0.2);
+      g.add(chunk);
+    }
+    addFreshGarnish(0, 0.036, 0, true);
+  } else if (dishId === 'sel_roti') {
+    const selMat = new THREE.MeshPhysicalMaterial({
+      map: getFoodTexture('bara', maxAniso),
+      bumpMap: getFoodBumpTexture('bara', maxAniso),
+      bumpScale: 0.004,
+      color: 0xf59e0b,
+      roughness: 0.34,
+      clearcoat: 0.42,
+    });
+    [0, 1].forEach((idx) => {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.052, 0.0145, 14, 30), selMat);
+      ring.rotation.x = Math.PI / 2 + (idx === 1 ? 0.14 : 0);
+      ring.position.set(-0.018 + idx * 0.01, 0.024 + idx * 0.018, -0.006 + idx * 0.012);
+      g.add(ring);
+    });
+    for (let s = 0; s < 8; s++) {
+      const a = (s * Math.PI) / 4;
+      const seed = new THREE.Mesh(new THREE.SphereGeometry(0.0028, 6, 4), sesameMat);
+      seed.position.set(-0.018 + Math.cos(a) * 0.052, 0.042, Math.sin(a) * 0.052);
+      g.add(seed);
+    }
+
+    const acharCup = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.026, 0.019, 0.024, 16),
+      new THREE.MeshStandardMaterial({ map: makeTerracottaTexture('#7c2d12', maxAniso), roughness: 0.68 })
+    );
+    acharCup.position.set(0.056, 0.022, 0.022);
+    g.add(acharCup);
+
+    const achar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.022, 0.02, 0.008, 14),
+      new THREE.MeshPhysicalMaterial({ color: 0xea580c, roughness: 0.25, clearcoat: 0.65 })
+    );
+    achar.position.set(0.056, 0.033, 0.022);
+    g.add(achar);
+  } else if (dishId === 'chyang_baji') {
+    const curd = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.078, 0.074, 0.016, 22),
+      new THREE.MeshPhysicalMaterial({
+        map: getFoodTexture('dhau', maxAniso),
+        bumpMap: getFoodBumpTexture('dhau', maxAniso),
+        bumpScale: 0.0014,
+        roughness: 0.26,
+        clearcoat: 0.65,
+      })
+    );
+    curd.position.set(0, 0.018, 0);
+    g.add(curd);
+
+    addChiuraMound(-0.028, 0.022, 0.01, 0.044);
+
+    const egg = new THREE.Mesh(new THREE.SphereGeometry(0.021, 14, 10), eggWhiteMat);
+    egg.scale.set(1.2, 0.58, 0.94);
+    egg.position.set(0.036, 0.03, -0.01);
+    g.add(egg);
+    const yolk = new THREE.Mesh(new THREE.SphereGeometry(0.011, 10, 8), eggYolkMat);
+    yolk.scale.set(1, 0.5, 1);
+    yolk.position.set(0.036, 0.039, -0.01);
+    g.add(yolk);
+    addFreshGarnish(0.015, 0.028, 0.034, true);
+  } else if (dishId === 'khaja_platter' || dishId === 'bhoj_thali') {
+    addChiuraMound(-0.038, 0.014, 0.012, 0.052);
+
+    const curdCup = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.026, 0.02, 0.028, 16),
+      new THREE.MeshStandardMaterial({ map: makeTerracottaTexture('#c2410c', maxAniso), roughness: 0.68 })
+    );
+    curdCup.position.set(0.048, 0.024, -0.036);
+    g.add(curdCup);
+
+    const curdTop = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.022, 0.021, 0.008, 14),
+      new THREE.MeshPhysicalMaterial({
+        map: getFoodTexture('dhau', maxAniso),
+        roughness: 0.24,
+        clearcoat: 0.65,
+      })
+    );
+    curdTop.position.set(0.048, 0.038, -0.036);
+    g.add(curdTop);
+
+    if (dishId === 'khaja_platter') {
+      const bara = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.036, 0.034, 0.014, 18),
+        new THREE.MeshPhysicalMaterial({
+          map: getFoodTexture('bara', maxAniso),
+          bumpMap: getFoodBumpTexture('bara', maxAniso),
+          bumpScale: 0.0028,
+          roughness: 0.48,
+          clearcoat: 0.25,
+        })
+      );
+      bara.position.set(0.036, 0.02, 0.036);
+      g.add(bara);
+      addChoilaCluster(0.018, 0.02, -0.014, 3, 0.02);
+    } else {
+      addChoilaCluster(0.044, 0.022, 0.034, 4, 0.024);
+
+      const potatoMat = new THREE.MeshPhysicalMaterial({
+        color: 0xfacc15,
+        roughness: 0.36,
+        clearcoat: 0.45,
+      });
+      [
+        [-0.018, -0.052],
+        [0.004, -0.044],
+        [-0.006, -0.064],
+      ].forEach(([ax, az]) => {
+        const potato = new THREE.Mesh(new THREE.DodecahedronGeometry(0.014, 1), potatoMat);
+        potato.position.set(ax, 0.022, az);
+        g.add(potato);
+      });
+    }
   }
 
   return g;
@@ -1709,9 +2101,11 @@ export function createCustomerMesh(
     food_critic: 'denim',
   };
 
-  const skinMat = new THREE.MeshStandardMaterial({
+  const skinMat = new THREE.MeshPhysicalMaterial({
     color: skinHexMap[archetypeId],
-    roughness: 0.62,
+    roughness: 0.52,
+    clearcoat: 0.08,
+    clearcoatRoughness: 0.62,
   });
   const shirtMat = new THREE.MeshStandardMaterial({
     map: makeGarmentTexture(shirtHexMap[archetypeId], shirtStyleMap[archetypeId], maxAniso),
@@ -2518,10 +2912,25 @@ export function createCustomerMesh(
       armPivot.add(watchDial);
     }
 
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.039, 10, 10), skinMat);
-    hand.scale.set(0.85, 1.15, 0.75);
-    hand.position.y = -0.465;
-    armPivot.add(hand);
+    const handGroup = new THREE.Group();
+    handGroup.position.set(0, -0.452, 0.008);
+    // Natural palm block + fingers + articulated thumb
+    const palm = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.044, 0.042), skinMat);
+    palm.scale.set(0.82, 1, 0.92);
+    handGroup.add(palm);
+
+    const fingers = new THREE.Mesh(new THREE.CapsuleGeometry(0.016, 0.026, 4, 8), skinMat);
+    fingers.scale.set(0.76, 1, 1.15);
+    fingers.position.set(0, -0.028, 0.003);
+    fingers.rotation.x = 0.14;
+    handGroup.add(fingers);
+
+    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.008, 0.018, 4, 6), skinMat);
+    thumb.position.set(isLeft ? 0.014 : -0.014, -0.012, 0.02);
+    thumb.rotation.set(0.35, 0, isLeft ? -0.35 : 0.35);
+    handGroup.add(thumb);
+
+    armPivot.add(handGroup);
 
     return armPivot;
   };
@@ -2530,11 +2939,20 @@ export function createCustomerMesh(
   const rightArm = makeArm(0.212, false);
   group.add(leftArm, rightArm);
 
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.062, 0.1, 12), skinMat);
-  neck.position.y = 1.25;
+  // Smooth anatomical neck blending collarbone & trapezius contour cleanly into shoulders
+  const neckProfile = [
+    new THREE.Vector2(0, 0),
+    new THREE.Vector2(0.082, 0),
+    new THREE.Vector2(0.06, 0.028),
+    new THREE.Vector2(0.052, 0.095),
+    new THREE.Vector2(0.05, 0.115),
+    new THREE.Vector2(0, 0.115),
+  ];
+  const neck = new THREE.Mesh(new THREE.LatheGeometry(neckProfile, 16), skinMat);
+  neck.position.y = 1.202;
   group.add(neck);
 
-  // Sculpted Realistic Head with high-detail anatomical Face Texture
+  // Sculpted Realistic Head with high-detail anatomical Face Texture + jawline/chin/nose/ears
   const head = new THREE.Group();
   head.position.y = 1.4;
 
@@ -2562,24 +2980,50 @@ export function createCustomerMesh(
     maxAniso
   );
   const skull = new THREE.Mesh(
-    new THREE.SphereGeometry(0.142, 24, 18),
-    new THREE.MeshStandardMaterial({ map: faceTex, roughness: 0.56 })
+    new THREE.SphereGeometry(0.142, 28, 20),
+    new THREE.MeshPhysicalMaterial({
+      map: faceTex,
+      roughness: 0.48,
+      clearcoat: 0.08,
+      clearcoatRoughness: 0.65,
+    })
   );
   skull.rotation.y = -Math.PI / 2;
-  skull.scale.set(0.98, 1.08, 0.94);
+  skull.scale.set(0.98, 1.07, 0.93);
   head.add(skull);
 
-  // Subtle 3D nose bridge + sculpted ears
-  const nose = new THREE.Mesh(new THREE.CapsuleGeometry(0.013, 0.032, 6, 8), skinMat);
-  nose.position.set(0, -0.008, 0.136);
-  nose.rotation.x = -0.22;
-  head.add(nose);
+  // Subtle sculpted chin & lower jawline contour
+  const jawContour = new THREE.Mesh(new THREE.SphereGeometry(0.072, 16, 12), skinMat);
+  jawContour.scale.set(0.98, 0.72, 0.95);
+  jawContour.position.set(0, -0.092, 0.048);
+  head.add(jawContour);
 
-  [-0.13, 0.13].forEach((ex) => {
-    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.026, 10, 8), skinMat);
-    ear.scale.set(0.45, 1.05, 0.65);
-    ear.position.set(ex, -0.004, -0.005);
-    head.add(ear);
+  // Anatomical nose bridge + bulbous tip + outer ear helixes
+  const noseBridge = new THREE.Mesh(new THREE.CapsuleGeometry(0.012, 0.032, 6, 8), skinMat);
+  noseBridge.position.set(0, -0.002, 0.134);
+  noseBridge.rotation.x = -0.24;
+  head.add(noseBridge);
+
+  const noseTip = new THREE.Mesh(new THREE.SphereGeometry(0.0155, 10, 8), skinMat);
+  noseTip.scale.set(1.08, 0.85, 0.92);
+  noseTip.position.set(0, -0.022, 0.144);
+  head.add(noseTip);
+
+  [-1, 1].forEach((side) => {
+    const earOuter = new THREE.Mesh(new THREE.SphereGeometry(0.026, 10, 8), skinMat);
+    earOuter.scale.set(0.38, 1.08, 0.68);
+    earOuter.position.set(side * 0.132, -0.004, -0.006);
+    earOuter.rotation.y = side * -0.18;
+    head.add(earOuter);
+
+    const earInner = new THREE.Mesh(
+      new THREE.TorusGeometry(0.014, 0.0045, 6, 12),
+      skinMat
+    );
+    earInner.scale.set(0.68, 1.12, 0.5);
+    earInner.rotation.y = Math.PI / 2;
+    earInner.position.set(side * 0.138, -0.004, -0.006);
+    head.add(earInner);
   });
 
   if (archetypeId === 'office_kanchha' || archetypeId === 'doctor_didi') {
@@ -2699,6 +3143,13 @@ export function createCustomerMesh(
       head.add(visor);
     }
   }
+
+  // Sideburn / temple hair framing so head profile looks naturally sculpted
+  [-1, 1].forEach((side) => {
+    const temple = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.072, 0.044), hairMat);
+    temple.position.set(side * 0.128, 0.028, 0.022);
+    head.add(temple);
+  });
 
   group.add(head);
 
@@ -4143,4 +4594,263 @@ export function createMarigoldGarlandMesh(): THREE.Group {
   }
 
   return g;
+}
+
+export function createRealisticTree(
+  variant: 'peepal' | 'blossom' = 'peepal',
+  withPlanter = true,
+  maxAniso = 4
+): { group: THREE.Group; canopyGroup: THREE.Group } {
+  const group = new THREE.Group();
+  const { barkTex, barkBump, leafTex } = getTreeTextures(variant, maxAniso);
+
+  group.add(createContactShadow(0.75, 0.75, 0.44));
+
+  if (withPlanter) {
+    const planterBrick = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.46, 0.5, 0.15, 14),
+      new THREE.MeshStandardMaterial({
+        map: makeTerracottaTexture('#8c3919', maxAniso),
+        roughness: 0.86,
+      })
+    );
+    planterBrick.position.y = 0.075;
+    group.add(planterBrick);
+
+    const copingRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.46, 0.032, 8, 16),
+      new THREE.MeshStandardMaterial({ color: 0xb8a38c, roughness: 0.85 })
+    );
+    copingRing.rotation.x = Math.PI / 2;
+    copingRing.position.y = 0.15;
+    group.add(copingRing);
+
+    const soil = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.42, 0.42, 0.05, 14),
+      new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.95 })
+    );
+    soil.position.y = 0.135;
+    group.add(soil);
+  }
+
+  const barkMat = new THREE.MeshStandardMaterial({
+    map: barkTex,
+    bumpMap: barkBump,
+    bumpScale: 0.018,
+    roughness: 0.9,
+  });
+
+  const baseY = withPlanter ? 0.14 : 0;
+
+  // Exposed flared buttress roots anchored into soil/planter
+  for (let r = 0; r < 5; r++) {
+    const a = (r * Math.PI * 2) / 5 + 0.3;
+    const rootCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, baseY + 0.24, 0),
+      new THREE.Vector3(Math.cos(a) * 0.15, baseY + 0.09, Math.sin(a) * 0.15),
+      new THREE.Vector3(Math.cos(a) * 0.28, baseY, Math.sin(a) * 0.28),
+    ]);
+    group.add(new THREE.Mesh(new THREE.TubeGeometry(rootCurve, 8, 0.052, 7, false), barkMat));
+  }
+
+  // Naturally curved Lathe trunk
+  const trunkProfile = [
+    new THREE.Vector2(0.18, 0),
+    new THREE.Vector2(0.14, 0.35),
+    new THREE.Vector2(0.118, 0.9),
+    new THREE.Vector2(0.1, 1.48),
+    new THREE.Vector2(0.075, 1.82),
+  ];
+  const trunk = new THREE.Mesh(new THREE.LatheGeometry(trunkProfile, 14), barkMat);
+  trunk.position.y = baseY;
+  group.add(trunk);
+
+  // Upper swaying boughs + layered botanical canopy crown
+  const canopyGroup = new THREE.Group();
+  canopyGroup.position.set(0, baseY + 1.56, 0);
+  group.add(canopyGroup);
+
+  const limbAngles = [0.2, 1.85, 3.45, 5.05];
+  limbAngles.forEach((a, idx) => {
+    const reach = 0.72 + (idx % 2) * 0.18;
+    const rise = 0.65 + (idx % 2) * 0.2;
+    const limbCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(Math.cos(a) * (reach * 0.48), rise * 0.52, Math.sin(a) * (reach * 0.48)),
+      new THREE.Vector3(Math.cos(a) * reach, rise, Math.sin(a) * reach),
+    ]);
+    canopyGroup.add(new THREE.Mesh(new THREE.TubeGeometry(limbCurve, 8, 0.052, 7, false), barkMat));
+  });
+
+  const leafMatMain = new THREE.MeshStandardMaterial({
+    map: leafTex,
+    roughness: 0.8,
+  });
+  const leafMatSun = new THREE.MeshStandardMaterial({
+    map: leafTex,
+    color: 0xd9f99d,
+    roughness: 0.78,
+  });
+
+  const foliagePuffs: [number, number, number, number, boolean][] = [
+    [0, 0.92, 0, 0.68, true],
+    [-0.58, 0.56, 0.28, 0.58, false],
+    [0.62, 0.62, -0.22, 0.6, true],
+    [0.14, 0.52, 0.62, 0.56, true],
+    [-0.22, 0.58, -0.62, 0.58, false],
+    [-0.44, 0.98, -0.34, 0.52, true],
+    [0.46, 0.96, 0.34, 0.5, true],
+    [0.05, 1.24, -0.08, 0.52, true],
+  ];
+
+  foliagePuffs.forEach(([fx, fy, fz, rad, sunny], idx) => {
+    const geo = new THREE.IcosahedronGeometry(rad, 1);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i);
+      const vy = pos.getY(i);
+      const vz = pos.getZ(i);
+      const n = 1 + Math.sin(vx * 5 + idx) * 0.11 + Math.cos(vz * 5 - idx) * 0.1;
+      pos.setXYZ(i, vx * n * 1.14, vy * n * 0.82, vz * n * 1.08);
+    }
+    geo.computeVertexNormals();
+    const puff = new THREE.Mesh(geo, sunny ? leafMatSun : leafMatMain);
+    puff.position.set(fx, fy, fz);
+    canopyGroup.add(puff);
+  });
+
+  if (variant === 'blossom') {
+    const blossomMat = new THREE.MeshStandardMaterial({
+      color: 0xe11d48,
+      roughness: 0.58,
+    });
+    const warmBlossomMat = new THREE.MeshStandardMaterial({
+      color: 0xfb7185,
+      roughness: 0.55,
+    });
+    for (let b = 0; b < 14; b++) {
+      const a = b * 2.39996;
+      const r = 0.42 + (b % 3) * 0.24;
+      const by = 0.55 + ((b * 7) % 5) * 0.16;
+      const cluster = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(0.085 + (b % 3) * 0.02),
+        b % 2 === 0 ? blossomMat : warmBlossomMat
+      );
+      cluster.position.set(Math.cos(a) * r, by, Math.sin(a) * r);
+      canopyGroup.add(cluster);
+    }
+  }
+
+  return { group, canopyGroup };
+}
+
+export function createBloomingFlowerBed(
+  style: 'marigold' | 'mixed' = 'marigold',
+  maxAniso = 4
+): { group: THREE.Group; flowerTops: THREE.Object3D[] } {
+  const group = new THREE.Group();
+  const flowerTops: THREE.Object3D[] = [];
+
+  group.add(createContactShadow(0.36, 0.28, 0.46));
+
+  // Carved terracotta planter trough grounded cleanly at y = 0
+  const potMat = new THREE.MeshStandardMaterial({
+    map: makeTerracottaTexture('#9a3412', maxAniso),
+    roughness: 0.78,
+  });
+  const potRimMat = new THREE.MeshStandardMaterial({
+    color: 0x7c2d12,
+    roughness: 0.74,
+  });
+
+  const trough = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.2, 0.34), potMat);
+  trough.position.y = 0.1;
+  group.add(trough);
+
+  const rim = new THREE.Mesh(new THREE.BoxGeometry(0.61, 0.04, 0.39), potRimMat);
+  rim.position.y = 0.21;
+  group.add(rim);
+
+  const soil = new THREE.Mesh(
+    new THREE.BoxGeometry(0.51, 0.03, 0.29),
+    new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.95 })
+  );
+  soil.position.y = 0.205;
+  group.add(soil);
+
+  const stemMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.72 });
+  const leafMat = new THREE.MeshStandardMaterial({
+    color: 0x22c55e,
+    roughness: 0.68,
+    side: THREE.DoubleSide,
+  });
+  const petalColors =
+    style === 'marigold'
+      ? [0xf97316, 0xfacc15, 0xfb923c, 0xfde047]
+      : [0xe11d48, 0xf97316, 0xf43f5e, 0xfacc15];
+  const centerMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, roughness: 0.5 });
+
+  // Lush foliage base rosette + blooming multi-petal flowers
+  for (let i = 0; i < 6; i++) {
+    const px = -0.2 + (i % 3) * 0.2 + (i >= 3 ? 0.03 : -0.03);
+    const pz = i < 3 ? -0.055 : 0.06;
+    const stalkGroup = new THREE.Group();
+    stalkGroup.position.set(px, 0.21, pz);
+    group.add(stalkGroup);
+    flowerTops.push(stalkGroup);
+
+    const h = 0.16 + (i % 3) * 0.045;
+    const leanX = (px > 0 ? 1 : -1) * 0.08;
+    const leanZ = pz > 0 ? 0.08 : -0.06;
+    const stemCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(leanX * 0.5, h * 0.55, leanZ * 0.5),
+      new THREE.Vector3(leanX, h, leanZ),
+    ]);
+    stalkGroup.add(new THREE.Mesh(new THREE.TubeGeometry(stemCurve, 6, 0.0085, 6, false), stemMat));
+
+    // Three radiating green garden leaves around lower stem
+    for (let l = 0; l < 3; l++) {
+      const la = (l * Math.PI * 2) / 3 + i;
+      const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.042, 8, 6), leafMat);
+      leaf.scale.set(1.5, 0.22, 0.72);
+      leaf.position.set(Math.cos(la) * 0.055, 0.045 + l * 0.025, Math.sin(la) * 0.055);
+      leaf.rotation.set(0.32, la, 0.22);
+      stalkGroup.add(leaf);
+    }
+
+    // Sculpted 3D multi-petal bloom head
+    const bloom = new THREE.Group();
+    bloom.position.set(leanX, h, leanZ);
+    bloom.rotation.set(leanZ * 2.2, i * 0.8, -leanX * 2.2);
+    const petalMat = new THREE.MeshStandardMaterial({
+      color: petalColors[i % petalColors.length],
+      roughness: 0.58,
+    });
+
+    const petalCount = style === 'marigold' ? 8 : 6;
+    for (let p = 0; p < petalCount; p++) {
+      const pa = (p * Math.PI * 2) / petalCount;
+      const petal = new THREE.Mesh(new THREE.SphereGeometry(0.025, 8, 6), petalMat);
+      petal.scale.set(1.25, 0.35, 0.82);
+      petal.position.set(Math.cos(pa) * 0.026, 0.004, Math.sin(pa) * 0.026);
+      petal.rotation.set(0, -pa, 0.28);
+      bloom.add(petal);
+    }
+    if (style === 'marigold') {
+      for (let p = 0; p < 5; p++) {
+        const pa = (p * Math.PI * 2) / 5 + 0.3;
+        const innerPetal = new THREE.Mesh(new THREE.SphereGeometry(0.018, 6, 5), petalMat);
+        innerPetal.scale.set(1.1, 0.45, 0.75);
+        innerPetal.position.set(Math.cos(pa) * 0.014, 0.014, Math.sin(pa) * 0.014);
+        bloom.add(innerPetal);
+      }
+    }
+    const core = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 6), centerMat);
+    core.position.y = 0.01;
+    bloom.add(core);
+    stalkGroup.add(bloom);
+  }
+
+  return { group, flowerTops };
 }

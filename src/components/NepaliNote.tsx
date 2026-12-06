@@ -63,7 +63,9 @@ export function NepaliNote({
 
   return (
     <div
-      className={`relative rounded-md border-2 shadow-sm flex items-center justify-between px-2.5 py-1 select-none overflow-hidden text-white ${className}`}
+      className={`relative rounded-md shadow-sm flex items-center justify-between select-none overflow-hidden text-white ${
+        compact ? 'border px-1.5 py-0.5 gap-1' : 'border-2 px-2.5 py-1 gap-1.5'
+      } ${className}`}
       style={{
         backgroundColor: style.bg,
         borderColor: style.border,
@@ -71,17 +73,19 @@ export function NepaliNote({
     >
       {/* Left oval security watermark */}
       <div
-        className="relative z-10 w-5 h-8 rounded-full opacity-75 shrink-0"
+        className={`relative z-10 rounded-full opacity-75 shrink-0 ${
+          compact ? 'w-2.5 h-4' : 'w-5 h-8'
+        }`}
         style={{ backgroundColor: style.oval }}
         aria-hidden="true"
       />
 
       {/* Center large numeric denomination */}
-      <div className="relative z-10 flex-1 flex items-center justify-center leading-none">
+      <div className="relative z-10 flex-1 min-w-0 flex items-center justify-center leading-none">
         <span
           className={`${
-            compact ? 'text-sm' : 'text-lg sm:text-xl'
-          } font-extrabold font-mono-tabular tracking-tight drop-shadow-sm`}
+            compact ? 'text-[11px] sm:text-xs' : 'text-lg sm:text-xl'
+          } font-extrabold font-mono-tabular tracking-tight whitespace-nowrap drop-shadow-sm`}
         >
           {value}
         </span>

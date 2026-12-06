@@ -61,8 +61,11 @@ class NepaliAudioEngine {
   private ctx: AudioContext | null = null;
   private sfxMuted = false;
   private voiceMuted = false;
+  private musicMuted = false;
   private musicPlaying = false;
+  private wantFolkMusic = false;
   private musicTimer: number | null = null;
+  private musicMasterGain: GainNode | null = null;
   private lastSpeechAt = 0;
   private subtitleId = 0;
   private speechSeq = 0;
@@ -125,9 +128,15 @@ class NepaliAudioEngine {
       }
     }
     if (this.ctx && this.ctx.state === 'suspended') {
-      void this.ctx.resume().then(() => {
-        this.flushPendingBlockedClip();
-      }).catch(() => {});
+      void this.ctx
+        .resume()
+        .then(() => {
+          this.flushPendingBlockedClip();
+          if (this.wantFolkMusic && !this.musicPlaying && !this.musicMuted) {
+            this.startFolkMusic();
+          }
+        })
+        .catch(() => {});
     }
     return this.ctx;
   }
@@ -151,6 +160,9 @@ class NepaliAudioEngine {
     }
     if (ctx.state === 'running') {
       this.flushPendingBlockedClip();
+      if (this.wantFolkMusic && !this.musicPlaying && !this.musicMuted) {
+        this.startFolkMusic();
+      }
     }
   }
 
@@ -163,13 +175,26 @@ class NepaliAudioEngine {
     void this.playBase64Wav(clip.base64Audio, clip.cacheKey, clip.onEnded);
   }
 
-  public setMuted(sfxMuted: boolean, voiceMuted: boolean) {
+  private updateMusicDucking(speaking: boolean) {
+    if (!this.musicMasterGain || !this.ctx) return;
+    const target = speaking ? 0.24 : 1.0;
+    try {
+      this.musicMasterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.12);
+    } catch {
+      // ignore
+    }
+  }
+
+  public setMuted(sfxMuted: boolean, voiceMuted: boolean, musicMuted = sfxMuted) {
     this.sfxMuted = sfxMuted;
     this.voiceMuted = voiceMuted;
+    this.musicMuted = musicMuted;
     if (sfxMuted) {
-      if (this.musicPlaying) this.stopFolkMusic();
       this.setCookingSizzle(false);
       this.setRainAmbiance(false);
+    }
+    if (musicMuted && this.musicPlaying) {
+      this.stopFolkMusic();
     }
     if (voiceMuted) {
       this.pendingBlockedClip = null;
@@ -219,6 +244,7 @@ class NepaliAudioEngine {
     this.isVoicePlaying = false;
     this.voiceInFlightPriority = false;
     this.isQueuedVoiceActive = false;
+    this.updateMusicDucking(false);
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
         window.speechSynthesis.cancel();
@@ -282,8 +308,10 @@ class NepaliAudioEngine {
       utter.rate = 0.96;
       utter.volume = 0.9;
       this.isVoicePlaying = true;
+      this.updateMusicDucking(true);
       const done = () => {
         this.isVoicePlaying = false;
+        this.updateMusicDucking(false);
         onEnded?.();
       };
       utter.onend = done;
@@ -291,6 +319,7 @@ class NepaliAudioEngine {
       synth.speak(utter);
     } catch {
       this.isVoicePlaying = false;
+      this.updateMusicDucking(false);
       onEnded?.();
     }
   }
@@ -402,10 +431,12 @@ class NepaliAudioEngine {
 
         this.activeBufferSource = src;
         this.isVoicePlaying = true;
+        this.updateMusicDucking(true);
         src.onended = () => {
           if (this.activeBufferSource === src) {
             this.activeBufferSource = null;
             this.isVoicePlaying = false;
+            this.updateMusicDucking(false);
           }
           try {
             gainNode.disconnect();
@@ -424,10 +455,12 @@ class NepaliAudioEngine {
     const audio = new Audio(`data:audio/wav;base64,${base64Audio}`);
     audio.volume = 0.94;
     this.isVoicePlaying = true;
+    this.updateMusicDucking(true);
     const handleFinish = () => {
       if (this.activeAudioEl === audio) {
         this.activeAudioEl = null;
         this.isVoicePlaying = false;
+        this.updateMusicDucking(false);
       }
       onEnded?.();
     };
@@ -438,6 +471,7 @@ class NepaliAudioEngine {
       if (this.activeAudioEl === audio) {
         this.activeAudioEl = null;
         this.isVoicePlaying = false;
+        this.updateMusicDucking(false);
       }
       this.pendingBlockedClip = { base64Audio, cacheKey, onEnded };
       onEnded?.();
@@ -1029,71 +1063,170 @@ class NepaliAudioEngine {
     osc.stop(when + 0.19);
   }
 
+  private triggerDhimeBeat(
+    when: number,
+    kind: 'bass' | 'slap' | 'taa',
+    dest: AudioNode,
+    fromMusic = false
+  ) {
+    if (!this.ctx || (fromMusic ? this.musicMuted : this.sfxMuted)) return;
+
+    if (kind === 'taa') {
+      // Crisp Newari Bhushyah / Taa brass cymbal shimmer
+      const bufferSize = Math.floor(this.ctx.sampleRate * 0.085);
+      const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.35));
+      }
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = buffer;
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.setValueAtTime(5400, when);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.024, when);
+      g.gain.exponentialRampToValueAtTime(0.0001, when + 0.085);
+      noise.connect(hp);
+      hp.connect(g);
+      g.connect(dest);
+      noise.start(when);
+      return;
+    }
+
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = kind === 'bass' ? 'sine' : 'triangle';
+    if (kind === 'bass') {
+      // Deep resonant Dhime/Madal bass stroke
+      osc.frequency.setValueAtTime(128, when);
+      osc.frequency.exponentialRampToValueAtTime(52, when + 0.16);
+      gain.gain.setValueAtTime(0.085, when);
+      gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.2);
+    } else {
+      // Crisp Khin / Madal treble tap
+      osc.frequency.setValueAtTime(285, when);
+      osc.frequency.exponentialRampToValueAtTime(165, when + 0.075);
+      gain.gain.setValueAtTime(0.052, when);
+      gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.095);
+    }
+    osc.connect(gain);
+    gain.connect(dest);
+    osc.start(when);
+    osc.stop(when + 0.21);
+  }
+
   public startFolkMusic() {
-    if (this.musicPlaying || this.sfxMuted || typeof window === 'undefined') return;
+    this.wantFolkMusic = true;
+    if (this.musicPlaying || this.musicMuted || typeof window === 'undefined') return;
     const ctx = this.ensureContext();
-    if (!ctx) return;
+    if (!ctx || ctx.state !== 'running') return;
+
+    if (!this.musicMasterGain) {
+      this.musicMasterGain = ctx.createGain();
+      this.musicMasterGain.gain.setValueAtTime(
+        this.isVoicePlaying || this.voiceInFlightPriority || this.isQueuedVoiceActive
+          ? 0.24
+          : 1.0,
+        ctx.currentTime
+      );
+      this.musicMasterGain.connect(ctx.destination);
+    }
+    const masterDest = this.musicMasterGain;
 
     this.musicPlaying = true;
-    // Expressive Resham Firiri / Nepali pentatonic Bansuri flute (with natural vibrato & breath) + Madal
-    const scale = [392.0, 440.0, 523.25, 587.33, 659.25, 587.33, 523.25, 440.0];
+    // Traditional Newari Folk Melody (Rajamati Kumati / Basanta Kathmandu pentatonic D-E-G-A-C-D motif)
+    // Frequencies in Hz (0 = musical rest/hold)
+    const rajamatiPhrase: number[] = [
+      // Phrase A: "Rajamati kumati..."
+      587.33, 659.25, 783.99, 783.99, 880.0, 783.99, 659.25, 0,
+      587.33, 659.25, 783.99, 659.25, 587.33, 523.25, 440.0, 0,
+      // Phrase B: "Jike wasa..."
+      440.0, 523.25, 587.33, 659.25, 783.99, 880.0, 783.99, 0,
+      659.25, 587.33, 523.25, 587.33, 440.0, 392.0, 440.0, 0,
+      // Phrase C: High joyful refrain
+      783.99, 880.0, 1046.5, 880.0, 783.99, 659.25, 587.33, 0,
+      659.25, 783.99, 659.25, 587.33, 523.25, 440.0, 587.33, 0,
+    ];
+
     let step = 0;
 
     const tick = () => {
-      if (!this.musicPlaying || this.sfxMuted || !this.ctx) return;
+      if (!this.musicPlaying || this.musicMuted || !this.ctx || this.ctx.state !== 'running') {
+        if (this.musicPlaying && this.ctx?.state !== 'running') {
+          this.musicPlaying = false;
+        }
+        return;
+      }
       const now = this.ctx.currentTime;
+      const freq = rajamatiPhrase[step % rajamatiPhrase.length];
 
-      if (step % 2 === 0 || step % 7 === 0) {
-        const freq = scale[step % scale.length];
+      if (freq > 0) {
         const osc = this.ctx.createOscillator();
+        const overtone = this.ctx.createOscillator();
         const lfo = this.ctx.createOscillator();
         const lfoGain = this.ctx.createGain();
         const filter = this.ctx.createBiquadFilter();
         const gain = this.ctx.createGain();
+        const overtoneGain = this.ctx.createGain();
 
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(freq * 0.985, now);
-        osc.frequency.exponentialRampToValueAtTime(freq, now + 0.06);
+        // Warm bamboo Bansuri flute tone + soft 2nd harmonic
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq * 0.975, now);
+        osc.frequency.exponentialRampToValueAtTime(freq, now + 0.045);
 
-        // Gentle Bansuri breath vibrato
+        overtone.type = 'triangle';
+        overtone.frequency.setValueAtTime(freq * 2, now);
+        overtoneGain.gain.setValueAtTime(0.18, now);
+
         lfo.type = 'sine';
-        lfo.frequency.setValueAtTime(5.2, now);
-        lfoGain.gain.setValueAtTime(4.5, now);
+        lfo.frequency.setValueAtTime(5.4, now);
+        lfoGain.gain.setValueAtTime(4.2, now);
         lfo.connect(lfoGain);
         lfoGain.connect(osc.frequency);
 
         filter.type = 'lowpass';
-        filter.frequency.setValueAtTime(1050, now);
-        filter.Q.setValueAtTime(0.9, now);
+        filter.frequency.setValueAtTime(1650, now);
+        filter.Q.setValueAtTime(0.85, now);
 
         gain.gain.setValueAtTime(0.0001, now);
-        gain.gain.exponentialRampToValueAtTime(0.02, now + 0.09);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.54);
+        gain.gain.exponentialRampToValueAtTime(0.052, now + 0.045);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.31);
 
         osc.connect(filter);
+        overtone.connect(overtoneGain);
+        overtoneGain.connect(filter);
         filter.connect(gain);
-        gain.connect(this.ctx.destination);
+        gain.connect(masterDest);
+
         osc.start(now);
+        overtone.start(now);
         lfo.start(now);
-        osc.stop(now + 0.56);
-        lfo.stop(now + 0.56);
+        osc.stop(now + 0.33);
+        overtone.stop(now + 0.33);
+        lfo.stop(now + 0.33);
       }
 
+      // Traditional 8-beat Newari Dhime / Khin / Taa rhythm
       const beat = step % 8;
-      if (beat === 0) {
-        this.triggerMadalBeat(now, 105, 0.045);
-      } else if (beat === 3 || beat === 6) {
-        this.triggerMadalBeat(now, 148, 0.032);
+      if (beat === 0 || beat === 4) {
+        this.triggerDhimeBeat(now, 'bass', masterDest, true);
+        this.triggerDhimeBeat(now, 'taa', masterDest, true);
+      } else if (beat === 2 || beat === 5 || beat === 7) {
+        this.triggerDhimeBeat(now, 'slap', masterDest, true);
+      } else if (beat === 6) {
+        this.triggerDhimeBeat(now, 'bass', masterDest, true);
       }
 
       step++;
-      this.musicTimer = window.setTimeout(tick, 340);
+      this.musicTimer = window.setTimeout(tick, 275);
     };
 
     tick();
   }
 
   public stopFolkMusic() {
+    this.wantFolkMusic = false;
     this.musicPlaying = false;
     if (this.musicTimer !== null && typeof window !== 'undefined') {
       window.clearTimeout(this.musicTimer);
@@ -1107,70 +1240,147 @@ class NepaliAudioEngine {
     this.stopActiveVoice();
   }
 
+  private getGlottalCurve(): Float32Array<ArrayBuffer> {
+    const n = 256;
+    const buf = new ArrayBuffer(n * 4);
+    const curve = new Float32Array(buf);
+    for (let i = 0; i < n; i++) {
+      const x = (i * 2) / n - 1;
+      curve[i] = ((3 + 12) * x * 20 * (Math.PI / 180)) / (Math.PI + 12 * Math.abs(x));
+    }
+    return curve;
+  }
+
   public playDogBark(fromUserAction = false) {
     if (this.sfxMuted) return;
     const ctx = fromUserAction ? this.ensureContext() : this.ctx;
     if (!ctx || ctx.state !== 'running') return;
 
     const now = ctx.currentTime;
-    const bursts = [0, 0.19];
+    const bursts = Math.random() > 0.62 ? [0, 0.2, 0.43] : [0, 0.2];
+    const driveCurve = this.getGlottalCurve();
+    const baseLevel = fromUserAction ? 0.26 : 0.16;
 
     bursts.forEach((offset, idx) => {
       const start = now + offset;
-      const osc1 = ctx.createOscillator();
-      const osc2 = ctx.createOscillator();
-      const filter = ctx.createBiquadFilter();
-      const gain = ctx.createGain();
+      const dur = idx === 1 ? 0.145 : 0.16;
+      const pitchJitter = 1 + (Math.random() - 0.5) * 0.08 + (idx === 1 ? 0.07 : idx === 2 ? -0.04 : 0);
 
-      const pitchScale = idx === 0 ? 1.0 : 1.08;
-      osc1.type = 'sawtooth';
-      osc1.frequency.setValueAtTime(215 * pitchScale, start);
-      osc1.frequency.exponentialRampToValueAtTime(345 * pitchScale, start + 0.025);
-      osc1.frequency.exponentialRampToValueAtTime(135 * pitchScale, start + 0.115);
+      // 1. Asymmetrical glottal vocal fold excitation + chest sub-harmonic + vocal fold rasp LFO
+      const glottisMain = ctx.createOscillator();
+      const glottisSub = ctx.createOscillator();
+      const raspLfo = ctx.createOscillator();
+      const raspGain = ctx.createGain();
+      const glottisMix = ctx.createGain();
+      const shaper = ctx.createWaveShaper();
 
-      osc2.type = 'triangle';
-      osc2.frequency.setValueAtTime(160 * pitchScale, start);
-      osc2.frequency.exponentialRampToValueAtTime(255 * pitchScale, start + 0.025);
-      osc2.frequency.exponentialRampToValueAtTime(105 * pitchScale, start + 0.115);
+      glottisMain.type = 'sawtooth';
+      glottisMain.frequency.setValueAtTime(175 * pitchJitter, start);
+      glottisMain.frequency.exponentialRampToValueAtTime(345 * pitchJitter, start + 0.02);
+      glottisMain.frequency.exponentialRampToValueAtTime(195 * pitchJitter, start + 0.08);
+      glottisMain.frequency.exponentialRampToValueAtTime(118 * pitchJitter, start + dur);
 
-      filter.type = 'bandpass';
-      filter.frequency.setValueAtTime(680, start);
-      filter.Q.setValueAtTime(2.0, start);
+      glottisSub.type = 'triangle';
+      glottisSub.frequency.setValueAtTime(92 * pitchJitter, start);
+      glottisSub.frequency.exponentialRampToValueAtTime(172 * pitchJitter, start + 0.02);
+      glottisSub.frequency.exponentialRampToValueAtTime(64 * pitchJitter, start + dur);
 
-      gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.exponentialRampToValueAtTime(fromUserAction ? 0.11 : 0.075, start + 0.018);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.13);
+      raspLfo.type = 'sine';
+      raspLfo.frequency.setValueAtTime(38 + Math.random() * 12, start);
+      raspGain.gain.setValueAtTime(28, start);
+      raspLfo.connect(raspGain);
+      raspGain.connect(glottisMain.frequency);
 
-      osc1.connect(filter);
-      osc2.connect(filter);
-      filter.connect(gain);
-      gain.connect(ctx.destination);
+      const subGain = ctx.createGain();
+      subGain.gain.setValueAtTime(0.55, start);
 
-      osc1.start(start);
-      osc2.start(start);
-      osc1.stop(start + 0.14);
-      osc2.stop(start + 0.14);
+      shaper.curve = driveCurve;
+      shaper.oversample = '2x';
 
-      const bufferSize = Math.floor(ctx.sampleRate * 0.07);
-      const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-      const data = buffer.getChannelData(0);
-      for (let i = 0; i < bufferSize; i++) {
-        data[i] = (Math.random() * 2 - 1) * (1 - i / bufferSize);
+      glottisMain.connect(glottisMix);
+      glottisSub.connect(subGain);
+      subGain.connect(glottisMix);
+      glottisMix.connect(shaper);
+
+      // 2. Parallel Canine Vocal-Tract Formant Filters (Chest F1, Snapping Jaw/Mouth F2, Nasal Bite F3)
+      const f1 = ctx.createBiquadFilter();
+      f1.type = 'bandpass';
+      f1.frequency.setValueAtTime(420 * pitchJitter, start);
+      f1.frequency.exponentialRampToValueAtTime(310, start + dur);
+      f1.Q.setValueAtTime(2.6, start);
+
+      const f2 = ctx.createBiquadFilter();
+      f2.type = 'bandpass';
+      f2.frequency.setValueAtTime(1160 * pitchJitter, start);
+      f2.frequency.exponentialRampToValueAtTime(590, start + dur);
+      f2.Q.setValueAtTime(3.0, start);
+
+      const f3 = ctx.createBiquadFilter();
+      f3.type = 'bandpass';
+      f3.frequency.setValueAtTime(2150, start);
+      f3.Q.setValueAtTime(2.2, start);
+
+      const g1 = ctx.createGain();
+      g1.gain.setValueAtTime(0.75, start);
+      const g2 = ctx.createGain();
+      g2.gain.setValueAtTime(0.95, start);
+      const g3 = ctx.createGain();
+      g3.gain.setValueAtTime(0.28, start);
+
+      const envGain = ctx.createGain();
+      envGain.gain.setValueAtTime(0.0001, start);
+      envGain.gain.exponentialRampToValueAtTime(baseLevel, start + 0.016);
+      envGain.gain.setValueAtTime(baseLevel * 0.85, start + 0.045);
+      envGain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+
+      shaper.connect(f1);
+      shaper.connect(f2);
+      shaper.connect(f3);
+      f1.connect(g1);
+      f2.connect(g2);
+      f3.connect(g3);
+      g1.connect(envGain);
+      g2.connect(envGain);
+      g3.connect(envGain);
+      envGain.connect(ctx.destination);
+
+      glottisMain.start(start);
+      glottisSub.start(start);
+      raspLfo.start(start);
+      glottisMain.stop(start + dur + 0.01);
+      glottisSub.stop(start + dur + 0.01);
+      raspLfo.stop(start + dur + 0.01);
+
+      // 3. Natural Breath Transient & Trailing Exhale Puff (the realistic "B-"/"H-" air push)
+      const noiseLen = Math.floor(ctx.sampleRate * (dur + 0.02));
+      const noiseBuf = ctx.createBuffer(1, noiseLen, ctx.sampleRate);
+      const data = noiseBuf.getChannelData(0);
+      let lastOut = 0;
+      for (let i = 0; i < noiseLen; i++) {
+        const white = Math.random() * 2 - 1;
+        lastOut = (lastOut + 0.12 * white) / 1.12;
+        data[i] = lastOut * 2.4;
       }
-      const noise = ctx.createBufferSource();
-      noise.buffer = buffer;
-      const noiseFilter = ctx.createBiquadFilter();
-      noiseFilter.type = 'bandpass';
-      noiseFilter.frequency.setValueAtTime(950, start);
-      noiseFilter.Q.setValueAtTime(1.4, start);
-      const noiseGain = ctx.createGain();
-      noiseGain.gain.setValueAtTime(fromUserAction ? 0.065 : 0.04, start);
-      noiseGain.gain.exponentialRampToValueAtTime(0.0001, start + 0.07);
+      const breathSrc = ctx.createBufferSource();
+      breathSrc.buffer = noiseBuf;
 
-      noise.connect(noiseFilter);
-      noiseFilter.connect(noiseGain);
-      noiseGain.connect(ctx.destination);
-      noise.start(start);
+      const breathFilter = ctx.createBiquadFilter();
+      breathFilter.type = 'bandpass';
+      breathFilter.frequency.setValueAtTime(1450, start);
+      breathFilter.frequency.exponentialRampToValueAtTime(480, start + dur);
+      breathFilter.Q.setValueAtTime(1.5, start);
+
+      const breathGain = ctx.createGain();
+      breathGain.gain.setValueAtTime(0.0001, start);
+      breathGain.gain.exponentialRampToValueAtTime(baseLevel * 0.45, start + 0.009);
+      breathGain.gain.exponentialRampToValueAtTime(baseLevel * 0.14, start + 0.055);
+      breathGain.gain.exponentialRampToValueAtTime(0.0001, start + dur + 0.015);
+
+      breathSrc.connect(breathFilter);
+      breathFilter.connect(breathGain);
+      breathGain.connect(ctx.destination);
+      breathSrc.start(start);
+      breathSrc.stop(start + dur + 0.02);
     });
   }
 }

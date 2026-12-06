@@ -43,8 +43,8 @@ export class TitleDiorama3D {
   private lastTime = performance.now();
   private elapsed = 0;
 
-  private baseCamY = 1.98;
-  private baseCamZ = 3.25;
+  private baseCamY = 1.78;
+  private baseCamZ = 2.42;
   private pointerX = 0;
   private pointerY = 0;
 
@@ -119,7 +119,7 @@ export class TitleDiorama3D {
     pmrem.dispose();
 
     this.camera = new THREE.PerspectiveCamera(
-      52,
+      45,
       Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
       0.1,
       60
@@ -145,23 +145,23 @@ export class TitleDiorama3D {
     const aspect = w / h;
     const isShortLandscape = aspect > 1.35 && h < 560;
 
-    const targetTanHalfH = 1.05;
-    const minTanHalfV = Math.tan(THREE.MathUtils.degToRad((isShortLandscape ? 58 : 52) / 2));
-    const neededTanHalfV = Math.max(minTanHalfV, targetTanHalfH / Math.max(0.56, aspect));
+    const targetTanHalfH = 0.88;
+    const minTanHalfV = Math.tan(THREE.MathUtils.degToRad((isShortLandscape ? 50 : 44) / 2));
+    const neededTanHalfV = Math.max(minTanHalfV, targetTanHalfH / Math.max(0.6, aspect));
     const fov = THREE.MathUtils.clamp(
       THREE.MathUtils.radToDeg(2 * Math.atan(neededTanHalfV)),
-      52,
-      78
+      44,
+      64
     );
 
-    const extraBack = Math.min(1.6, Math.max(0, 1.45 - aspect) * 1.55) + (isShortLandscape ? 0.42 : 0);
-    this.baseCamY = 1.98 + extraBack * 0.2;
-    this.baseCamZ = 3.25 + extraBack;
+    const extraBack = Math.min(0.95, Math.max(0, 1.4 - aspect) * 1.05) + (isShortLandscape ? 0.24 : 0);
+    this.baseCamY = 1.76 + extraBack * 0.14;
+    this.baseCamZ = 2.38 + extraBack;
 
     this.camera.fov = fov;
     this.camera.aspect = aspect;
     this.camera.position.set(0, this.baseCamY, this.baseCamZ);
-    this.camera.lookAt(0, isShortLandscape ? 1.08 : 1.15, 0.2);
+    this.camera.lookAt(0, isShortLandscape ? 1.14 : 1.18, 0.56);
     this.camera.updateProjectionMatrix();
   }
 
@@ -646,14 +646,14 @@ export class TitleDiorama3D {
       this.lastTime = now;
       this.elapsed += dt;
 
-      // Gentle cinematic orbital camera sweep + pointer parallax
-      const orbitX = Math.sin(this.elapsed * 0.32) * 0.44 + this.pointerX * 0.28;
+      // Gentle cinematic orbital camera sweep + pointer parallax (zoomed on Khaja counter)
+      const orbitX = Math.sin(this.elapsed * 0.32) * 0.32 + this.pointerX * 0.22;
       const orbitY =
-        this.baseCamY + Math.sin(this.elapsed * 0.45) * 0.07 + this.pointerY * 0.14;
+        this.baseCamY + Math.sin(this.elapsed * 0.45) * 0.05 + this.pointerY * 0.1;
       this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, orbitX, 4.5, dt);
       this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, orbitY, 4.5, dt);
       this.camera.position.z = this.baseCamZ;
-      this.camera.lookAt(0, 1.15, 0.25);
+      this.camera.lookAt(0, 1.18, 0.56);
 
       // Rotate centerpiece Samay Baji platter with gentle hover bob
       if (this.heroPlatterPivot) {

@@ -92,6 +92,7 @@ interface Khaja3DViewportProps {
   activePayingCustomerId: string | null;
   gallaCounts: Record<RupeeDenomination, number>;
   changeGivenNotes: RupeeDenomination[];
+  showGuideArrow?: boolean;
   onTick: (dt: number) => void;
   on3DAction: (action: ClickAction) => void;
   onStartDishOnStation: (dishId: DishId) => void;
@@ -123,6 +124,7 @@ export function Khaja3DViewport({
   activePayingCustomerId,
   gallaCounts,
   changeGivenNotes,
+  showGuideArrow = true,
   onTick,
   on3DAction,
   onStartDishOnStation,
@@ -248,6 +250,13 @@ export function Khaja3DViewport({
         }
       });
     }
+  } else {
+    const firstWaiting = customers.find((c) => c.phase === 'ordering');
+    const firstOrder = firstWaiting?.orders.find((o) => !o.served);
+    const dishDef = firstOrder ? DISHES.find((d) => d.id === firstOrder.dishId) : null;
+    if (dishDef) {
+      dishDef.recipe.forEach((id) => highlightedIngredients.add(id));
+    }
   }
 
   const activePayingCustomer =
@@ -259,12 +268,16 @@ export function Khaja3DViewport({
     (ing) => !ing.unlockWithDish || unlockedDishes.includes(ing.unlockWithDish)
   );
 
-  // Determine which dish recipe strip should be shown at bottom-center when preparing a dish
+  // Determine which dish recipe strip should be shown at bottom-center so player sees needed ingredients
+  const firstWaitingOrder = customers
+    .find((c) => c.phase === 'ordering')
+    ?.orders.find((o) => !o.served);
   const recipeGuideStation = inProgressStation ?? null;
   const recipeGuideDishId: DishId | null =
     previewDish?.dishId ??
     recipeGuideStation?.targetDishId ??
     activeStation?.targetDishId ??
+    firstWaitingOrder?.dishId ??
     null;
   const recipeGuideDish = recipeGuideDishId
     ? DISHES.find((d) => d.id === recipeGuideDishId) ?? null
@@ -335,6 +348,15 @@ export function Khaja3DViewport({
     const ingPt = nextIngId ? projected[`ing_${nextIngId}`] : undefined;
     if (ingPt?.visible) {
       arrowTarget = { pt: ingPt, yOffset: -40 };
+    }
+  } else if (firstWaitingOrder) {
+    const firstDish = DISHES.find((d) => d.id === firstWaitingOrder.dishId) ?? null;
+    if (firstDish) {
+      const firstIngId = firstDish.recipe[0];
+      const ingPt = firstIngId ? projected[`ing_${firstIngId}`] : undefined;
+      if (ingPt?.visible) {
+        arrowTarget = { pt: ingPt, yOffset: -40 };
+      }
     }
   }
 
@@ -448,7 +470,7 @@ export function Khaja3DViewport({
                     {stations[0].ready
                       ? '✓'
                       : stations[0].cooking
-                        ? `🥄 ${Math.round(stations[0].cookProgress * 100)}%`
+                        ? `${Math.round(stations[0].cookProgress * 100)}%`
                         : `${stations[0].addedIngredients.length}/${
                             DISHES.find((d) => d.id === stations[0].targetDishId)?.recipe.length
                           }`}
@@ -526,7 +548,7 @@ export function Khaja3DViewport({
                 {stations[1].ready
                   ? '✓'
                   : stations[1].cooking
-                    ? `🥄 ${Math.round(stations[1].cookProgress * 100)}%`
+                    ? `${Math.round(stations[1].cookProgress * 100)}%`
                     : `${stations[1].addedIngredients.length}/${
                         DISHES.find((d) => d.id === stations[1].targetDishId)?.recipe.length
                       }`}
@@ -574,7 +596,7 @@ export function Khaja3DViewport({
                 {stations[2].ready
                   ? '✓'
                   : stations[2].cooking
-                    ? `🥄 ${Math.round(stations[2].cookProgress * 100)}%`
+                    ? `${Math.round(stations[2].cookProgress * 100)}%`
                     : `${stations[2].addedIngredients.length}/${
                         DISHES.find((d) => d.id === stations[2].targetDishId)?.recipe.length
                       }`}
@@ -674,7 +696,7 @@ export function Khaja3DViewport({
         )}
 
         {/* 7. Dynamic Bouncing Golden Guide Arrow */}
-        {arrowTarget && arrowTarget.pt.visible && (
+        {showGuideArrow && arrowTarget && arrowTarget.pt.visible && (
           <div
             className="pointer-events-none absolute -translate-x-1/2 -translate-y-full flex flex-col items-center z-20 animate-bounce"
             style={{
@@ -739,10 +761,10 @@ export function Khaja3DViewport({
         </div>
       )}
 
-      {/* QUICK DISH STARTER MENU (Cook Menu with Dish Names) */}
+      {/* QUICK DISH STARTER MENU (Clean Light Cream Cook Menu with Dish Pictures & Names) */}
       <div className="pointer-events-none fixed bottom-1.5 inset-x-1.5 sm:bottom-2 sm:inset-x-2 z-20 flex flex-col items-start gap-1">
         {mobileCookOpen && (
-          <div className="pointer-events-auto lg:hidden flex flex-wrap items-center gap-2 p-2.5 rounded-xl bg-[#1c120d]/95 border border-amber-700/70 shadow-xl max-w-full">
+          <div className="pointer-events-auto lg:hidden flex flex-wrap items-center gap-2 p-2.5 rounded-xl bg-[#fbf6ee]/95 border-2 border-[#d5ba91] shadow-xl max-w-full max-h-[42dvh] overflow-y-auto overscroll-contain">
             {DISHES.filter((d) => unlockedDishes.includes(d.id)).map((dish) => {
               const isCurrent = activeStation?.targetDishId === dish.id;
               return (
@@ -753,10 +775,10 @@ export function Khaja3DViewport({
                     onStartDishOnStation(dish.id);
                     setMobileCookOpen(false);
                   }}
-                  className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer shrink-0 ${
+                  className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer shrink-0 border ${
                     isCurrent
-                      ? 'bg-amber-500 text-[#140e0b] ring-2 ring-amber-200'
-                      : 'bg-[#2c1d15] hover:bg-[#3d291d] text-amber-100 border border-amber-900/50'
+                      ? 'bg-amber-500 text-[#1c1008] border-amber-600/40 ring-2 ring-amber-300'
+                      : 'bg-[#fffdf8] hover:bg-[#f6ead4] text-[#3b200f] border-[#dfc8a2]'
                   }`}
                 >
                   <DishIllustration dishId={dish.id} className="w-5 h-5 shrink-0" />
@@ -769,14 +791,12 @@ export function Khaja3DViewport({
 
         <button
           onClick={() => setMobileCookOpen((o) => !o)}
-          className="pointer-events-auto lg:hidden flex items-center gap-1 min-h-[28px] px-2.5 py-1 rounded-lg bg-[#1c120d]/92 hover:bg-[#2c1d15] border border-amber-700/70 text-[11px] font-bold text-amber-200 shadow-lg cursor-pointer whitespace-nowrap"
+          className="pointer-events-auto lg:hidden flex items-center min-h-[28px] px-3 py-1 rounded-lg bg-[#fbf6ee]/95 hover:bg-[#f3e7d1] border border-[#d5ba91] text-[11px] font-extrabold text-[#3b200f] shadow-lg cursor-pointer whitespace-nowrap"
         >
-          <span>🍳</span>
           <span>मेनु · Menu</span>
-          <span>{mobileCookOpen ? '▾' : '▴'}</span>
         </button>
 
-        <div className="pointer-events-auto hidden lg:flex flex-wrap items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[#1c120d]/92 border border-amber-800/60 shadow-lg max-w-[38%]">
+        <div className="pointer-events-auto hidden lg:flex flex-wrap items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[#fbf6ee]/95 border border-[#d5ba91] shadow-lg max-w-[38%] max-h-24 overflow-y-auto overscroll-contain">
           {DISHES.filter((d) => unlockedDishes.includes(d.id)).map((dish) => {
             const isCurrent = activeStation?.targetDishId === dish.id;
             return (
@@ -790,10 +810,10 @@ export function Khaja3DViewport({
                   showDishPreview(dish.id);
                   onStartDishOnStation(dish.id);
                 }}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors shrink-0 ${
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer transition-colors shrink-0 border ${
                   isCurrent
-                    ? 'bg-amber-500 text-[#140e0b] ring-2 ring-amber-200'
-                    : 'bg-[#2c1d15] hover:bg-[#3d291d] text-amber-100 border border-amber-900/50'
+                    ? 'bg-amber-500 text-[#1c1008] border-amber-600/40 ring-2 ring-amber-300'
+                    : 'bg-[#fffdf8] hover:bg-[#f6ead4] text-[#3b200f] border-[#dfc8a2]'
                 }`}
               >
                 <DishIllustration dishId={dish.id} className="w-4 h-4 shrink-0" />

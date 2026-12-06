@@ -82,5 +82,5 @@ export async function toggleFullscreen(): Promise<boolean> {
     await exitFullscreen();
     return false;
   }
-  return enterFullscreen(true);
+  return enterFullscreen(false);
 }

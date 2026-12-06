@@ -67,10 +67,14 @@ import { DaySummaryModal, PauseModal } from './components/GameModals';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { useLocalDateTime } from './utils/localDateTime';
 import {
-  enterFullscreen,
+  DEFAULT_GAME_SETTINGS,
+  loadGameSettings,
+  saveGameSettings,
+  type GameSettings,
+} from './game/settings';
+import {
   isFullscreenSupported,
   isInFullscreen,
-  isMobileViewport,
   toggleFullscreen,
 } from './utils/fullscreen';
 
@@ -205,30 +209,35 @@ function isExactIngredients(have: IngredientId[], recipe: IngredientId[]): boole
 }
 
 export default function App() {
-  const existingSave = useMemo(() => loadSave(), []);
+  const initialSave = useMemo(() => loadSave(), []);
+  const [hasSavedGame, setHasSavedGame] = useState<boolean>(() => Boolean(initialSave));
+  const [settings, setSettings] = useState<GameSettings>(() => loadGameSettings());
   const localClock = useLocalDateTime();
+
+  const displayShopName = settings.shopName.trim() || DEFAULT_GAME_SETTINGS.shopName;
+  const displayOwnerName = settings.ownerName.trim() || DEFAULT_GAME_SETTINGS.ownerName;
 
   const [gameState, setGameState] = useState<GameState>('TITLE_MENU');
   const [bazaarOpen, setBazaarOpen] = useState(false);
 
   // Career state
-  const [money, setMoney] = useState<number>(existingSave?.money ?? INITIAL_SAVE.money);
-  const [day, setDay] = useState<number>(existingSave?.day ?? INITIAL_SAVE.day);
-  const [xp, setXp] = useState<number>(existingSave?.xp ?? INITIAL_SAVE.xp);
+  const [money, setMoney] = useState<number>(initialSave?.money ?? INITIAL_SAVE.money);
+  const [day, setDay] = useState<number>(initialSave?.day ?? INITIAL_SAVE.day);
+  const [xp, setXp] = useState<number>(initialSave?.xp ?? INITIAL_SAVE.xp);
   const [unlockedDishes, setUnlockedDishes] = useState<DishId[]>(
-    existingSave?.unlockedDishes ?? INITIAL_SAVE.unlockedDishes
+    initialSave?.unlockedDishes ?? INITIAL_SAVE.unlockedDishes
   );
   const [ownedDecor, setOwnedDecor] = useState<DecorId[]>(
-    existingSave?.ownedDecor ?? INITIAL_SAVE.ownedDecor
+    initialSave?.ownedDecor ?? INITIAL_SAVE.ownedDecor
   );
   const [ownedEquipment, setOwnedEquipment] = useState<EquipmentId[]>(
-    existingSave?.ownedEquipment ?? INITIAL_SAVE.ownedEquipment
+    initialSave?.ownedEquipment ?? INITIAL_SAVE.ownedEquipment
   );
   const [totalServed, setTotalServed] = useState<number>(
-    existingSave?.totalServed ?? INITIAL_SAVE.totalServed
+    initialSave?.totalServed ?? INITIAL_SAVE.totalServed
   );
   const [streakState, setStreakState] = useState<DailyStreakState>(() =>
-    loadStoredStreak(existingSave?.streak)
+    loadStoredStreak(initialSave?.streak)
   );
   const streakReward = useMemo(
     () => getDailyStreakReward(Math.max(1, streakState.streakCount)),
@@ -255,9 +264,9 @@ export default function App() {
 
   const [dailyMission, setDailyMission] = useState<DailyMissionDefinition>(() =>
     getDailyMissionForDay(
-      existingSave?.day ?? INITIAL_SAVE.day,
+      initialSave?.day ?? INITIAL_SAVE.day,
       bonuses.tier.level,
-      existingSave?.unlockedDishes ?? INITIAL_SAVE.unlockedDishes
+      initialSave?.unlockedDishes ?? INITIAL_SAVE.unlockedDishes
     )
   );
   const [missionFastServedCount, setMissionFastServedCount] = useState<number>(0);
@@ -266,7 +275,7 @@ export default function App() {
   const [missionClaimed, setMissionClaimed] = useState<boolean>(false);
 
   const [weather, setWeather] = useState<WeatherType>(() =>
-    getStartingWeatherForDay(existingSave?.day ?? INITIAL_SAVE.day)
+    getStartingWeatherForDay(initialSave?.day ?? INITIAL_SAVE.day)
   );
   const weatherTimerRef = useRef<number>(WEATHER_PHASE_SEC);
 
@@ -296,7 +305,6 @@ export default function App() {
   const [isFullscreen, setIsFullscreen] = useState<boolean>(() => isInFullscreen());
   const canFullscreen = isFullscreenSupported();
   const [musicEnabled, setMusicEnabled] = useState(false);
-  const [radioSpeaking, setRadioSpeaking] = useState(false);
   const [radioNewsBusy, setRadioNewsBusy] = useState(false);
   const [earnPopup, setEarnPopup] = useState<{
     id: number;
@@ -313,7 +321,8 @@ export default function App() {
   const radioNewsBusyRef = useRef(false);
   const radioRequestIdRef = useRef(0);
 
-  const spawnTimerRef = useRef<number>(0.8);
+  const spawnTimerRef = useRef<number>(1.0);
+  const waveRemainingRef = useRef<number>(0);
   const uidCounterRef = useRef<number>(1);
   const warnedCustomerIdsRef = useRef<Set<string>>(new Set());
   const prevCustomerPhaseRef = useRef<Map<string, ActiveCustomer3D['phase']>>(new Map());
@@ -367,7 +376,7 @@ export default function App() {
 
   // Persist progress
   useEffect(() => {
-    if (gameState === 'TITLE_MENU' && !existingSave) return;
+    if (gameState === 'TITLE_MENU' && !hasSavedGame) return;
     const payload: PersistentSave = {
       money,
       day,
@@ -380,6 +389,9 @@ export default function App() {
     };
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(payload));
+      if (!hasSavedGame) {
+        setHasSavedGame(true);
+      }
     } catch {
       // ignore
     }
@@ -394,21 +406,9 @@ export default function App() {
     totalServed,
     streakState,
     gameState,
-    existingSave,
+    hasSavedGame,
   ]);
 
-  // Attempt landscape orientation lock on mobile browsers / installed PWAs
-  useEffect(() => {
-    if (!isMobileViewport()) return;
-    try {
-      const orientation = window.screen?.orientation as
-        | (ScreenOrientation & { lock?: (mode: string) => Promise<void> })
-        | undefined;
-      orientation?.lock?.('landscape').catch(() => {});
-    } catch {
-      // ignore unsupported orientation API (CSS .title-auto-landscape handles portrait screens)
-    }
-  }, []);
 
   // Log AI Voice API issues silently without cluttering gameplay with text
   useEffect(() => {
@@ -438,12 +438,12 @@ export default function App() {
       nepaliAudio.playLevelUp();
       nepaliAudio.speakNepali(
         'Kaji Dai',
-        `बधाई छ साहुजी! अब तपाईंको पसल लेभल ${tier.level} मा पुग्यो!`,
-        `Badhai chha Sahuji! Aba tapai ko pasal Level ${tier.level} ma pugyo!`,
+        `बधाई छ ${displayOwnerName}! अब तपाईंको पसल लेभल ${tier.level} मा पुग्यो!`,
+        `Badhai chha ${displayOwnerName}! Aba tapai ko pasal Level ${tier.level} ma pugyo!`,
         { priority: true }
       );
     }
-  }, [bonuses.tier, gameState]);
+  }, [bonuses.tier, gameState, displayOwnerName]);
 
   // Continuous natural frying oil sizzle while flame + cooking
   useEffect(() => {
@@ -484,7 +484,6 @@ export default function App() {
     radioRequestIdRef.current += 1;
     radioNewsBusyRef.current = false;
     setMusicEnabled(false);
-    setRadioSpeaking(false);
     setRadioNewsBusy(false);
     nepaliAudio.stopRadio();
   }, []);
@@ -503,7 +502,6 @@ export default function App() {
     const reqId = ++radioRequestIdRef.current;
     radioNewsBusyRef.current = true;
     setRadioNewsBusy(true);
-    setRadioSpeaking(true);
     nepaliAudio.playRadioTune();
 
     try {
@@ -525,19 +523,15 @@ export default function App() {
         reqId !== radioRequestIdRef.current ||
         stateRef.current.gameState !== 'PLAYING'
       ) {
-        setRadioSpeaking(false);
         return;
       }
       if (!res.ok || !data.nepali || !data.roman) {
-        setRadioSpeaking(false);
         return;
       }
 
-      nepaliAudio.speakRadioNews(data.nepali, data.roman, () => {
-        setRadioSpeaking(false);
-      });
+      nepaliAudio.speakRadioNews(data.nepali, data.roman);
     } catch {
-      setRadioSpeaking(false);
+      // ignore radio network errors
     } finally {
       if (reqId === radioRequestIdRef.current) {
         radioNewsBusyRef.current = false;
@@ -546,20 +540,26 @@ export default function App() {
     }
   }, []);
 
-  // Ensure radio & ambient sounds always turn off on Main Menu and silence broadcasts when not actively playing
+  // Sync Settings + Master Mute with Audio Engine and keep Title-page-only Newari Folk Music
   useEffect(() => {
-    if (gameState === 'TITLE_MENU') {
-      turnRadioOff();
-      nepaliAudio.setCookingSizzle(false);
-      nepaliAudio.setRainAmbiance(false);
-    } else if (gameState !== 'PLAYING') {
+    saveGameSettings(settings);
+    const sfxMuted = muted || !settings.sfxEnabled;
+    const voiceMuted = muted || !settings.voiceEnabled;
+    const musicMuted = muted || !settings.titleMusicEnabled || gameState !== 'TITLE_MENU';
+    nepaliAudio.setMuted(sfxMuted, voiceMuted, musicMuted);
+  }, [settings, muted, gameState]);
+
+  // Stop ambient sounds & in-game radio when on Title Screen or non-PLAYING screens
+  useEffect(() => {
+    if (gameState !== 'PLAYING') {
       radioRequestIdRef.current += 1;
       radioNewsBusyRef.current = false;
-      setRadioSpeaking(false);
+      setMusicEnabled(false);
       setRadioNewsBusy(false);
-      nepaliAudio.stopRadio();
+      nepaliAudio.setCookingSizzle(false);
+      nepaliAudio.setRainAmbiance(false);
     }
-  }, [gameState, turnRadioOff]);
+  }, [gameState]);
 
   useEffect(() => {
     if (gameState === 'PLAYING' && !window.history.state?.newariKhajaGame) {
@@ -591,15 +591,15 @@ export default function App() {
     };
   }, [exitToTitleMenu, turnRadioOff]);
 
-  // Folk music (pauses cleanly while Radio Samachar anchor is speaking)
+  // Newari folk music plays ONLY on the Title Screen and stops immediately upon entering the game
   useEffect(() => {
-    if (gameState === 'PLAYING' && !muted && musicEnabled && !bazaarOpen && !radioSpeaking) {
+    if (gameState === 'TITLE_MENU' && !muted && settings.titleMusicEnabled) {
       nepaliAudio.startFolkMusic();
     } else {
       nepaliAudio.stopFolkMusic();
     }
     return () => nepaliAudio.stopFolkMusic();
-  }, [gameState, muted, musicEnabled, bazaarOpen, radioSpeaking]);
+  }, [gameState, muted, settings.titleMusicEnabled]);
 
   // Subtle cozy rain ambiance when raining outside
   useEffect(() => {
@@ -625,9 +625,13 @@ export default function App() {
       if (!next) {
         nepaliAudio.unlock();
       }
-      nepaliAudio.setMuted(next, next);
       return next;
     });
+  }, []);
+
+  const handleUpdateSettings = useCallback((next: GameSettings) => {
+    nepaliAudio.unlock();
+    setSettings(next);
   }, []);
 
   const commitDailyStreakVisit = useCallback(() => {
@@ -675,7 +679,8 @@ export default function App() {
     setActivePayingCustomerId(null);
     setChangeGivenNotes([]);
     setGallaCounts({ ...INITIAL_GALLA_COUNTS });
-    spawnTimerRef.current = 0.6;
+    spawnTimerRef.current = 1.0;
+    waveRemainingRef.current = 0;
     warnedCustomerIdsRef.current.clear();
     prevCustomerPhaseRef.current.clear();
     lostProcessedIdsRef.current.clear();
@@ -683,9 +688,6 @@ export default function App() {
 
   const startNewCareer = useCallback(() => {
     nepaliAudio.unlock();
-    if (isMobileViewport()) {
-      void enterFullscreen(true);
-    }
     commitDailyStreakVisit();
     prevLevelRef.current = 1;
     setMoney(INITIAL_SAVE.money);
@@ -700,34 +702,23 @@ export default function App() {
     setDailyMission(getDailyMissionForDay(1, 1, [...INITIAL_SAVE.unlockedDishes]));
     resetDayBoard(2);
     setBazaarOpen(false);
+    setMusicEnabled(false);
+    nepaliAudio.stopFolkMusic();
     setGameState('PLAYING');
     nepaliAudio.playShopUpgrade();
-    nepaliAudio.speakNepali(
-      'Kaji Dai',
-      'जोजोलपा! नेवारी खाजा घर खुल्यो है!',
-      'Jojolapa! Newari Khaja Ghar khulyo hai!',
-      { priority: true }
-    );
   }, [commitDailyStreakVisit, resetDayBoard]);
 
   const continueCareer = useCallback(() => {
     nepaliAudio.unlock();
-    if (isMobileViewport()) {
-      void enterFullscreen(true);
-    }
     commitDailyStreakVisit();
     setWeather(getStartingWeatherForDay(day));
     setDailyMission(getDailyMissionForDay(day, bonuses.tier.level, unlockedDishes));
     resetDayBoard(bonuses.burnerCount);
     setBazaarOpen(false);
+    setMusicEnabled(false);
+    nepaliAudio.stopFolkMusic();
     setGameState('PLAYING');
     nepaliAudio.playShopUpgrade();
-    nepaliAudio.speakNepali(
-      'Kaji Dai',
-      'जोजोलपा! आज पनि मिठो खाजा बेचौँ!',
-      'Jojolapa! Aaja pani mitho khaja bechau!',
-      { priority: true }
-    );
   }, [
     commitDailyStreakVisit,
     day,
@@ -747,12 +738,6 @@ export default function App() {
     resetDayBoard(bonuses.burnerCount);
     setGameState('PLAYING');
     nepaliAudio.playShopUpgrade();
-    nepaliAudio.speakNepali(
-      'Kaji Dai',
-      'नयाँ दिन सुरु भयो! स्वागतम्!',
-      'Naya din suru bhayo! Swagatam!',
-      { priority: true }
-    );
   }, [
     commitDailyStreakVisit,
     day,
@@ -762,7 +747,7 @@ export default function App() {
     resetDayBoard,
   ]);
 
-  const spawnCustomer = useCallback(() => {
+  const spawnCustomer = useCallback((): boolean => {
     const {
       customers: currCustomers,
       bonuses: currBonuses,
@@ -774,14 +759,14 @@ export default function App() {
     const weatherDef = getWeatherDefinition(currWeather);
 
     const activeOccupying = currCustomers.filter((c) => c.phase !== 'walking_out');
-    if (activeOccupying.length >= currBonuses.maxCustomers) return;
+    if (activeOccupying.length >= currBonuses.maxCustomers) return false;
 
     const occupiedSlots = new Set(activeOccupying.map((c) => c.slotIndex));
     const freeSlots: number[] = [];
     for (let i = 0; i < currBonuses.maxCustomers; i++) {
       if (!occupiedSlots.has(i)) freeSlots.push(i);
     }
-    if (freeSlots.length === 0) return;
+    if (freeSlots.length === 0) return false;
 
     const slotIndex = freeSlots[Math.floor(Math.random() * freeSlots.length)];
     const eligibleArchetypes = CUSTOMER_ARCHETYPES.filter(
@@ -790,12 +775,16 @@ export default function App() {
     const archetype =
       eligibleArchetypes[Math.floor(Math.random() * eligibleArchetypes.length)];
 
-    const maxItems = Math.min(currBonuses.tier.maxOrderItems, currDay >= 2 ? 3 : 2);
+    const level = currBonuses.tier.level;
+    const maxItems =
+      level === 1 && currDay === 1
+        ? 1
+        : Math.min(currBonuses.tier.maxOrderItems, currDay >= 2 ? 3 : 2);
     const minItems = Math.min(maxItems, archetype.minOrderItems ?? 1);
     let orderCount =
-      maxItems >= 3 && Math.random() < 0.28
+      maxItems >= 3 && Math.random() < Math.min(0.42, 0.16 + Math.max(0, level - 3) * 0.08)
         ? 3
-        : maxItems >= 2 && Math.random() < 0.48
+        : maxItems >= 2 && Math.random() < (level === 1 ? 0.25 : 0.45)
         ? 2
         : 1;
     orderCount = Math.max(minItems, orderCount);
@@ -849,6 +838,7 @@ export default function App() {
     if (arrivalSpeech) {
       nepaliAudio.prewarmNepali(newCustomer.name, arrivalSpeech.nepali);
     }
+    return true;
   }, []);
 
   // Move finished dishes (st.ready === true) onto readyTray safely outside React's state updater
@@ -999,18 +989,35 @@ export default function App() {
         }
       }
 
-      // 2. Spawn customers (combo reputation buzz & active weather adjust traffic)
-      if (nextTimeLeft > 6) {
-        const weatherDef = getWeatherDefinition(stateRef.current.weather);
-        spawnTimerRef.current -=
-          dt *
-          currBonuses.trafficMultiplier *
-          stateRef.current.comboBoost.trafficBonusMultiplier *
-          weatherDef.trafficMultiplier;
-        if (spawnTimerRef.current <= 0) {
-          spawnCustomer();
-          const baseInterval = Math.max(3.4, 6.4 - stateRef.current.day * 0.2);
-          spawnTimerRef.current = baseInterval + Math.random() * 2.0;
+      // 2. Strict level-based wave customer spawning:
+      // Lv 1: 1 customer -> waits until served & paid -> next 1
+      // Lv 2: 2 customers -> waits until all 2 served & paid -> next 2
+      // Lv 3..10: 3..10 customers per wave -> waits until full wave finishes -> next wave
+      const activeOccupyingCount = currCustomers.filter((c) => c.phase !== 'walking_out').length;
+      if (nextTimeLeft <= 6) {
+        waveRemainingRef.current = 0;
+      } else if (waveRemainingRef.current === 0 && activeOccupyingCount === 0) {
+        if (nextTimeLeft > 12) {
+          spawnTimerRef.current -= dt;
+          if (spawnTimerRef.current <= 0) {
+            waveRemainingRef.current = Math.min(10, Math.max(1, currBonuses.tier.level));
+            spawnTimerRef.current = 0;
+          }
+        }
+      }
+
+      if (nextTimeLeft > 6 && waveRemainingRef.current > 0) {
+        if (activeOccupyingCount < currBonuses.maxCustomers) {
+          spawnTimerRef.current -= dt;
+          if (spawnTimerRef.current <= 0) {
+            const spawned = spawnCustomer();
+            if (spawned) {
+              waveRemainingRef.current = Math.max(0, waveRemainingRef.current - 1);
+              spawnTimerRef.current = waveRemainingRef.current > 0 ? 0.65 : 1.0;
+            } else {
+              spawnTimerRef.current = 0.4;
+            }
+          }
         }
       }
 
@@ -1054,7 +1061,15 @@ export default function App() {
             }
           } else if (c.phase === 'walking_out') {
             const nextApproach = Math.max(0, c.approach - dt * 0.8);
-            const exitDir = c.slotIndex <= 1 ? -0.38 : 0.38;
+            const isLeftSide =
+              currBonuses.maxCustomers === 1
+                ? true
+                : currBonuses.maxCustomers === 2
+                  ? c.slotIndex === 0
+                  : currBonuses.maxCustomers === 3
+                    ? c.slotIndex <= 1
+                    : c.slotIndex <= 1;
+            const exitDir = isLeftSide ? -0.38 : 0.38;
             const nextWalkX = c.walkX + exitDir * dt;
             if (nextWalkX > -1.35 && nextWalkX < 1.35) {
               nextList.push({
@@ -1067,10 +1082,30 @@ export default function App() {
           } else {
             const nextPatience = c.patienceLeft - dt;
             if (nextPatience <= 0) {
+              const startWalkX =
+                currBonuses.maxCustomers === 1
+                  ? 0
+                  : currBonuses.maxCustomers === 2
+                    ? c.slotIndex === 0
+                      ? -0.18
+                      : 0.18
+                    : currBonuses.maxCustomers === 3
+                      ? c.slotIndex === 0
+                        ? -0.28
+                        : c.slotIndex === 1
+                          ? 0
+                          : 0.28
+                      : c.slotIndex === 0
+                        ? -0.33
+                        : c.slotIndex === 1
+                          ? -0.11
+                          : c.slotIndex === 2
+                            ? 0.11
+                            : 0.33;
               nextList.push({
                 ...c,
                 phase: 'walking_out',
-                walkX: c.slotIndex === 0 ? -0.25 : c.slotIndex === 1 ? 0 : 0.25,
+                walkX: startWalkX,
                 approach: 0.9,
               });
             } else {
@@ -1121,6 +1156,11 @@ export default function App() {
       if (dishDef.needsHeat && !stateRef.current.panOnStove) {
         stateRef.current.panOnStove = true;
         setPanOnStove(true);
+        if (settings.autoLightStove) {
+          stateRef.current.flameOn = true;
+          setFlameOn(true);
+        }
+      } else if (dishDef.needsHeat && settings.autoLightStove && !stateRef.current.flameOn) {
         stateRef.current.flameOn = true;
         setFlameOn(true);
       }
@@ -1170,7 +1210,14 @@ export default function App() {
         )
       );
     },
-    [gameState, bazaarOpen, unlockedDishes, selectedStationIndex, isHeatStationSlot]
+    [
+      gameState,
+      bazaarOpen,
+      unlockedDishes,
+      selectedStationIndex,
+      isHeatStationSlot,
+      settings.autoLightStove,
+    ]
   );
 
   const handleAddIngredient = useCallback(
@@ -1868,7 +1915,26 @@ export default function App() {
           ? {
               ...c,
               phase: 'walking_out',
-              walkX: c.slotIndex === 0 ? -0.28 : c.slotIndex === 1 ? 0 : 0.28,
+              walkX:
+                bonuses.maxCustomers === 1
+                  ? 0
+                  : bonuses.maxCustomers === 2
+                    ? c.slotIndex === 0
+                      ? -0.18
+                      : 0.18
+                    : bonuses.maxCustomers === 3
+                      ? c.slotIndex === 0
+                        ? -0.28
+                        : c.slotIndex === 1
+                          ? 0
+                          : 0.28
+                      : c.slotIndex === 0
+                        ? -0.33
+                        : c.slotIndex === 1
+                          ? -0.11
+                          : c.slotIndex === 2
+                            ? 0.11
+                            : 0.33,
               approach: 1,
             }
           : c
@@ -1995,7 +2061,7 @@ export default function App() {
     [money, ownedEquipment]
   );
 
-  const handleResetProgress = useCallback(() => {
+  const resetSavedData = useCallback(() => {
     const freshStreak: DailyStreakState = {
       streakCount: 0,
       lastPlayedDate: null,
@@ -2010,8 +2076,20 @@ export default function App() {
       // ignore
     }
     saveStoredStreak(freshStreak);
+    setHasSavedGame(false);
+    setMoney(INITIAL_SAVE.money);
+    setDay(1);
+    setXp(0);
+    setUnlockedDishes([...INITIAL_SAVE.unlockedDishes]);
+    setOwnedDecor([]);
+    setOwnedEquipment([]);
+    setTotalServed(0);
+  }, []);
+
+  const handleResetProgress = useCallback(() => {
+    resetSavedData();
     startNewCareer();
-  }, [startNewCareer]);
+  }, [resetSavedData, startNewCareer]);
 
   // Keyboard shortcuts (F flame, B shop, M mute, Esc pause)
   useEffect(() => {
@@ -2093,28 +2171,29 @@ export default function App() {
     nepaliAudio.playShopUpgrade();
     nepaliAudio.speakNepali(
       'Kaji Dai',
-      'स्याबास साहुजी! आजको मिसन पूरा भयो!',
-      'Syabas Sahuji! Aaja ko mission pura bhayo!'
+      `स्याबास ${displayOwnerName}! आजको मिसन पूरा भयो!`,
+      `Syabas ${displayOwnerName}! Aaja ko mission pura bhayo!`
     );
-  }, [gameState, missionCompleted, missionClaimed, dailyMission]);
-
-  if (gameState === 'TITLE_MENU') {
-    return (
-      <TitleScreen
-        hasSavedGame={Boolean(existingSave)}
-        muted={muted}
-        onToggleMute={toggleMute}
-        onStartNew={startNewCareer}
-        onContinue={continueCareer}
-      />
-    );
-  }
+  }, [gameState, missionCompleted, missionClaimed, dailyMission, displayOwnerName]);
 
   const dayTarget = getDayTargetSales(day, bonuses.tier.level);
 
   return (
     <div className="game-auto-landscape fixed inset-0 w-screen h-dvh overflow-hidden bg-[#140e0b] text-[#fbf6ee] touch-none">
-      <Khaja3DViewport
+      {gameState === 'TITLE_MENU' ? (
+        <TitleScreen
+          hasSavedGame={hasSavedGame}
+          muted={muted}
+          settings={settings}
+          onToggleMute={toggleMute}
+          onUpdateSettings={handleUpdateSettings}
+          onResetProgress={resetSavedData}
+          onStartNew={startNewCareer}
+          onContinue={continueCareer}
+        />
+      ) : (
+        <>
+          <Khaja3DViewport
         flameOn={flameOn}
         panOnStove={panOnStove}
         radioOn={musicEnabled && !muted}
@@ -2134,6 +2213,7 @@ export default function App() {
         activePayingCustomerId={activePayingCustomerId}
         gallaCounts={gallaCounts}
         changeGivenNotes={changeGivenNotes}
+        showGuideArrow={settings.showGuideArrow}
         onTick={handleTick}
         on3DAction={handle3DAction}
         onStartDishOnStation={handleStartDishOnStation}
@@ -2371,6 +2451,8 @@ export default function App() {
           nextTargetXp={bonuses.levelProgress.nextTargetXp}
           nextLevelTitle={bonuses.levelProgress.nextTier?.nepaliTitle ?? null}
           totalMoney={money}
+          shopName={displayShopName}
+          ownerName={displayOwnerName}
           onOpenBazaar={() => setBazaarOpen(true)}
           onNextDay={startNextDay}
         />
@@ -2381,6 +2463,8 @@ export default function App() {
           streakCount={streakReward.streakCount}
           streakMultiplier={streakReward.revenueMultiplier}
           streakBonusPct={streakReward.bonusPct}
+          shopName={displayShopName}
+          ownerName={displayOwnerName}
           onResume={() => setGameState('PLAYING')}
           onOpenBazaar={() => setBazaarOpen(true)}
           onExitToTitle={() => {
@@ -2413,6 +2497,8 @@ export default function App() {
       )}
 
       <OfflineIndicator />
+        </>
+      )}
     </div>
   );
 }

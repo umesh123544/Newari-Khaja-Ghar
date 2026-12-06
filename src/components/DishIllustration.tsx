@@ -154,5 +154,133 @@ export function DishIllustration({ dishId, className = 'w-14 h-14' }: DishIllust
           <circle cx="25" cy="22" r="2.8" fill="#EA580C" />
         </svg>
       );
+
+    case 'bhutan':
+      return (
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+          <ellipse cx="32" cy="37" rx="25" ry="16" fill="#E7E5E4" stroke="#78716C" strokeWidth="2" />
+          <ellipse cx="32" cy="36" rx="20" ry="12" fill="#FEF3C7" />
+          {/* Pan-seared dark spiced Bhutan pieces */}
+          <circle cx="24" cy="34" r="5" fill="#7F1D1D" stroke="#450A0A" strokeWidth="1.2" />
+          <circle cx="34" cy="31" r="5.2" fill="#991B1B" stroke="#450A0A" strokeWidth="1.2" />
+          <circle cx="40" cy="37" r="4.8" fill="#78350F" stroke="#451A03" strokeWidth="1.2" />
+          <circle cx="29" cy="40" r="4.6" fill="#9A3412" stroke="#450A0A" strokeWidth="1.2" />
+          {/* Onion rings & chili */}
+          <circle cx="29" cy="34" r="3" fill="none" stroke="#FDE68A" strokeWidth="1.5" />
+          <path d="M37 31 L42 29 M21 39 L26 42" stroke="#16A34A" strokeWidth="2" strokeLinecap="round" />
+          <circle cx="35" cy="39" r="2" fill="#DC2626" />
+        </svg>
+      );
+
+    case 'kwati':
+      return (
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+          {/* Deep terracotta soup bowl */}
+          <path d="M11 29 C11 48, 22 53, 32 53 C42 53, 53 48, 53 29 Z" fill="#7C2D12" stroke="#431407" strokeWidth="2" />
+          <ellipse cx="32" cy="29" rx="21" ry="8.5" fill="#9A3412" stroke="#431407" strokeWidth="1.8" />
+          <ellipse cx="32" cy="29" rx="18" ry="6.5" fill="#B45309" />
+          {/* Nine mixed sprouted beans */}
+          <circle cx="24" cy="29" r="2.6" fill="#FEF3C7" />
+          <circle cx="31" cy="27" r="2.5" fill="#451A03" />
+          <circle cx="39" cy="30" r="2.7" fill="#65A30D" />
+          <circle cx="28" cy="32" r="2.4" fill="#991B1B" />
+          <circle cx="35" cy="32" r="2.3" fill="#FDE047" />
+          <path d="M26 26 L30 24 M36 26 L40 27" stroke="#22C55E" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+      );
+
+    case 'kachela':
+      return (
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+          <ellipse cx="32" cy="37" rx="25" ry="17" fill="#4D7C0F" stroke="#2D4A08" strokeWidth="2" />
+          <ellipse cx="32" cy="36" rx="21" ry="13" fill="#65A30D" />
+          <ellipse cx="22" cy="36" rx="10" ry="7.5" fill="#F5E6C8" stroke="#D4BA8A" strokeWidth="1.2" />
+          {/* Crimson marinated Kachela mound */}
+          <circle cx="38" cy="35" r="8.5" fill="#B91C1C" stroke="#7F1D1D" strokeWidth="1.4" />
+          <circle cx="36" cy="33" r="2.2" fill="#FEF9C3" />
+          <circle cx="41" cy="37" r="2" fill="#16A34A" />
+          <path d="M34 38 L42 32" stroke="#FCA5A5" strokeWidth="1.5" strokeLinecap="round" />
+        </svg>
+      );
+
+    case 'sel_roti':
+      return (
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+          <ellipse cx="32" cy="37" rx="25" ry="16" fill="#D97706" stroke="#78350F" strokeWidth="2" />
+          <ellipse cx="32" cy="36" rx="21" ry="13" fill="#FDE68A" />
+          {/* Crispy golden Sel Roti ring */}
+          <ellipse cx="29" cy="35" rx="13" ry="9" fill="none" stroke="#B45309" strokeWidth="6.5" />
+          <ellipse cx="29" cy="35" rx="13" ry="9" fill="none" stroke="#F59E0B" strokeWidth="3.5" />
+          {/* Achar cup on side */}
+          <circle cx="44" cy="38" r="6" fill="#7C2D12" stroke="#431407" strokeWidth="1.4" />
+          <circle cx="44" cy="38" r="4" fill="#EA580C" />
+        </svg>
+      );
+
+    case 'chyang_baji':
+      return (
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+          <ellipse cx="32" cy="37" rx="24" ry="16" fill="#E7E5E4" stroke="#78716C" strokeWidth="2" />
+          {/* Creamy curd base */}
+          <ellipse cx="32" cy="35" rx="18" ry="11" fill="#FFFBEB" stroke="#FDE68A" strokeWidth="1.4" />
+          {/* Chiura flakes mound */}
+          <ellipse cx="25" cy="35" rx="9" ry="6" fill="#F5E6C8" stroke="#D4BA8A" strokeWidth="1" />
+          {/* Boiled egg halves */}
+          <ellipse cx="39" cy="34" rx="6.5" ry="4.5" fill="#FFFFFF" stroke="#E7E5E4" strokeWidth="1" />
+          <circle cx="39" cy="34" r="2.8" fill="#F59E0B" />
+          <circle cx="31" cy="29" r="1.4" fill="#16A34A" />
+        </svg>
+      );
+
+    case 'sanya_khuna':
+      return (
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+          <ellipse cx="32" cy="37" rx="25" ry="16" fill="#44403C" stroke="#1C1917" strokeWidth="2" />
+          <ellipse cx="32" cy="36" rx="20" ry="12" fill="#9A3412" />
+          {/* Rich tangy roasted pieces */}
+          <circle cx="25" cy="35" r="4.5" fill="#FDE047" stroke="#CA8A04" strokeWidth="1.1" />
+          <circle cx="35" cy="33" r="5" fill="#7F1D1D" stroke="#450A0A" strokeWidth="1.1" />
+          <circle cx="40" cy="39" r="4" fill="#EA580C" />
+          <circle cx="29" cy="40" r="3.5" fill="#FEF08A" />
+          <path d="M24 30 L29 31 M36 29 L41 31" stroke="#84CC16" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+      );
+
+    case 'khaja_platter':
+      return (
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+          <ellipse cx="32" cy="36" rx="26" ry="17" fill="#4D7C0F" stroke="#2D4A08" strokeWidth="2" />
+          <ellipse cx="32" cy="35" rx="22" ry="14" fill="#65A30D" />
+          {/* Chiura */}
+          <ellipse cx="22" cy="35" rx="9" ry="7" fill="#F5E6C8" stroke="#D4BA8A" strokeWidth="1" />
+          {/* Golden Bara */}
+          <circle cx="36" cy="39" r="6.5" fill="#D97706" stroke="#78350F" strokeWidth="1.3" />
+          {/* Juju Dhau kataro */}
+          <circle cx="40" cy="27" r="6.5" fill="#C2410C" stroke="#7C2D12" strokeWidth="1.4" />
+          <circle cx="40" cy="27" r="4.5" fill="#FFFBEB" />
+        </svg>
+      );
+
+    case 'bhoj_thali':
+      return (
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+          {/* Grand Royal Brass Feast Thali */}
+          <circle cx="32" cy="33" r="26" fill="#B45309" stroke="#78350F" strokeWidth="2.2" />
+          <circle cx="32" cy="33" r="22.5" fill="#FDE68A" />
+          {/* Center royal Chiura */}
+          <circle cx="32" cy="34" r="8" fill="#FFFBEB" stroke="#D6C4A0" strokeWidth="1.2" />
+          {/* Choila */}
+          <circle cx="32" cy="19" r="5" fill="#991B1B" />
+          {/* Aalu Tama bowl */}
+          <circle cx="45" cy="31" r="5.5" fill="#EA580C" stroke="#7C2D12" strokeWidth="1.2" />
+          {/* Juju Dhau cup */}
+          <circle cx="42" cy="45" r="5" fill="#C2410C" stroke="#7C2D12" strokeWidth="1.2" />
+          <circle cx="42" cy="45" r="3.4" fill="#FFFBEB" />
+          {/* Greens & achar */}
+          <circle cx="21" cy="44" r="4.5" fill="#15803D" />
+          <circle cx="19" cy="29" r="4.5" fill="#D97706" />
+          <circle cx="24" cy="20" r="2.8" fill="#F59E0B" />
+        </svg>
+      );
   }
 }

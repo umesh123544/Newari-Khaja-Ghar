@@ -13,6 +13,7 @@ import {
 import type { RupeeDenomination } from '../components/NepaliNote';
 import {
   createBanknoteMesh,
+  createBloomingFlowerBed,
   createCustomerMesh,
   createDishMesh,
   createDustbin,
@@ -22,6 +23,7 @@ import {
   createKhataBook,
   createMarigoldGarlandMesh,
   createQRStandee,
+  createRealisticTree,
   createSculptedDesignedPlate,
   createServingTray,
   createStoveAndTawa,
@@ -38,6 +40,8 @@ import { nepaliAudio } from '../audio/nepaliAudio';
 import {
   makeBrickWallTexture,
   makeCalendarTexture,
+  makeFoodBumpTexture,
+  makeFoodTexture,
   makeMenuBoardTexture,
   makeNewariWindowTexture,
   makePatienceEmojiTexture,
@@ -178,8 +182,10 @@ export class NewariKhaja3DEngine {
   private ingredientProps = new Map<IngredientId, THREE.Group>();
   private steamPuffs: THREE.Mesh[] = [];
 
-  // Decor groups
+  // Decor groups & outdoor foliage
   private decorGroups: Partial<Record<DecorId, THREE.Group>> = {};
+  private foliageSwayItems: { obj: THREE.Object3D; phase: number; amp: number }[] = [];
+  private panFoodTextures = new Map<string, THREE.CanvasTexture>();
   private dogRig!: DogRig;
   private dogState = {
     x: -0.65,
@@ -837,6 +843,66 @@ export class NewariKhaja3DEngine {
       const wire = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.012, 4, false), wireMat);
       this.scene.add(wire);
     });
+
+    // 10. Realistic 3D Trees & Blooming Flower Beds flanking left & right sides of the Khaja Ghar
+    const treeSpecs: {
+      x: number;
+      y: number;
+      z: number;
+      scale: number;
+      variant: 'peepal' | 'blossom';
+      withPlanter: boolean;
+      rotY: number;
+    }[] = [
+      { x: -3.72, y: 0, z: -0.35, scale: 0.92, variant: 'peepal', withPlanter: true, rotY: 0.4 },
+      { x: 3.72, y: 0, z: -0.35, scale: 0.94, variant: 'blossom', withPlanter: true, rotY: 2.1 },
+      { x: -4.45, y: -0.09, z: 1.55, scale: 1.15, variant: 'blossom', withPlanter: false, rotY: 1.2 },
+      { x: 4.45, y: -0.09, z: 1.55, scale: 1.12, variant: 'peepal', withPlanter: false, rotY: 3.6 },
+      { x: -5.65, y: 0.11, z: -6.35, scale: 1.05, variant: 'peepal', withPlanter: true, rotY: 0.9 },
+      { x: 5.65, y: 0.11, z: -6.35, scale: 1.08, variant: 'blossom', withPlanter: true, rotY: 2.8 },
+    ];
+
+    treeSpecs.forEach((spec, idx) => {
+      const { group: treeGroup, canopyGroup } = createRealisticTree(
+        spec.variant,
+        spec.withPlanter,
+        this.maxAniso
+      );
+      treeGroup.position.set(spec.x, spec.y, spec.z);
+      treeGroup.rotation.y = spec.rotY;
+      treeGroup.scale.setScalar(spec.scale);
+      this.enableShadows(treeGroup);
+      this.scene.add(treeGroup);
+      this.foliageSwayItems.push({ obj: canopyGroup, phase: idx * 1.15, amp: 0.022 });
+    });
+
+    const flowerSpecs: {
+      x: number;
+      y: number;
+      z: number;
+      rotY: number;
+      scale: number;
+      style: 'marigold' | 'mixed';
+    }[] = [
+      { x: -3.05, y: 0, z: 0.12, rotY: 0.18, scale: 1.05, style: 'marigold' },
+      { x: 3.05, y: 0, z: 0.12, rotY: -0.18, scale: 1.05, style: 'marigold' },
+      { x: -3.26, y: 0, z: 1.02, rotY: 0.55, scale: 1.0, style: 'mixed' },
+      { x: 3.26, y: 0, z: 1.02, rotY: -0.55, scale: 1.0, style: 'mixed' },
+      { x: -2.75, y: 0, z: -1.16, rotY: 0.08, scale: 0.96, style: 'mixed' },
+      { x: 2.75, y: 0, z: -1.16, rotY: -0.08, scale: 0.96, style: 'marigold' },
+    ];
+
+    flowerSpecs.forEach((spec, idx) => {
+      const { group: flowerBed, flowerTops } = createBloomingFlowerBed(spec.style, this.maxAniso);
+      flowerBed.position.set(spec.x, spec.y, spec.z);
+      flowerBed.rotation.y = spec.rotY;
+      flowerBed.scale.setScalar(spec.scale);
+      this.enableShadows(flowerBed);
+      this.scene.add(flowerBed);
+      flowerTops.forEach((top, j) => {
+        this.foliageSwayItems.push({ obj: top, phase: idx * 0.9 + j * 0.6, amp: 0.045 });
+      });
+    });
   }
 
   private buildWorkbenchProps() {
@@ -1386,7 +1452,13 @@ export class NewariKhaja3DEngine {
     }
 
     const slotWorldX =
-      data.maxCustomers === 4 ? [-1.50, -0.50, 0.50, 1.50] : [-1.28, 0.0, 1.28];
+      data.maxCustomers >= 4
+        ? [-1.50, -0.50, 0.50, 1.50]
+        : data.maxCustomers === 3
+          ? [-1.28, 0.0, 1.28]
+          : data.maxCustomers === 2
+            ? [-0.72, 0.72]
+            : [0.0];
 
     for (const c of data.customers) {
       let entry = this.customerRigs.get(c.instanceId);
@@ -1460,7 +1532,7 @@ export class NewariKhaja3DEngine {
       if (c.phase === 'walking_in') {
         entry.rig.group.rotation.y = Math.atan2(targetX - roadX, 2.05) * (1 - c.approach);
       } else if (c.phase === 'walking_out') {
-        entry.rig.group.rotation.y = c.slotIndex <= 1 ? -Math.PI / 2 : Math.PI / 2;
+        entry.rig.group.rotation.y = targetX <= 0 ? -Math.PI / 2 : Math.PI / 2;
       } else {
         entry.rig.group.rotation.y = 0;
       }
@@ -1539,6 +1611,23 @@ export class NewariKhaja3DEngine {
     return 'angry';
   }
 
+  private getPanFoodTex(key: string): THREE.CanvasTexture {
+    let tex = this.panFoodTextures.get(key);
+    if (!tex) {
+      if (key === 'bump_bara') tex = makeFoodBumpTexture('bara', this.maxAniso);
+      else if (key === 'bump_choila') tex = makeFoodBumpTexture('choila', this.maxAniso);
+      else if (key === 'bump_chiura') tex = makeFoodBumpTexture('chiura', this.maxAniso);
+      else if (key === 'choila') tex = makeFoodTexture('choila', this.maxAniso);
+      else if (key === 'bara') tex = makeFoodTexture('bara', this.maxAniso);
+      else if (key === 'chatamari') tex = makeFoodTexture('chatamari', this.maxAniso);
+      else if (key === 'aalu_tama') tex = makeFoodTexture('aalu_tama', this.maxAniso);
+      else if (key === 'dhau') tex = makeFoodTexture('dhau', this.maxAniso);
+      else tex = makeFoodTexture('chiura', this.maxAniso);
+      this.panFoodTextures.set(key, tex);
+    }
+    return tex;
+  }
+
   private syncPanContents(
     contentsGroup: THREE.Group,
     dishId: DishId | null,
@@ -1561,39 +1650,63 @@ export class NewariKhaja3DEngine {
 
       if (ingId === 'egg') {
         const white = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.064, 0.068, 0.009, 14),
-          new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35 })
+          new THREE.CylinderGeometry(0.064, 0.068, 0.009, 16),
+          new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.22, clearcoat: 0.55 })
         );
         white.position.y = 0.022;
         contentsGroup.add(white);
         const yolk = new THREE.Mesh(
-          new THREE.SphereGeometry(0.024, 10, 8),
-          new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.2 })
+          new THREE.SphereGeometry(0.024, 12, 10),
+          new THREE.MeshPhysicalMaterial({ color: 0xf59e0b, roughness: 0.12, clearcoat: 0.95 })
         );
         yolk.scale.set(1, 0.65, 1);
         yolk.position.y = 0.03;
         contentsGroup.add(yolk);
-      } else if (ingId === 'lentil_batter') {
-        const baraDisc = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.115, 0.118, 0.015, 20),
-          new THREE.MeshStandardMaterial({ color, roughness: 0.65 })
+      } else if (ingId === 'lentil_batter' || ingId === 'rice_batter') {
+        const isLentil = ingId === 'lentil_batter';
+        const disc = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.112, 0.116, 0.015, 22),
+          new THREE.MeshPhysicalMaterial({
+            map: this.getPanFoodTex(isLentil ? 'bara' : 'chatamari'),
+            bumpMap: this.getPanFoodTex('bump_bara'),
+            bumpScale: 0.003,
+            roughness: 0.45,
+            clearcoat: 0.25,
+          })
         );
-        baraDisc.position.y = 0.012;
-        contentsGroup.add(baraDisc);
+        disc.position.y = 0.012;
+        contentsGroup.add(disc);
       } else if (ingId === 'choila_meat' || ingId === 'aalu_tama_mix') {
-        for (let k = 0; k < 4; k++) {
-          const piece = new THREE.Mesh(
-            new THREE.DodecahedronGeometry(0.024),
-            new THREE.MeshStandardMaterial({ color, roughness: 0.65 })
-          );
-          const a = (k * Math.PI) / 2 + idx * 0.4;
+        const meatMat = new THREE.MeshPhysicalMaterial({
+          map: this.getPanFoodTex(ingId === 'choila_meat' ? 'choila' : 'aalu_tama'),
+          bumpMap: this.getPanFoodTex('bump_choila'),
+          bumpScale: 0.003,
+          roughness: 0.32,
+          clearcoat: 0.6,
+        });
+        for (let k = 0; k < 5; k++) {
+          const piece = new THREE.Mesh(new THREE.DodecahedronGeometry(0.022, 1), meatMat);
+          piece.scale.set(1.2, 0.72, 0.92);
+          const a = (k * Math.PI * 2) / 5 + idx * 0.4;
           piece.position.set(Math.cos(a) * 0.045, 0.018 + idx * 0.01, Math.sin(a) * 0.045);
           contentsGroup.add(piece);
         }
+      } else if (ingId === 'chiura') {
+        const chiura = new THREE.Mesh(
+          new THREE.SphereGeometry(0.072, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.45),
+          new THREE.MeshStandardMaterial({
+            map: this.getPanFoodTex('chiura'),
+            bumpMap: this.getPanFoodTex('bump_chiura'),
+            bumpScale: 0.0035,
+            roughness: 0.84,
+          })
+        );
+        chiura.position.y = 0.008 + idx * 0.01;
+        contentsGroup.add(chiura);
       } else {
         const mesh = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.115 - idx * 0.012, 0.115 - idx * 0.012, 0.016, 16),
-          new THREE.MeshStandardMaterial({ color, roughness: 0.58 })
+          new THREE.CylinderGeometry(0.115 - idx * 0.012, 0.115 - idx * 0.012, 0.016, 18),
+          new THREE.MeshPhysicalMaterial({ color, roughness: 0.42, clearcoat: 0.35 })
         );
         mesh.position.y = 0.008 + idx * 0.012;
         contentsGroup.add(mesh);
@@ -2021,6 +2134,16 @@ export class NewariKhaja3DEngine {
       // Smoothly update dynamic weather lighting, clouds & rain particles
       this.updateWeatherSystem(dt);
 
+      // Gentle breeze sway for tree canopies and blooming flowers around the shop
+      const windBoost = 1 + this.rainIntensity * 0.9 + this.cloudIntensity * 0.35;
+      for (let i = 0; i < this.foliageSwayItems.length; i++) {
+        const item = this.foliageSwayItems[i];
+        item.obj.rotation.z =
+          Math.sin(this.elapsed * 1.45 + item.phase) * item.amp * windBoost;
+        item.obj.rotation.x =
+          Math.cos(this.elapsed * 1.15 + item.phase * 1.3) * item.amp * 0.65 * windBoost;
+      }
+
       this.renderer.render(this.scene, this.camera);
 
       // Project 3D anchors to screen coordinates for crisp DOM labels & speech bubbles
@@ -2443,6 +2566,8 @@ export class NewariKhaja3DEngine {
     }
     this.patienceTextures.forEach((t) => t.dispose());
     this.patienceTextures.clear();
+    this.panFoodTextures.forEach((t) => t.dispose());
+    this.panFoodTextures.clear();
     this.menuBoardTex?.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {

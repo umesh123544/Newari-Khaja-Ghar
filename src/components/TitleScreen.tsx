@@ -1,12 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { Maximize2, Minimize2, Play, Volume2, VolumeX } from 'lucide-react';
+import { Maximize2, Minimize2, Play, Settings, Volume2, VolumeX } from 'lucide-react';
 import { TitleDiorama3D } from '../three/TitleDiorama3D';
 import { isFullscreenSupported, isInFullscreen, toggleFullscreen } from '../utils/fullscreen';
+import { DEFAULT_GAME_SETTINGS, type GameSettings } from '../game/settings';
+import { SettingsModal } from './SettingsModal';
 
 interface TitleScreenProps {
   hasSavedGame: boolean;
   muted: boolean;
+  settings: GameSettings;
   onToggleMute: () => void;
+  onUpdateSettings: (next: GameSettings) => void;
+  onResetProgress: () => void;
   onStartNew: () => void;
   onContinue: () => void;
 }
@@ -14,14 +19,21 @@ interface TitleScreenProps {
 export function TitleScreen({
   hasSavedGame,
   muted,
+  settings,
   onToggleMute,
+  onUpdateSettings,
+  onResetProgress,
   onStartNew,
   onContinue,
 }: TitleScreenProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const titleTiltRef = useRef<HTMLDivElement | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(() => isInFullscreen());
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const canFullscreen = isFullscreenSupported();
+
+  const displayShopName = settings.shopName.trim() || DEFAULT_GAME_SETTINGS.shopName;
+  const displayOwnerName = settings.ownerName.trim() || DEFAULT_GAME_SETTINGS.ownerName;
 
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(isInFullscreen());
@@ -71,6 +83,12 @@ export function TitleScreen({
 
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
+      if (settingsOpen) {
+        if (e.key === 'Escape') {
+          setSettingsOpen(false);
+        }
+        return;
+      }
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         if (hasSavedGame) {
@@ -82,10 +100,10 @@ export function TitleScreen({
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [hasSavedGame, onContinue, onStartNew]);
+  }, [hasSavedGame, onContinue, onStartNew, settingsOpen]);
 
   return (
-    <div className="title-auto-landscape fixed inset-0 w-screen h-dvh overflow-hidden bg-[#1b110c] text-[#fbf6ee] select-none touch-none">
+    <div className="relative w-full h-full overflow-hidden bg-[#1b110c] text-[#fbf6ee] select-none touch-none">
       {/* Live interactive 3D Three.js Newari Khaja Ghar diorama */}
       <div
         ref={mountRef}
@@ -103,7 +121,7 @@ export function TitleScreen({
         aria-hidden="true"
       />
 
-      {/* Minimal Title Overlay: Only Newari Khaja Ghar, Kathmandu Galli, and Play */}
+      {/* Minimal Title Overlay: Custom Shop Name, Sahuji, Play & Settings */}
       <div className="relative z-10 h-full flex flex-col justify-between pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] py-2.5 sm:px-7 sm:py-4 [@media(max-height:480px)]:py-2 pointer-events-none">
         {/* Icon-only audio & fullscreen controls */}
         <div className="flex items-start justify-end gap-2 pointer-events-auto">
@@ -176,20 +194,20 @@ export function TitleScreen({
               <circle cx="154" cy="36" r="2.2" fill="#FBBF24" />
             </svg>
 
-            {/* Multi-layer 3D Extruded Main Title: Newari Khaja Ghar */}
-            <h1 className="relative inline-block font-display text-[clamp(1.85rem,5.4vw,4.15rem)] [@media(max-height:480px)]:text-[clamp(1.55rem,4.5vw,2.65rem)] tracking-tight leading-[1.02]">
+            {/* Multi-layer 3D Extruded Main Title */}
+            <h1 className="relative inline-block font-display text-[clamp(1.75rem,5.1vw,4.05rem)] [@media(max-height:480px)]:text-[clamp(1.45rem,4.3vw,2.55rem)] tracking-tight leading-[1.04] max-w-[92vw] px-2">
               <span className="title-3d-extrude select-none" aria-hidden="true">
-                Newari Khaja Ghar
+                {displayShopName}
               </span>
               <span className="title-3d-gold-face absolute inset-0">
-                Newari Khaja Ghar
+                {displayShopName}
               </span>
             </h1>
 
-            {/* High-contrast dark 3D carved backing behind Kathmandu Galli */}
-            <div className="mt-1.5 sm:mt-2 inline-flex items-center justify-center gap-2 px-3.5 py-1 rounded-lg bg-black/82 border border-amber-500/40 shadow-[inset_0_1px_0_rgba(254,240,138,0.16),0_3px_0_#070301,0_10px_20px_rgba(0,0,0,0.9)] text-[11px] sm:text-sm [@media(max-height:480px)]:text-[10px] font-semibold tracking-[0.12em] text-amber-200 text-emboss-3d">
+            {/* High-contrast dark 3D carved backing behind Kathmandu Galli & Sahuji */}
+            <div className="mt-1.5 sm:mt-2 inline-flex items-center justify-center gap-2 px-3.5 py-1 rounded-lg bg-black/82 border border-amber-500/40 shadow-[inset_0_1px_0_rgba(254,240,138,0.16),0_3px_0_#070301,0_10px_20px_rgba(0,0,0,0.9)] text-[11px] sm:text-sm [@media(max-height:480px)]:text-[10px] font-semibold tracking-[0.08em] text-amber-200 text-emboss-3d">
               <span className="text-amber-400" aria-hidden="true">◆</span>
-              <span>Kathmandu Galli</span>
+              <span>Kathmandu Galli · {displayOwnerName}</span>
               <span className="text-amber-400" aria-hidden="true">◆</span>
             </div>
           </div>
@@ -198,20 +216,44 @@ export function TitleScreen({
         {/* Small breathing space keeping the center 3D platter visible while lifting Play higher */}
         <div className="flex-[0.28] min-h-[0.75rem]" aria-hidden="true" />
 
-        {/* Raised Play button */}
-        <div className="flex flex-col items-center pointer-events-auto">
+        {/* Play & Settings buttons side-by-side */}
+        <div className="flex items-center justify-center gap-2.5 sm:gap-3.5 pointer-events-auto">
           <button
             onClick={hasSavedGame ? onContinue : onStartNew}
-            className="flex items-center gap-2.5 px-9 sm:px-12 py-2.5 sm:py-3.5 [@media(max-height:480px)]:py-2 rounded-xl bg-gradient-to-b from-amber-300 via-amber-500 to-amber-700 hover:from-amber-200 hover:via-amber-400 hover:to-amber-600 text-[#1a0c05] font-display text-lg sm:text-2xl tracking-wide border border-amber-200/80 shadow-[inset_0_2px_0_rgba(255,255,255,0.55),0_6px_0_#78350f,0_16px_30px_rgba(0,0,0,0.82)] active:translate-y-1 active:shadow-[0_2px_0_#78350f] transition-all cursor-pointer whitespace-nowrap shrink-0"
+            className="flex items-center gap-2.5 px-8 sm:px-11 py-2.5 sm:py-3.5 [@media(max-height:480px)]:py-2 rounded-xl bg-gradient-to-b from-amber-300 via-amber-500 to-amber-700 hover:from-amber-200 hover:via-amber-400 hover:to-amber-600 text-[#1a0c05] font-display text-lg sm:text-2xl tracking-wide border border-amber-200/80 shadow-[inset_0_2px_0_rgba(255,255,255,0.55),0_6px_0_#78350f,0_16px_30px_rgba(0,0,0,0.82)] active:translate-y-1 active:shadow-[0_2px_0_#78350f] transition-all cursor-pointer whitespace-nowrap shrink-0"
           >
             <Play className="w-5 h-5 fill-current drop-shadow-[0_1px_0_rgba(255,255,255,0.4)]" />
             <span className="drop-shadow-[0_1px_0_rgba(255,248,220,0.45)]">Play</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            aria-label="सेटिङ · Settings"
+            className="flex items-center gap-2 px-4 sm:px-6 py-2.5 sm:py-3.5 [@media(max-height:480px)]:py-2 rounded-xl bg-gradient-to-b from-[#4c2b18] via-[#341c0f] to-[#1e0f07] hover:from-[#5d351e] hover:via-[#3f2212] hover:to-[#271309] text-amber-100 font-display text-base sm:text-xl tracking-wide border border-amber-500/60 shadow-[inset_0_1.5px_0_rgba(254,240,138,0.28),0_6px_0_#110703,0_16px_30px_rgba(0,0,0,0.82)] active:translate-y-1 active:shadow-[0_2px_0_#110703] transition-all cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Settings className="w-4 h-4 sm:w-5 sm:h-5 text-amber-300" />
+            <span>सेटिङ · Settings</span>
           </button>
         </div>
 
         {/* Lower spacer lifting Play upward away from the bottom edge */}
         <div className="flex-[0.72] min-h-[2rem] sm:min-h-[3.5rem] [@media(max-height:480px)]:min-h-[1.5rem]" aria-hidden="true" />
       </div>
+
+      {settingsOpen && (
+        <SettingsModal
+          settings={settings}
+          hasSavedGame={hasSavedGame}
+          onChange={onUpdateSettings}
+          onResetProgress={() => {
+            onResetProgress();
+            setSettingsOpen(false);
+          }}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
     </div>
   );
 }
+

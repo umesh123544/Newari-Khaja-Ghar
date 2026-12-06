@@ -253,75 +253,323 @@ export function makeFoodTexture(
   maxAniso = 4
 ): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = 512;
+  canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
   const rand = seededRand(kind.length * 91 + 7);
 
   if (kind === 'chiura') {
-    ctx.fillStyle = '#efe3c6';
-    ctx.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 1200; i++) {
+    const base = ctx.createRadialGradient(256, 256, 20, 256, 256, 280);
+    base.addColorStop(0, '#f8eed6');
+    base.addColorStop(1, '#dfc89b');
+    ctx.fillStyle = base;
+    ctx.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 2400; i++) {
       ctx.save();
-      ctx.translate(rand() * 256, rand() * 256);
+      ctx.translate(rand() * 512, rand() * 512);
       ctx.rotate(rand() * Math.PI);
-      ctx.fillStyle = rand() > 0.35 ? '#faf3e1' : '#d6c198';
+      const tone = rand();
+      ctx.fillStyle =
+        tone > 0.62 ? '#fffaf0' : tone > 0.25 ? '#efe2c1' : '#d2b886';
+      const w = 7 + rand() * 6;
+      const h = 2.6 + rand() * 2;
       ctx.beginPath();
-      ctx.ellipse(0, 0, 5 + rand() * 4, 2 + rand() * 1.5, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 0, w, h, 0, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = 'rgba(130, 96, 52, 0.22)';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
       ctx.restore();
     }
   } else if (kind === 'choila') {
-    ctx.fillStyle = '#7f1d1d';
-    ctx.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 600; i++) {
+    const base = ctx.createRadialGradient(256, 256, 20, 256, 256, 280);
+    base.addColorStop(0, '#7c1a13');
+    base.addColorStop(1, '#4c0d09');
+    ctx.fillStyle = base;
+    ctx.fillRect(0, 0, 512, 512);
+    // Marinated meat fiber + char spots + oil sheen + herbs/ginger
+    for (let i = 0; i < 1200; i++) {
       const r = rand();
-      ctx.fillStyle = r < 0.25 ? '#1c0f0a' : r < 0.7 ? '#b91c1c' : r < 0.88 ? '#ea580c' : '#15803d';
+      const x = rand() * 512;
+      const y = rand() * 512;
+      ctx.fillStyle =
+        r < 0.22
+          ? '#1a0a06'
+          : r < 0.62
+            ? '#991b1b'
+            : r < 0.82
+              ? '#c2410c'
+              : r < 0.92
+                ? '#f59e0b'
+                : '#15803d';
       ctx.beginPath();
-      ctx.arc(rand() * 256, rand() * 256, 2 + rand() * 4, 0, Math.PI * 2);
+      if (r >= 0.92) {
+        // Fresh coriander / green chili fleck
+        ctx.ellipse(x, y, 5, 2.2, rand() * Math.PI, 0, Math.PI * 2);
+      } else {
+        ctx.arc(x, y, 2 + rand() * 5.5, 0, Math.PI * 2);
+      }
+      ctx.fill();
+    }
+    // Warm chili oil highlights
+    for (let i = 0; i < 120; i++) {
+      const gx = rand() * 512;
+      const gy = rand() * 512;
+      const g = ctx.createRadialGradient(gx, gy, 0.5, gx, gy, 8);
+      g.addColorStop(0, 'rgba(255, 215, 140, 0.32)');
+      g.addColorStop(1, 'rgba(255, 215, 140, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(gx, gy, 8, 0, Math.PI * 2);
       ctx.fill();
     }
   } else if (kind === 'bara') {
-    ctx.fillStyle = '#b45309';
-    ctx.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 700; i++) {
+    const grad = ctx.createRadialGradient(256, 256, 30, 256, 256, 256);
+    grad.addColorStop(0, '#d98a1f');
+    grad.addColorStop(0.7, '#b45d0e');
+    grad.addColorStop(0.95, '#78350f');
+    grad.addColorStop(1, '#582409');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 512);
+    // Porous lentil batter bubbles, crispy golden blisters & black urad dal flecks
+    for (let i = 0; i < 1500; i++) {
       const r = rand();
-      ctx.fillStyle = r < 0.25 ? '#451a03' : r < 0.7 ? '#d97706' : '#fef3c7';
+      const x = rand() * 512;
+      const y = rand() * 512;
+      ctx.fillStyle =
+        r < 0.18
+          ? 'rgba(52, 20, 4, 0.68)'
+          : r < 0.62
+            ? 'rgba(245, 158, 11, 0.42)'
+            : r < 0.88
+              ? 'rgba(254, 240, 138, 0.35)'
+              : 'rgba(120, 53, 15, 0.55)';
       ctx.beginPath();
-      ctx.arc(rand() * 256, rand() * 256, 1.5 + rand() * 4.5, 0, Math.PI * 2);
+      ctx.arc(x, y, 1.5 + rand() * 5, 0, Math.PI * 2);
       ctx.fill();
     }
   } else if (kind === 'chatamari') {
-    ctx.fillStyle = '#fef3c7';
-    ctx.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 450; i++) {
-      ctx.fillStyle = rand() > 0.3 ? 'rgba(180,83,9,0.22)' : 'rgba(120,53,15,0.35)';
+    const grad = ctx.createRadialGradient(256, 256, 20, 256, 256, 256);
+    grad.addColorStop(0, '#fffbef');
+    grad.addColorStop(0.75, '#fef0c7');
+    grad.addColorStop(0.96, '#d97706');
+    grad.addColorStop(1, '#92400e');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 1100; i++) {
+      ctx.fillStyle =
+        rand() > 0.35 ? 'rgba(180,83,9,0.18)' : 'rgba(120,53,15,0.28)';
       ctx.beginPath();
-      ctx.arc(rand() * 256, rand() * 256, 1.2 + rand() * 2.5, 0, Math.PI * 2);
+      ctx.arc(rand() * 512, rand() * 512, 1.2 + rand() * 3.8, 0, Math.PI * 2);
       ctx.fill();
     }
   } else if (kind === 'aalu_tama') {
-    ctx.fillStyle = '#c2410c';
-    ctx.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 320; i++) {
-      ctx.fillStyle = rand() > 0.4 ? 'rgba(251,191,36,0.45)' : 'rgba(127,29,29,0.35)';
+    const grad = ctx.createRadialGradient(256, 256, 20, 256, 256, 256);
+    grad.addColorStop(0, '#d95314');
+    grad.addColorStop(1, '#9a3412');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 650; i++) {
+      const r = rand();
+      ctx.fillStyle =
+        r > 0.48
+          ? 'rgba(251,191,36,0.48)'
+          : r > 0.18
+            ? 'rgba(127,29,29,0.38)'
+            : 'rgba(22, 163, 74, 0.32)';
       ctx.beginPath();
-      ctx.arc(rand() * 256, rand() * 256, 2 + rand() * 5, 0, Math.PI * 2);
+      ctx.arc(rand() * 512, rand() * 512, 2 + rand() * 6, 0, Math.PI * 2);
       ctx.fill();
     }
-  } else {
-    ctx.fillStyle = '#fffbeb';
-    ctx.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 200; i++) {
-      ctx.fillStyle = 'rgba(217, 119, 6, 0.14)';
+    // Floating glistening mustard-oil rings on hot broth
+    for (let i = 0; i < 45; i++) {
+      const ox = rand() * 512;
+      const oy = rand() * 512;
+      const rad = 5 + rand() * 14;
+      ctx.strokeStyle = 'rgba(254, 240, 138, 0.52)';
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(rand() * 256, rand() * 256, 3 + rand() * 8, 0, Math.PI * 2);
+      ctx.arc(ox, oy, rad, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  } else {
+    // Rich Bhaktapur Juju Dhau with golden cream skin ripples, saffron strands & cardamom
+    const grad = ctx.createRadialGradient(256, 256, 20, 256, 256, 256);
+    grad.addColorStop(0, '#fffdf5');
+    grad.addColorStop(0.8, '#fef6df');
+    grad.addColorStop(1, '#f3dfb4');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 260; i++) {
+      ctx.fillStyle = 'rgba(217, 119, 6, 0.13)';
+      ctx.beginPath();
+      ctx.arc(rand() * 512, rand() * 512, 4 + rand() * 12, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Fine crimson saffron threads & crushed pistachio flecks
+    for (let i = 0; i < 28; i++) {
+      const sx = 90 + rand() * 332;
+      const sy = 90 + rand() * 332;
+      ctx.strokeStyle = '#dc2626';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.quadraticCurveTo(sx + 6, sy - 4, sx + 11, sy + 2);
+      ctx.stroke();
+    }
+    for (let i = 0; i < 24; i++) {
+      ctx.fillStyle = '#65a30d';
+      ctx.beginPath();
+      ctx.arc(90 + rand() * 332, 90 + rand() * 332, 2 + rand() * 2.5, 0, Math.PI * 2);
       ctx.fill();
     }
   }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+export function makeFoodBumpTexture(
+  kind: 'chiura' | 'choila' | 'bara' | 'chatamari' | 'dhau',
+  maxAniso = 4
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  const rand = seededRand(kind.length * 131 + 19);
+
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, 256, 256);
+
+  const count = kind === 'chiura' ? 950 : kind === 'dhau' ? 140 : 650;
+  for (let i = 0; i < count; i++) {
+    const v = rand() > 0.45 ? 165 + Math.floor(rand() * 70) : 55 + Math.floor(rand() * 60);
+    ctx.fillStyle = `rgb(${v},${v},${v})`;
+    ctx.beginPath();
+    if (kind === 'chiura') {
+      ctx.ellipse(rand() * 256, rand() * 256, 4 + rand() * 3, 2, rand() * Math.PI, 0, Math.PI * 2);
+    } else {
+      ctx.arc(rand() * 256, rand() * 256, 1.5 + rand() * 4.5, 0, Math.PI * 2);
+    }
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+export function makeTreeBarkTexture(maxAniso = 4): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  const rand = seededRand(404);
+
+  ctx.fillStyle = '#4e3524';
+  ctx.fillRect(0, 0, 256, 512);
+
+  // Vertical fibrous bark ridges & warm umber/mossy variations
+  for (let x = 0; x < 256; x += 4) {
+    const tone = rand();
+    ctx.fillStyle =
+      tone > 0.65
+        ? 'rgba(110, 79, 52, 0.45)'
+        : tone > 0.3
+          ? 'rgba(42, 26, 16, 0.55)'
+          : 'rgba(84, 98, 56, 0.22)';
+    ctx.fillRect(x, 0, 2 + rand() * 4, 512);
+  }
+  for (let i = 0; i < 380; i++) {
+    const bx = rand() * 256;
+    const by = rand() * 512;
+    ctx.strokeStyle = rand() > 0.4 ? 'rgba(26, 15, 8, 0.7)' : 'rgba(145, 112, 82, 0.35)';
+    ctx.lineWidth = 1 + rand() * 2.2;
+    ctx.beginPath();
+    ctx.moveTo(bx, by);
+    ctx.bezierCurveTo(
+      bx + (rand() - 0.5) * 10,
+      by + 25,
+      bx + (rand() - 0.5) * 10,
+      by + 55,
+      bx + (rand() - 0.5) * 8,
+      by + 75
+    );
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+export function makeTreeBarkBumpTexture(maxAniso = 4): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  const rand = seededRand(405);
+
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, 256, 512);
+  for (let i = 0; i < 420; i++) {
+    const v = rand() > 0.5 ? 190 : 40;
+    ctx.strokeStyle = `rgb(${v},${v},${v})`;
+    ctx.lineWidth = 1.2 + rand() * 2.5;
+    const bx = rand() * 256;
+    const by = rand() * 512;
+    ctx.beginPath();
+    ctx.moveTo(bx, by);
+    ctx.lineTo(bx + (rand() - 0.5) * 8, by + 40 + rand() * 50);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+export function makeLeafCanopyTexture(
+  baseHex = '#2f6b2f',
+  highlightHex = '#65a30d',
+  maxAniso = 4
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  const rand = seededRand(baseHex.charCodeAt(1) * 53 + 9);
+
+  ctx.fillStyle = '#1b401b';
+  ctx.fillRect(0, 0, 256, 256);
+
+  for (let i = 0; i < 720; i++) {
+    ctx.save();
+    ctx.translate(rand() * 256, rand() * 256);
+    ctx.rotate(rand() * Math.PI * 2);
+    const t = rand();
+    ctx.fillStyle = t > 0.65 ? highlightHex : t > 0.25 ? baseHex : '#1e4d23';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 9 + rand() * 7, 4.5 + rand() * 3.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(20, 45, 16, 0.35)';
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
   tex.anisotropy = maxAniso;
   return tex;
 }
@@ -522,114 +770,167 @@ export function makeFaceTexture(
   canvas.width = 512;
   canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
+  const rand = seededRand(skinHex.charCodeAt(1) * 29 + 11);
 
   ctx.fillStyle = skinHex;
   ctx.fillRect(0, 0, 512, 256);
 
+  // Soft natural skin pore grain & sub-surface tone variation
+  for (let i = 0; i < 900; i++) {
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(255,235,220,0.03)' : 'rgba(90,42,20,0.035)';
+    ctx.fillRect(rand() * 512, rand() * 256, 2, 2);
+  }
+
   // Face center is mapped at UV u = 0.5 (x = 256) on Three.js SphereGeometry with rotation.y = -Math.PI/2
   const cx = 256;
 
-  // Natural cheek warmth & eye-socket ambient shadow
+  // Forehead highlight, jawline contour shadow, and soft temple shading
+  const foreheadGlow = ctx.createRadialGradient(cx, 88, 6, cx, 88, 52);
+  foreheadGlow.addColorStop(0, 'rgba(255, 240, 224, 0.16)');
+  foreheadGlow.addColorStop(1, 'rgba(255, 240, 224, 0)');
+  ctx.fillStyle = foreheadGlow;
+  ctx.beginPath();
+  ctx.arc(cx, 88, 52, 0, Math.PI * 2);
+  ctx.fill();
+
+  const jawShadow = ctx.createRadialGradient(cx, 204, 18, cx, 204, 68);
+  jawShadow.addColorStop(0, 'rgba(62, 28, 12, 0.18)');
+  jawShadow.addColorStop(1, 'rgba(62, 28, 12, 0)');
+  ctx.fillStyle = jawShadow;
+  ctx.beginPath();
+  ctx.arc(cx, 204, 68, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Natural cheek warmth & eye-socket ambient occlusion
   [-36, 36].forEach((ox) => {
-    const cheek = ctx.createRadialGradient(cx + ox, 152, 2, cx + ox, 152, 24);
-    cheek.addColorStop(0, 'rgba(195, 92, 68, 0.22)');
-    cheek.addColorStop(1, 'rgba(195, 92, 68, 0)');
+    const cheek = ctx.createRadialGradient(cx + ox, 152, 2, cx + ox, 152, 25);
+    cheek.addColorStop(0, 'rgba(198, 86, 62, 0.24)');
+    cheek.addColorStop(1, 'rgba(198, 86, 62, 0)');
     ctx.fillStyle = cheek;
     ctx.beginPath();
-    ctx.arc(cx + ox, 152, 24, 0, Math.PI * 2);
+    ctx.arc(cx + ox, 152, 25, 0, Math.PI * 2);
     ctx.fill();
 
-    const socket = ctx.createRadialGradient(cx + ox * 0.78, 122, 3, cx + ox * 0.78, 122, 18);
-    socket.addColorStop(0, 'rgba(80, 42, 24, 0.22)');
-    socket.addColorStop(1, 'rgba(80, 42, 24, 0)');
+    const socket = ctx.createRadialGradient(cx + ox * 0.76, 122, 3, cx + ox * 0.76, 122, 19);
+    socket.addColorStop(0, 'rgba(72, 36, 20, 0.25)');
+    socket.addColorStop(1, 'rgba(72, 36, 20, 0)');
     ctx.fillStyle = socket;
     ctx.beginPath();
-    ctx.arc(cx + ox * 0.78, 122, 18, 0, Math.PI * 2);
+    ctx.arc(cx + ox * 0.76, 122, 19, 0, Math.PI * 2);
     ctx.fill();
   });
 
-  // Natural eyes (warm off-white sclera, dark brown iris, catchlight glint, upper lash line)
-  [-27, 27].forEach((ex) => {
-    ctx.fillStyle = '#f8f5f0';
+  // Realistic human eyes (soft shadowed sclera, rich layered iris ring, deep pupil, catchlight, lash line)
+  [-26, 26].forEach((ex) => {
+    ctx.fillStyle = '#f6f2eb';
     ctx.beginPath();
-    ctx.ellipse(cx + ex, 124, 11, 6.2, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx + ex, 124, 10.5, 5.8, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = '#2b170c';
+    // Subtle upper sclera shadow under eyelid
+    ctx.fillStyle = 'rgba(75, 45, 30, 0.16)';
     ctx.beginPath();
-    ctx.arc(cx + ex, 124, 5.2, 0, Math.PI * 2);
+    ctx.ellipse(cx + ex, 121.5, 10.2, 2.8, 0, Math.PI, Math.PI * 2);
     ctx.fill();
+
+    // Deep walnut iris + limbal ring
+    ctx.fillStyle = '#3b2110';
+    ctx.beginPath();
+    ctx.arc(cx + ex, 124, 5.0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#1a0c05';
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
 
     ctx.fillStyle = '#09090b';
     ctx.beginPath();
-    ctx.arc(cx + ex, 124, 2.6, 0, Math.PI * 2);
+    ctx.arc(cx + ex, 124, 2.5, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
     ctx.beginPath();
-    ctx.arc(cx + ex + 1.8, 122.2, 1.3, 0, Math.PI * 2);
+    ctx.arc(cx + ex + 1.8, 122.1, 1.3, 0, Math.PI * 2);
     ctx.fill();
 
-    // Upper eyelid crease
-    ctx.strokeStyle = 'rgba(65, 32, 16, 0.75)';
-    ctx.lineWidth = 2.2;
+    // Upper lash & crease
+    ctx.strokeStyle = 'rgba(35, 16, 8, 0.85)';
+    ctx.lineWidth = 2.4;
     ctx.beginPath();
-    ctx.ellipse(cx + ex, 123, 12, 6.8, 0, Math.PI * 1.08, Math.PI * 1.92);
+    ctx.ellipse(cx + ex, 123.5, 11.4, 6.4, 0, Math.PI * 1.06, Math.PI * 1.94);
     ctx.stroke();
 
-    // Natural curved eyebrow
+    ctx.strokeStyle = 'rgba(85, 45, 25, 0.45)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.ellipse(cx + ex, 119.5, 11.2, 4.4, 0, Math.PI * 1.15, Math.PI * 1.85);
+    ctx.stroke();
+
+    // Natural tapered eyebrow
     ctx.strokeStyle = opts.browHex ?? '#1c1917';
-    ctx.lineWidth = 4.5;
+    ctx.lineWidth = 4.2;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(cx + ex - 12, 110);
-    ctx.quadraticCurveTo(cx + ex, 104, cx + ex + 12, 109);
+    ctx.quadraticCurveTo(cx + ex, 104.5, cx + ex + 12, 109.5);
     ctx.stroke();
   });
 
-  // Subtle nose bridge highlight & nostril shadow
-  ctx.fillStyle = 'rgba(255,235,215,0.18)';
-  ctx.fillRect(cx - 3, 124, 6, 24);
-  ctx.fillStyle = 'rgba(85,40,22,0.28)';
+  // Natural nose bridge highlight, wing contour, nostril shadow & philtrum
+  const noseGlow = ctx.createLinearGradient(cx - 4, 124, cx + 4, 150);
+  noseGlow.addColorStop(0, 'rgba(255,238,220,0.22)');
+  noseGlow.addColorStop(1, 'rgba(255,238,220,0.06)');
+  ctx.fillStyle = noseGlow;
+  ctx.fillRect(cx - 3, 124, 6, 25);
+
+  ctx.fillStyle = 'rgba(72,32,16,0.34)';
   ctx.beginPath();
-  ctx.ellipse(cx - 5, 152, 3.5, 2, 0, 0, Math.PI * 2);
-  ctx.ellipse(cx + 5, 152, 3.5, 2, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx - 5.2, 152, 3.4, 2.0, -0.2, 0, Math.PI * 2);
+  ctx.ellipse(cx + 5.2, 152, 3.4, 2.0, 0.2, 0, Math.PI * 2);
   ctx.fill();
 
-  // Natural warm lips
-  ctx.fillStyle = 'rgba(145, 65, 55, 0.72)';
+  ctx.fillStyle = 'rgba(80,38,18,0.14)';
+  ctx.fillRect(cx - 2.5, 156, 5, 12);
+
+  // Natural shaded lips with upper Cupid's bow & lower highlight
+  ctx.fillStyle = 'rgba(142, 62, 54, 0.78)';
   ctx.beginPath();
   ctx.moveTo(cx - 17, 174);
-  ctx.quadraticCurveTo(cx, 181, cx + 17, 174);
-  ctx.quadraticCurveTo(cx, 169, cx - 17, 174);
+  ctx.quadraticCurveTo(cx - 6, 168, cx, 171);
+  ctx.quadraticCurveTo(cx + 6, 168, cx + 17, 174);
+  ctx.quadraticCurveTo(cx, 182, cx - 17, 174);
   ctx.fill();
 
-  ctx.strokeStyle = 'rgba(85, 32, 24, 0.55)';
-  ctx.lineWidth = 1.6;
+  ctx.fillStyle = 'rgba(245, 185, 170, 0.28)';
+  ctx.beginPath();
+  ctx.ellipse(cx, 177.5, 8, 2.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(85, 30, 22, 0.62)';
+  ctx.lineWidth = 1.5;
   ctx.beginPath();
   ctx.moveTo(cx - 16, 174);
-  ctx.quadraticCurveTo(cx, 178, cx + 16, 174);
+  ctx.quadraticCurveTo(cx, 177.5, cx + 16, 174);
   ctx.stroke();
 
   if (opts.mustache) {
     ctx.fillStyle = opts.browHex ?? '#1c1917';
     ctx.beginPath();
     ctx.moveTo(cx - 24, 167);
-    ctx.quadraticCurveTo(cx, 157, cx + 24, 167);
+    ctx.quadraticCurveTo(cx, 156, cx + 24, 167);
     ctx.quadraticCurveTo(cx + 12, 171, cx, 165);
     ctx.quadraticCurveTo(cx - 12, 171, cx - 24, 167);
     ctx.fill();
   }
 
   if (opts.stubble) {
-    ctx.fillStyle = 'rgba(28, 25, 23, 0.1)';
+    ctx.fillStyle = 'rgba(28, 25, 23, 0.11)';
     ctx.beginPath();
     ctx.ellipse(cx, 186, 36, 22, 0, 0, Math.PI);
     ctx.fill();
   }
 
   if (opts.wrinkles) {
-    ctx.strokeStyle = 'rgba(90, 48, 28, 0.28)';
+    ctx.strokeStyle = 'rgba(85, 44, 24, 0.28)';
     ctx.lineWidth = 1.4;
     ctx.beginPath();
     ctx.moveTo(cx - 20, 92);
@@ -893,37 +1194,51 @@ export function makeMenuBoardTexture(
     juju_dhau: { plate: '#c2410c', accent: '#fffbeb' },
     thwon_aila: { plate: '#f59e0b', accent: '#f5f5f4' },
     samay_baji: { plate: '#fbbf24', accent: '#991b1b' },
+    bhutan: { plate: '#e7e5e4', accent: '#7f1d1d' },
+    kwati: { plate: '#7c2d12', accent: '#65a30d' },
+    kachela: { plate: '#65a30d', accent: '#dc2626' },
+    sel_roti: { plate: '#f59e0b', accent: '#ea580c' },
+    chyang_baji: { plate: '#fffbeb', accent: '#f59e0b' },
+    sanya_khuna: { plate: '#9a3412', accent: '#fde047' },
+    khaja_platter: { plate: '#65a30d', accent: '#d97706' },
+    bhoj_thali: { plate: '#fbbf24', accent: '#c2410c' },
   };
 
   const visible = DISHES.filter((d) => unlockedDishes.includes(d.id));
+  const twoCols = visible.length > 8;
   visible.forEach((dish, idx) => {
-    const y = 136 + idx * 45;
+    const col = twoCols && idx >= 8 ? 1 : 0;
+    const row = twoCols ? idx % 8 : idx;
+    const y = 136 + row * 45;
+    const xStart = twoCols ? (col === 0 ? 52 : 284) : 74;
+    const xLineEnd = twoCols ? (col === 0 ? 185 : 416) : 360;
+    const xPrice = twoCols ? (col === 0 ? 236 : 468) : 464;
     const price = getDishEffectivePrice(dish, priceMultiplier, drinkBonusRs);
     const swatch = dishSwatches[dish.id];
 
     // Visual plate icon + dotted chalk leader + price digits (no words)
     ctx.fillStyle = swatch.plate;
     ctx.beginPath();
-    ctx.arc(74, y - 4, 15, 0, Math.PI * 2);
+    ctx.arc(xStart, y - 4, twoCols ? 13 : 15, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = swatch.accent;
     ctx.beginPath();
-    ctx.arc(74, y - 4, 7, 0, Math.PI * 2);
+    ctx.arc(xStart, y - 4, twoCols ? 6 : 7, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.strokeStyle = 'rgba(250, 245, 237, 0.25)';
     ctx.setLineDash([4, 8]);
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(106, y - 4);
-    ctx.lineTo(360, y - 4);
+    ctx.moveTo(xStart + 24, y - 4);
+    ctx.lineTo(xLineEnd, y - 4);
     ctx.stroke();
     ctx.setLineDash([]);
 
     ctx.textAlign = 'right';
     ctx.fillStyle = '#fbbf24';
-    ctx.font = 'bold 26px monospace';
-    ctx.fillText(`${price}`, 464, y + 4);
+    ctx.font = twoCols ? 'bold 22px monospace' : 'bold 26px monospace';
+    ctx.fillText(`${price}`, xPrice, y + 4);
   });
 
   const tex = new THREE.CanvasTexture(canvas);

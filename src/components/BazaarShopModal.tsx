@@ -1,23 +1,5 @@
-import { useRef, useState, type PointerEvent, type ReactNode } from 'react';
-import {
-  Check,
-  Clock,
-  Coins,
-  Flame,
-  Lamp,
-  Lock,
-  ShoppingBag,
-  ShoppingCart,
-  Sofa,
-  Sparkles,
-  Star,
-  Timer,
-  Users,
-  Utensils,
-  UtensilsCrossed,
-  X,
-  Zap,
-} from 'lucide-react';
+import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { X } from 'lucide-react';
 import {
   DISHES,
   DECORATIONS,
@@ -29,6 +11,10 @@ import {
 } from '../game/data';
 import { DishIllustration } from './DishIllustration';
 import { IngredientIllustration } from './IngredientIllustration';
+import {
+  DecorIllustration,
+  EquipmentIllustration,
+} from './ShopItemIllustration';
 
 type BazaarTab = 'dishes' | 'decor' | 'equipment';
 
@@ -48,24 +34,6 @@ interface BazaarShopModalProps {
   onBuyEquipment: (id: EquipmentId) => void;
   onClose: () => void;
 }
-
-const DECOR_ICON_MAP: Record<DecorId, ReactNode> = {
-  chalkboard_menu: <Utensils className="w-6 h-6 text-amber-300" />,
-  marigold_garland: <Sparkles className="w-6 h-6 text-orange-400" />,
-  sukul_falcha: <Sofa className="w-6 h-6 text-amber-200" />,
-  sukunda_lamps: <Lamp className="w-6 h-6 text-yellow-300" />,
-  ankhi_jhyal: <Star className="w-6 h-6 text-rose-300" />,
-  dhaka_tihar: <Flame className="w-6 h-6 text-amber-400" />,
-};
-
-const EQUIP_ICON_MAP: Record<EquipmentId, ReactNode> = {
-  extra_stove_3: <Flame className="w-6 h-6 text-orange-400" />,
-  iron_tawa: <Zap className="w-6 h-6 text-amber-300" />,
-  brass_karuwa: <Coins className="w-6 h-6 text-yellow-300" />,
-  extra_stove_4: <Flame className="w-6 h-6 text-red-400" />,
-  nanglo_platter: <UtensilsCrossed className="w-6 h-6 text-amber-300" />,
-  copper_warmer: <Utensils className="w-6 h-6 text-orange-300" />,
-};
 
 export function BazaarShopModal({
   money,
@@ -91,6 +59,14 @@ export function BazaarShopModal({
     startScrollTop: number;
     moved: boolean;
   }>({ active: false, startX: 0, startScrollTop: 0, moved: false });
+
+  useEffect(() => {
+    dragStateRef.current.active = false;
+    dragStateRef.current.moved = false;
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+    }
+  }, [activeTab]);
 
   // Smooth touch-drag scrolling even when container is auto-rotated 90° on portrait mobile
   const isRotatedPortrait = () =>
@@ -122,104 +98,85 @@ export function BazaarShopModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 sm:p-4 overflow-hidden"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 px-3 py-6 sm:p-4 overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-label="बजार पसल · Bazaar Shop"
     >
-      <div className="@container w-full max-w-4xl max-h-[94%] flex flex-col rounded-xl sm:rounded-2xl bg-[#1f1612] border border-amber-900/60 text-[#fbf6ee] shadow-2xl overflow-hidden">
-        {/* Header with Title & Status */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 sm:px-5 py-2.5 border-b border-amber-900/40 bg-[#18110d] shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="p-2 rounded-xl bg-amber-500 text-[#140e0b] shrink-0">
-              <ShoppingBag className="w-5 h-5" />
-            </span>
-            <div className="min-w-0">
-              <h2 className="font-display text-base sm:text-lg text-amber-200 leading-tight truncate">
-                बजार पसल · Bazaar Shop
-              </h2>
-              <p className="text-[11px] text-stone-400 truncate">
-                Lv.{shopLevel} {shopLevelTitle ? `· ${shopLevelTitle}` : ''} · {effectiveXp}/{nextTargetXp} XP
-              </p>
-            </div>
+      <div className="@container w-full max-w-4xl max-h-full flex flex-col rounded-xl sm:rounded-2xl bg-[#fbf6ee] border-2 border-[#d5ba91] text-[#2b1810] shadow-2xl overflow-hidden">
+        {/* Clean Light Header */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 sm:px-5 py-2 sm:py-2.5 border-b border-[#dfd0b4] bg-[#f3e7d1] shrink-0">
+          <div className="min-w-0">
+            <h2 className="font-display text-base sm:text-lg text-[#4a2a14] font-extrabold leading-tight truncate">
+              बजार पसल · Bazaar Shop
+            </h2>
+            <p className="text-[11px] font-medium text-[#6b4426] truncate">
+              Lv.{shopLevel} {shopLevelTitle ? `· ${shopLevelTitle}` : ''} · {effectiveXp}/{nextTargetXp} XP
+            </p>
           </div>
 
-          <div className="flex items-center gap-2 font-mono-tabular shrink-0">
-            <div className="hidden @md:flex items-center gap-1.5 text-xs text-emerald-300 font-bold">
-              <div className="w-20 h-2 rounded-full bg-[#2c1f19] overflow-hidden border border-amber-900/50">
+          <div className="flex items-center gap-2.5 font-mono-tabular shrink-0">
+            <div className="hidden @md:flex items-center gap-1.5 text-xs text-emerald-700 font-bold">
+              <div className="w-20 h-2 rounded-full bg-[#e5d5b5] overflow-hidden border border-[#c8a97e]">
                 <div
-                  className="h-full bg-gradient-to-r from-amber-500 to-emerald-400"
+                  className="h-full bg-gradient-to-r from-amber-500 to-emerald-500"
                   style={{ width: `${xpProgressPct}%` }}
                 />
               </div>
             </div>
 
-            <span className="px-2 py-1 rounded-lg bg-[#281c16] border border-amber-900/40 text-xs font-bold text-orange-300 flex items-center gap-1">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>सजावट {decorScore}</span>
-            </span>
-
-            <span className="px-2.5 py-1 rounded-lg bg-[#281c16] border border-amber-700/50 text-xs sm:text-sm font-extrabold text-amber-300 flex items-center gap-1">
-              <Coins className="w-3.5 h-3.5" />
-              <span>रु {money.toLocaleString()}</span>
+            <span className="text-xs font-bold text-orange-800">सजावट {decorScore}</span>
+            <span className="text-xs sm:text-sm font-extrabold text-[#92400e]">
+              रु {money.toLocaleString()}
             </span>
 
             <button
               onClick={onClose}
               aria-label="बन्द गर्नुहोस् · Close"
-              className="p-2 rounded-xl bg-[#2c1f19] hover:bg-[#3b2a22] text-stone-200 cursor-pointer"
+              className="p-1.5 sm:p-2 rounded-xl bg-[#ead7b7] hover:bg-[#dfc59a] text-[#4a2a14] border border-[#d5ba91] cursor-pointer"
             >
               <X className="w-4 h-4 sm:w-5 sm:h-5" />
             </button>
           </div>
         </div>
 
-        {/* Text + Icon Tabs */}
-        <div className="px-3.5 sm:px-5 pt-2.5 pb-2 bg-[#1f1612] flex items-center justify-between gap-2 shrink-0 border-b border-amber-900/25 overflow-x-auto">
-          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#140e0b] border border-amber-900/40 shrink-0">
+        {/* Clean Text Tabs */}
+        <div className="px-3.5 sm:px-5 pt-2 pb-2 bg-[#f6ebd7] flex items-center justify-between gap-2 shrink-0 border-b border-[#dfd0b4] overflow-x-auto">
+          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#eadac0] border border-[#d5ba91] shrink-0">
             <button
               onClick={() => setActiveTab('dishes')}
-              className={`px-3 py-1.5 text-xs sm:text-sm font-bold rounded-lg transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+              className={`px-3 py-1.5 text-xs sm:text-sm font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
                 activeTab === 'dishes'
-                  ? 'bg-amber-500 text-[#140e0b]'
-                  : 'text-stone-300 hover:text-white'
+                  ? 'bg-amber-500 text-[#1c1008] shadow-sm'
+                  : 'text-[#5c3a21] hover:text-[#2b1810]'
               }`}
             >
-              <UtensilsCrossed className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                परिकार · Dishes ({unlockedDishes.length}/{DISHES.length})
-              </span>
+              परिकार · Dishes ({unlockedDishes.length}/{DISHES.length})
             </button>
             <button
               onClick={() => setActiveTab('decor')}
-              className={`px-3 py-1.5 text-xs sm:text-sm font-bold rounded-lg transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+              className={`px-3 py-1.5 text-xs sm:text-sm font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
                 activeTab === 'decor'
-                  ? 'bg-amber-500 text-[#140e0b]'
-                  : 'text-stone-300 hover:text-white'
+                  ? 'bg-amber-500 text-[#1c1008] shadow-sm'
+                  : 'text-[#5c3a21] hover:text-[#2b1810]'
               }`}
             >
-              <Sparkles className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                सजावट · Decor ({ownedDecor.length}/{DECORATIONS.length})
-              </span>
+              सजावट · Decor ({ownedDecor.length}/{DECORATIONS.length})
             </button>
             <button
               onClick={() => setActiveTab('equipment')}
-              className={`px-3 py-1.5 text-xs sm:text-sm font-bold rounded-lg transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+              className={`px-3 py-1.5 text-xs sm:text-sm font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
                 activeTab === 'equipment'
-                  ? 'bg-amber-500 text-[#140e0b]'
-                  : 'text-stone-300 hover:text-white'
+                  ? 'bg-amber-500 text-[#1c1008] shadow-sm'
+                  : 'text-[#5c3a21] hover:text-[#2b1810]'
               }`}
             >
-              <Flame className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                सामान · Equipment ({ownedEquipment.length}/{EQUIPMENT.length})
-              </span>
+              सामान · Equipment ({ownedEquipment.length}/{EQUIPMENT.length})
             </button>
           </div>
         </div>
 
-        {/* Scrollable Shop List with Full Text Details */}
+        {/* Scrollable Shop List with Full Text & Dish Pictures */}
         <div
           ref={scrollRef}
           onPointerDown={handleScrollPointerDown}
@@ -227,7 +184,7 @@ export function BazaarShopModal({
           onPointerUp={handleScrollPointerUp}
           onPointerCancel={handleScrollPointerUp}
           style={{ touchAction: isRotatedPortrait() ? 'none' : 'pan-y' }}
-          className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 sm:px-5 py-3 grid grid-cols-1 @md:grid-cols-2 gap-3 content-start"
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain bg-[#fbf6ee] px-3.5 sm:px-5 py-3 grid grid-cols-1 @md:grid-cols-2 gap-3 content-start"
         >
           {activeTab === 'dishes' &&
             DISHES.map((dish) => {
@@ -237,35 +194,35 @@ export function BazaarShopModal({
               return (
                 <div
                   key={dish.id}
-                  className="flex flex-col justify-between gap-2.5 p-3 rounded-xl bg-[#281c16] border border-amber-900/45"
+                  className="flex flex-col justify-between gap-2.5 p-3 rounded-xl bg-[#fffdf8] border border-[#dfc8a2] shadow-sm"
                 >
                   <div className="flex items-start gap-3">
-                    <div className="shrink-0 w-14 h-14 rounded-xl bg-[#18110d] flex items-center justify-center border border-amber-900/40">
+                    <div className="shrink-0 w-14 h-14 rounded-xl bg-[#f3e5cc] flex items-center justify-center border border-[#d9c198] shadow-inner">
                       <DishIllustration dishId={dish.id} className="w-11 h-11" />
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-baseline justify-between gap-2">
-                        <h3 className="text-sm font-bold text-amber-200 truncate">
+                        <h3 className="text-sm font-extrabold text-[#3b200f] truncate">
                           {dish.nepaliName} · {dish.name}
                         </h3>
-                        <span className="text-xs font-extrabold font-mono-tabular text-amber-300 shrink-0">
+                        <span className="text-xs font-extrabold font-mono-tabular text-[#b45309] shrink-0">
                           रु {dish.basePrice}
                         </span>
                       </div>
-                      <p className="text-[11px] text-stone-300 mt-0.5 leading-snug">
+                      <p className="text-[11px] font-medium text-[#5c402c] mt-0.5 leading-snug">
                         {dish.description}
                       </p>
                     </div>
                   </div>
 
-                  {/* Recipe Ingredients Text + Icons */}
+                  {/* Recipe Ingredients Pictures + Text */}
                   <div className="flex flex-wrap items-center gap-1.5">
                     {dish.recipe.map((ingId, idx) => {
                       const ingDef = INGREDIENTS.find((i) => i.id === ingId);
                       return (
                         <span
                           key={`${dish.id}-${ingId}-${idx}`}
-                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#18110d] border border-amber-900/40 text-[10px] text-amber-100"
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#f6ead4] border border-[#dfc8a2] text-[10px] font-semibold text-[#3b200f]"
                         >
                           <IngredientIllustration ingredientId={ingId} className="w-3.5 h-3.5 shrink-0" />
                           <span>{ingDef?.nepaliName ?? ingId}</span>
@@ -273,28 +230,24 @@ export function BazaarShopModal({
                       );
                     })}
                     {dish.needsHeat && (
-                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-orange-950/80 border border-orange-700/50 text-[10px] text-orange-300">
-                        <Flame className="w-3 h-3" />
-                        <span>तातो चुल्हो</span>
+                      <span className="px-1.5 py-0.5 rounded-md bg-orange-100 border border-orange-300 text-[10px] font-semibold text-orange-800">
+                        तातो चुल्हो
                       </span>
                     )}
-                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#18110d] text-[10px] text-stone-300 font-mono-tabular">
-                      <Clock className="w-3 h-3" />
-                      <span>{dish.cookTimeSec}s</span>
+                    <span className="px-1.5 py-0.5 rounded-md bg-[#efe2c8] border border-[#d5ba91] text-[10px] font-semibold text-[#5c3a21] font-mono-tabular">
+                      {dish.cookTimeSec}s
                     </span>
                   </div>
 
                   {/* Action Footer */}
                   <div className="flex items-center justify-end">
                     {owned ? (
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/25 border border-emerald-500/60 text-emerald-300 text-xs font-bold">
-                        <Check className="w-3.5 h-3.5 stroke-[3]" />
-                        <span>खुलेको · Unlocked</span>
+                      <span className="px-3 py-1.5 rounded-lg bg-emerald-100 border border-emerald-400 text-emerald-800 text-xs font-bold">
+                        खुलेको · Unlocked
                       </span>
                     ) : levelLocked ? (
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-stone-800/80 text-stone-300 text-xs font-bold font-mono-tabular">
-                        <Lock className="w-3.5 h-3.5" />
-                        <span>Level {dish.requiredShopLevel} मा खुल्छ</span>
+                      <span className="px-3 py-1.5 rounded-lg bg-stone-200 border border-stone-300 text-stone-700 text-xs font-bold font-mono-tabular">
+                        Level {dish.requiredShopLevel} मा खुल्छ
                       </span>
                     ) : (
                       <button
@@ -302,14 +255,13 @@ export function BazaarShopModal({
                           if (!dragStateRef.current.moved) onBuyDish(dish.id);
                         }}
                         disabled={!canAfford}
-                        className={`px-3.5 py-1.5 rounded-lg text-xs font-extrabold font-mono-tabular flex items-center gap-1.5 transition-colors ${
+                        className={`px-3.5 py-1.5 rounded-lg text-xs font-extrabold font-mono-tabular transition-colors border ${
                           canAfford
-                            ? 'bg-amber-500 hover:bg-amber-400 text-[#140e0b] cursor-pointer'
-                            : 'bg-stone-800 text-stone-500 cursor-not-allowed'
+                            ? 'bg-amber-500 hover:bg-amber-400 text-[#1c1008] border-amber-600/40 shadow-sm cursor-pointer'
+                            : 'bg-stone-200 border-stone-300 text-stone-500 cursor-not-allowed'
                         }`}
                       >
-                        <ShoppingCart className="w-3.5 h-3.5" />
-                        <span>किन्नुहोस् · रु {dish.unlockCost.toLocaleString()}</span>
+                        किन्नुहोस् · रु {dish.unlockCost.toLocaleString()}
                       </button>
                     )}
                   </div>
@@ -324,51 +276,42 @@ export function BazaarShopModal({
               return (
                 <div
                   key={decor.id}
-                  className="flex flex-col justify-between gap-2.5 p-3 rounded-xl bg-[#281c16] border border-amber-900/45"
+                  className="flex flex-col justify-between gap-2.5 p-3 rounded-xl bg-[#fffdf8] border border-[#dfc8a2] shadow-sm"
                 >
                   <div className="flex items-start gap-3">
-                    <div className="w-12 h-12 rounded-xl bg-[#18110d] border border-amber-900/40 flex items-center justify-center shrink-0">
-                      {DECOR_ICON_MAP[decor.id]}
+                    <div className="shrink-0 w-14 h-14 rounded-xl bg-[#f3e5cc] flex items-center justify-center border border-[#d9c198] shadow-inner">
+                      <DecorIllustration decorId={decor.id} className="w-11 h-11" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <h3 className="text-sm font-bold text-amber-200 truncate">
+                      <h3 className="text-sm font-extrabold text-[#3b200f] truncate">
                         {decor.nepaliName} · {decor.name}
                       </h3>
-                      <p className="text-[11px] text-stone-300 mt-0.5 leading-snug">
+                      <p className="text-[11px] font-medium text-[#5c402c] mt-0.5 leading-snug">
                         {decor.description}
                       </p>
-                      <p className="text-[11px] font-semibold text-emerald-300 mt-1">
+                      <p className="text-[11px] font-bold text-emerald-700 mt-1">
                         {decor.effectText}
                       </p>
                     </div>
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1 text-[10px] font-bold font-mono-tabular">
-                      <span className="px-1.5 py-0.5 rounded bg-[#18110d] text-orange-300 flex items-center gap-0.5">
-                        <Sparkles className="w-3 h-3" />+{decor.decorPoints}
-                      </span>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold font-mono-tabular text-[#5c3a21]">
+                      <span>+{decor.decorPoints} सजावट</span>
                       {decor.tipBonusPct > 0 && (
-                        <span className="px-1.5 py-0.5 rounded bg-[#18110d] text-emerald-300 flex items-center gap-0.5">
-                          <Coins className="w-3 h-3" />+{decor.tipBonusPct}% Tip
-                        </span>
+                        <span className="text-emerald-700">· +{decor.tipBonusPct}% Tip</span>
                       )}
                       {decor.patienceBonusPct > 0 && (
-                        <span className="px-1.5 py-0.5 rounded bg-[#18110d] text-sky-300 flex items-center gap-0.5">
-                          <Timer className="w-3 h-3" />+{decor.patienceBonusPct}% Patience
-                        </span>
+                        <span className="text-sky-700">· +{decor.patienceBonusPct}% Patience</span>
                       )}
                       {decor.extraCustomerSlots > 0 && (
-                        <span className="px-1.5 py-0.5 rounded bg-[#18110d] text-amber-200 flex items-center gap-0.5">
-                          <Users className="w-3 h-3" />+{decor.extraCustomerSlots} Spot
-                        </span>
+                        <span className="text-amber-800">· +{decor.extraCustomerSlots} Spot</span>
                       )}
                     </div>
 
                     {owned ? (
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/25 border border-emerald-500/60 text-emerald-300 text-xs font-bold">
-                        <Check className="w-3.5 h-3.5 stroke-[3]" />
-                        <span>राखेको · Owned</span>
+                      <span className="px-3 py-1.5 rounded-lg bg-emerald-100 border border-emerald-400 text-emerald-800 text-xs font-bold">
+                        राखेको · Owned
                       </span>
                     ) : (
                       <button
@@ -376,14 +319,13 @@ export function BazaarShopModal({
                           if (!dragStateRef.current.moved) onBuyDecor(decor.id);
                         }}
                         disabled={!canAfford}
-                        className={`px-3.5 py-1.5 rounded-lg text-xs font-extrabold font-mono-tabular flex items-center gap-1.5 transition-colors ${
+                        className={`px-3.5 py-1.5 rounded-lg text-xs font-extrabold font-mono-tabular transition-colors border ${
                           canAfford
-                            ? 'bg-amber-500 hover:bg-amber-400 text-[#140e0b] cursor-pointer'
-                            : 'bg-stone-800 text-stone-500 cursor-not-allowed'
+                            ? 'bg-amber-500 hover:bg-amber-400 text-[#1c1008] border-amber-600/40 shadow-sm cursor-pointer'
+                            : 'bg-stone-200 border-stone-300 text-stone-500 cursor-not-allowed'
                         }`}
                       >
-                        <ShoppingCart className="w-3.5 h-3.5" />
-                        <span>किन्नुहोस् · रु {decor.cost.toLocaleString()}</span>
+                        किन्नुहोस् · रु {decor.cost.toLocaleString()}
                       </button>
                     )}
                   </div>
@@ -400,20 +342,20 @@ export function BazaarShopModal({
               return (
                 <div
                   key={equip.id}
-                  className="flex flex-col justify-between gap-2.5 p-3 rounded-xl bg-[#281c16] border border-amber-900/45"
+                  className="flex flex-col justify-between gap-2.5 p-3 rounded-xl bg-[#fffdf8] border border-[#dfc8a2] shadow-sm"
                 >
                   <div className="flex items-start gap-3">
-                    <div className="w-12 h-12 rounded-xl bg-[#18110d] border border-amber-900/40 flex items-center justify-center shrink-0">
-                      {EQUIP_ICON_MAP[equip.id]}
+                    <div className="shrink-0 w-14 h-14 rounded-xl bg-[#f3e5cc] flex items-center justify-center border border-[#d9c198] shadow-inner">
+                      <EquipmentIllustration equipmentId={equip.id} className="w-11 h-11" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <h3 className="text-sm font-bold text-amber-200 truncate">
+                      <h3 className="text-sm font-extrabold text-[#3b200f] truncate">
                         {equip.nepaliName} · {equip.name}
                       </h3>
-                      <p className="text-[11px] text-stone-300 mt-0.5 leading-snug">
+                      <p className="text-[11px] font-medium text-[#5c402c] mt-0.5 leading-snug">
                         {equip.description}
                       </p>
-                      <p className="text-[11px] font-semibold text-amber-300 mt-1">
+                      <p className="text-[11px] font-bold text-amber-800 mt-1">
                         {equip.effectText}
                       </p>
                     </div>
@@ -421,14 +363,12 @@ export function BazaarShopModal({
 
                   <div className="flex items-center justify-end">
                     {owned ? (
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/25 border border-emerald-500/60 text-emerald-300 text-xs font-bold">
-                        <Check className="w-3.5 h-3.5 stroke-[3]" />
-                        <span>राखेको · Owned</span>
+                      <span className="px-3 py-1.5 rounded-lg bg-emerald-100 border border-emerald-400 text-emerald-800 text-xs font-bold">
+                        राखेको · Owned
                       </span>
                     ) : missingPrevStove ? (
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-stone-800/80 text-stone-300 text-xs font-bold">
-                        <Lock className="w-3.5 h-3.5" />
-                        <span>पहिले तेस्रो चुलो किन्नुहोस्</span>
+                      <span className="px-3 py-1.5 rounded-lg bg-stone-200 border border-stone-300 text-stone-700 text-xs font-bold">
+                        पहिले तेस्रो चुलो किन्नुहोस्
                       </span>
                     ) : (
                       <button
@@ -436,14 +376,13 @@ export function BazaarShopModal({
                           if (!dragStateRef.current.moved) onBuyEquipment(equip.id);
                         }}
                         disabled={!canAfford}
-                        className={`px-3.5 py-1.5 rounded-lg text-xs font-extrabold font-mono-tabular flex items-center gap-1.5 transition-colors ${
+                        className={`px-3.5 py-1.5 rounded-lg text-xs font-extrabold font-mono-tabular transition-colors border ${
                           canAfford
-                            ? 'bg-amber-500 hover:bg-amber-400 text-[#140e0b] cursor-pointer'
-                            : 'bg-stone-800 text-stone-500 cursor-not-allowed'
+                            ? 'bg-amber-500 hover:bg-amber-400 text-[#1c1008] border-amber-600/40 shadow-sm cursor-pointer'
+                            : 'bg-stone-200 border-stone-300 text-stone-500 cursor-not-allowed'
                         }`}
                       >
-                        <ShoppingCart className="w-3.5 h-3.5" />
-                        <span>किन्नुहोस् · रु {equip.cost.toLocaleString()}</span>
+                        किन्नुहोस् · रु {equip.cost.toLocaleString()}
                       </button>
                     )}
                   </div>
