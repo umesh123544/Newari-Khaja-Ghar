@@ -603,10 +603,15 @@ export default function App() {
 
   // Subtle cozy rain ambiance when raining outside
   useEffect(() => {
-    const rainActive = gameState === 'PLAYING' && !bazaarOpen && !muted && weather === 'rainy';
+    const rainActive =
+      gameState === 'PLAYING' &&
+      !bazaarOpen &&
+      !muted &&
+      settings.sfxEnabled &&
+      weather === 'rainy';
     nepaliAudio.setRainAmbiance(rainActive);
     return () => nepaliAudio.setRainAmbiance(false);
-  }, [gameState, bazaarOpen, muted, weather]);
+  }, [gameState, bazaarOpen, muted, settings.sfxEnabled, weather]);
 
   // Periodic Radio Samachar while radio stays ON
   useEffect(() => {

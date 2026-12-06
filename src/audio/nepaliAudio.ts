@@ -104,9 +104,11 @@ class NepaliAudioEngine {
   private sizzleGain: GainNode | null = null;
 
   // Gentle outdoor rain patter ambiance
+  private wantRainAmbiance = false;
   private rainActive = false;
   private rainSource: AudioBufferSourceNode | null = null;
   private rainGain: GainNode | null = null;
+  private rainStopTimer: number | null = null;
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -123,8 +125,18 @@ class NepaliAudioEngine {
               this.titleAudio.pause();
               this.musicPlaying = false;
             }
-          } else if (this.wantFolkMusic && !this.musicMuted) {
-            this.startFolkMusic();
+            if (this.rainActive) {
+              const keepWant = this.wantRainAmbiance;
+              this.stopRainNodesOnly();
+              this.wantRainAmbiance = keepWant;
+            }
+          } else {
+            if (this.wantFolkMusic && !this.musicMuted) {
+              this.startFolkMusic();
+            }
+            if (this.wantRainAmbiance && !this.rainActive && !this.sfxMuted) {
+              this.setRainAmbiance(true);
+            }
           }
         });
       }
@@ -176,6 +188,9 @@ class NepaliAudioEngine {
           if (this.wantFolkMusic && !this.musicPlaying && !this.musicMuted) {
             this.startFolkMusic();
           }
+          if (this.wantRainAmbiance && !this.rainActive && !this.sfxMuted) {
+            this.setRainAmbiance(true);
+          }
         })
         .catch(() => {});
     }
@@ -207,6 +222,9 @@ class NepaliAudioEngine {
     }
     if (ctx.state === 'running') {
       this.flushPendingBlockedClip();
+      if (this.wantRainAmbiance && !this.rainActive && !this.sfxMuted) {
+        this.setRainAmbiance(true);
+      }
     }
   }
 
@@ -229,7 +247,11 @@ class NepaliAudioEngine {
     this.musicMuted = musicMuted;
     if (sfxMuted) {
       this.setCookingSizzle(false);
-      this.setRainAmbiance(false);
+      const keepWantRain = this.wantRainAmbiance;
+      this.stopRainNodesOnly();
+      this.wantRainAmbiance = keepWantRain;
+    } else if (this.wantRainAmbiance && !this.rainActive) {
+      this.setRainAmbiance(true);
     }
     if (musicMuted) {
       this.stopFolkMusic();
@@ -779,61 +801,117 @@ class NepaliAudioEngine {
     this.sizzleGain = gain;
   }
 
+  private stopRainNodesOnly() {
+    this.rainActive = false;
+    if (this.rainStopTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(this.rainStopTimer);
+      this.rainStopTimer = null;
+    }
+    if (this.rainGain && this.ctx) {
+      const now = this.ctx.currentTime;
+      this.rainGain.gain.cancelScheduledValues(now);
+      this.rainGain.gain.setTargetAtTime(0.0001, now, 0.18);
+    }
+    if (this.rainSource) {
+      const src = this.rainSource;
+      this.rainSource = null;
+      this.rainGain = null;
+      this.rainStopTimer = window.setTimeout(() => {
+        this.rainStopTimer = null;
+        try {
+          src.stop();
+          src.disconnect();
+        } catch {
+          // ignore
+        }
+      }, 360);
+    } else {
+      this.rainGain = null;
+    }
+  }
+
   public setRainAmbiance(active: boolean) {
     if (typeof window === 'undefined') return;
+    this.wantRainAmbiance = active;
     const shouldRun = active && !this.sfxMuted;
-    if (shouldRun === this.rainActive) return;
-
     if (!shouldRun) {
-      this.rainActive = false;
-      if (this.rainGain && this.ctx) {
-        this.rainGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.25);
-      }
-      if (this.rainSource) {
-        const src = this.rainSource;
-        this.rainSource = null;
-        window.setTimeout(() => {
-          try {
-            src.stop();
-          } catch {
-            // ignore
-          }
-        }, 450);
+      if (this.rainActive || this.rainSource) {
+        this.stopRainNodesOnly();
       }
       return;
     }
+    if (this.rainActive) return;
 
     const ctx = this.ensureContext();
     if (!ctx || ctx.state !== 'running') return;
     this.rainActive = true;
 
-    const duration = 2.5;
-    const bufferSize = Math.floor(ctx.sampleRate * duration);
-    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    // 4-second seamless light rain shower + gentle raindrop patter buffer
+    const duration = 4.0;
+    const sr = ctx.sampleRate;
+    const bufferSize = Math.floor(sr * duration);
+    const buffer = ctx.createBuffer(1, bufferSize, sr);
     const data = buffer.getChannelData(0);
-    let lp = 0;
+
+    let b0 = 0;
+    let b1 = 0;
+    let b2 = 0;
     for (let i = 0; i < bufferSize; i++) {
       const white = Math.random() * 2 - 1;
-      lp = 0.88 * lp + white * 0.12;
-      const drop = Math.random() < 0.0012 ? (Math.random() * 2 - 1) * 0.45 : 0;
-      data[i] = Math.max(-1, Math.min(1, lp * 0.65 + drop));
+      b0 = 0.997 * b0 + white * 0.029;
+      b1 = 0.985 * b1 + white * 0.032;
+      b2 = 0.95 * b2 + white * 0.048;
+      const pink = (b0 + b1 + b2 + white * 0.16) * 0.42;
+      // Subtle natural shimmer modulation so rainfall breathes organically
+      const breeze = 0.88 + 0.12 * Math.sin((i / bufferSize) * Math.PI * 2 * 2);
+      data[i] = pink * breeze;
+    }
+
+    // Add delicate individual droplet patters ("tip-tip-tip" on shop awning & wet stone)
+    const dropCount = 56;
+    for (let d = 0; d < dropCount; d++) {
+      const startSample = Math.floor(Math.random() * bufferSize);
+      const dropSamples = Math.floor(sr * (0.014 + Math.random() * 0.018));
+      const baseFreq = 1100 + Math.random() * 1700;
+      const amp = 0.14 + Math.random() * 0.16;
+      for (let j = 0; j < dropSamples; j++) {
+        const idx = (startSample + j) % bufferSize;
+        const env = Math.exp(-j / (dropSamples * 0.28));
+        const t = j / sr;
+        const ping = Math.sin(2 * Math.PI * (baseFreq + j * 0.18) * t) * 0.55 + (Math.random() * 2 - 1) * 0.45;
+        data[idx] = Math.max(-0.95, Math.min(0.95, data[idx] + ping * env * amp));
+      }
+    }
+
+    // Crossfade first/last 40ms for a seamless click-free loop
+    const fadeSamples = Math.min(Math.floor(sr * 0.04), Math.floor(bufferSize / 8));
+    for (let i = 0; i < fadeSamples; i++) {
+      const alpha = i / fadeSamples;
+      const tailIdx = bufferSize - fadeSamples + i;
+      const mixed = data[i] * alpha + data[tailIdx] * (1 - alpha);
+      data[i] = mixed;
+      data[tailIdx] = mixed;
     }
 
     const src = ctx.createBufferSource();
     src.buffer = buffer;
     src.loop = true;
 
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(1150, ctx.currentTime);
-    filter.Q.setValueAtTime(0.6, ctx.currentTime);
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(360, ctx.currentTime);
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(3600, ctx.currentTime);
 
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, ctx.currentTime);
-    gain.gain.linearRampToValueAtTime(0.022, ctx.currentTime + 0.6);
+    gain.gain.linearRampToValueAtTime(0.095, ctx.currentTime + 0.8);
 
-    src.connect(filter);
-    filter.connect(gain);
+    src.connect(hp);
+    hp.connect(lp);
+    lp.connect(gain);
     gain.connect(ctx.destination);
     src.start();
 
