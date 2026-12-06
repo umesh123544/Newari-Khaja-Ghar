@@ -1,3 +1,7 @@
+const TITLE_MUSIC_URL = '/assets/aistudio/newari-song_WnIioGpA_e68461af.mp3';
+const TITLE_MUSIC_VOLUME = 0.58;
+const TITLE_MUSIC_DUCK_VOLUME = 0.18;
+
 export interface NepaliSubtitleEvent {
   nepali: string;
   roman: string;
@@ -64,8 +68,7 @@ class NepaliAudioEngine {
   private musicMuted = false;
   private musicPlaying = false;
   private wantFolkMusic = false;
-  private musicTimer: number | null = null;
-  private musicMasterGain: GainNode | null = null;
+  private titleAudio: HTMLAudioElement | null = null;
   private lastSpeechAt = 0;
   private subtitleId = 0;
   private speechSeq = 0;
@@ -113,7 +116,45 @@ class NepaliAudioEngine {
       window.addEventListener('pointerdown', handleGestureUnlock, { passive: true, capture: true });
       window.addEventListener('touchstart', handleGestureUnlock, { passive: true, capture: true });
       window.addEventListener('keydown', handleGestureUnlock, { passive: true, capture: true });
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', () => {
+          if (document.hidden) {
+            if (this.titleAudio && !this.titleAudio.paused) {
+              this.titleAudio.pause();
+              this.musicPlaying = false;
+            }
+          } else if (this.wantFolkMusic && !this.musicMuted) {
+            this.startFolkMusic();
+          }
+        });
+      }
     }
+  }
+
+  private getOrCreateTitleAudio(): HTMLAudioElement | null {
+    if (typeof window === 'undefined' || typeof Audio === 'undefined') return null;
+    if (!this.titleAudio) {
+      const audio = new Audio(TITLE_MUSIC_URL);
+      audio.loop = true;
+      audio.preload = 'auto';
+      audio.volume = TITLE_MUSIC_VOLUME;
+      audio.addEventListener('ended', () => {
+        if (this.wantFolkMusic && !this.musicMuted) {
+          audio.currentTime = 0;
+          void audio.play().catch(() => {});
+        }
+      });
+      this.titleAudio = audio;
+    }
+    return this.titleAudio;
+  }
+
+  private applyTitleAudioVolume(speaking?: boolean) {
+    if (!this.titleAudio) return;
+    const isSpeaking =
+      speaking ??
+      (this.isVoicePlaying || this.voiceInFlightPriority || this.isQueuedVoiceActive);
+    this.titleAudio.volume = isSpeaking ? TITLE_MUSIC_DUCK_VOLUME : TITLE_MUSIC_VOLUME;
   }
 
   private ensureContext(): AudioContext | null {
@@ -144,6 +185,12 @@ class NepaliAudioEngine {
   private unlockedOnce = false;
 
   public unlock() {
+    if (this.wantFolkMusic && !this.musicMuted) {
+      const titleAudio = this.getOrCreateTitleAudio();
+      if (titleAudio && titleAudio.paused) {
+        this.startFolkMusic();
+      }
+    }
     const ctx = this.ensureContext();
     if (!ctx) return;
     if (!this.unlockedOnce) {
@@ -160,9 +207,6 @@ class NepaliAudioEngine {
     }
     if (ctx.state === 'running') {
       this.flushPendingBlockedClip();
-      if (this.wantFolkMusic && !this.musicPlaying && !this.musicMuted) {
-        this.startFolkMusic();
-      }
     }
   }
 
@@ -176,13 +220,7 @@ class NepaliAudioEngine {
   }
 
   private updateMusicDucking(speaking: boolean) {
-    if (!this.musicMasterGain || !this.ctx) return;
-    const target = speaking ? 0.24 : 1.0;
-    try {
-      this.musicMasterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.12);
-    } catch {
-      // ignore
-    }
+    this.applyTitleAudioVolume(speaking);
   }
 
   public setMuted(sfxMuted: boolean, voiceMuted: boolean, musicMuted = sfxMuted) {
@@ -193,8 +231,10 @@ class NepaliAudioEngine {
       this.setCookingSizzle(false);
       this.setRainAmbiance(false);
     }
-    if (musicMuted && this.musicPlaying) {
+    if (musicMuted) {
       this.stopFolkMusic();
+    } else if (this.wantFolkMusic && !this.musicPlaying) {
+      this.startFolkMusic();
     }
     if (voiceMuted) {
       this.pendingBlockedClip = null;
@@ -1063,174 +1103,46 @@ class NepaliAudioEngine {
     osc.stop(when + 0.19);
   }
 
-  private triggerDhimeBeat(
-    when: number,
-    kind: 'bass' | 'slap' | 'taa',
-    dest: AudioNode,
-    fromMusic = false
-  ) {
-    if (!this.ctx || (fromMusic ? this.musicMuted : this.sfxMuted)) return;
-
-    if (kind === 'taa') {
-      // Crisp Newari Bhushyah / Taa brass cymbal shimmer
-      const bufferSize = Math.floor(this.ctx.sampleRate * 0.085);
-      const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
-      const data = buffer.getChannelData(0);
-      for (let i = 0; i < bufferSize; i++) {
-        data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.35));
-      }
-      const noise = this.ctx.createBufferSource();
-      noise.buffer = buffer;
-      const hp = this.ctx.createBiquadFilter();
-      hp.type = 'highpass';
-      hp.frequency.setValueAtTime(5400, when);
-      const g = this.ctx.createGain();
-      g.gain.setValueAtTime(0.024, when);
-      g.gain.exponentialRampToValueAtTime(0.0001, when + 0.085);
-      noise.connect(hp);
-      hp.connect(g);
-      g.connect(dest);
-      noise.start(when);
-      return;
-    }
-
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = kind === 'bass' ? 'sine' : 'triangle';
-    if (kind === 'bass') {
-      // Deep resonant Dhime/Madal bass stroke
-      osc.frequency.setValueAtTime(128, when);
-      osc.frequency.exponentialRampToValueAtTime(52, when + 0.16);
-      gain.gain.setValueAtTime(0.085, when);
-      gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.2);
-    } else {
-      // Crisp Khin / Madal treble tap
-      osc.frequency.setValueAtTime(285, when);
-      osc.frequency.exponentialRampToValueAtTime(165, when + 0.075);
-      gain.gain.setValueAtTime(0.052, when);
-      gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.095);
-    }
-    osc.connect(gain);
-    gain.connect(dest);
-    osc.start(when);
-    osc.stop(when + 0.21);
-  }
-
   public startFolkMusic() {
     this.wantFolkMusic = true;
-    if (this.musicPlaying || this.musicMuted || typeof window === 'undefined') return;
-    const ctx = this.ensureContext();
-    if (!ctx || ctx.state !== 'running') return;
-
-    if (!this.musicMasterGain) {
-      this.musicMasterGain = ctx.createGain();
-      this.musicMasterGain.gain.setValueAtTime(
-        this.isVoicePlaying || this.voiceInFlightPriority || this.isQueuedVoiceActive
-          ? 0.24
-          : 1.0,
-        ctx.currentTime
-      );
-      this.musicMasterGain.connect(ctx.destination);
+    if (this.musicMuted || typeof window === 'undefined') return;
+    const audio = this.getOrCreateTitleAudio();
+    if (!audio) return;
+    audio.loop = true;
+    this.applyTitleAudioVolume();
+    if (!audio.paused) {
+      this.musicPlaying = true;
+      return;
     }
-    const masterDest = this.musicMasterGain;
-
     this.musicPlaying = true;
-    // Traditional Newari Folk Melody (Rajamati Kumati / Basanta Kathmandu pentatonic D-E-G-A-C-D motif)
-    // Frequencies in Hz (0 = musical rest/hold)
-    const rajamatiPhrase: number[] = [
-      // Phrase A: "Rajamati kumati..."
-      587.33, 659.25, 783.99, 783.99, 880.0, 783.99, 659.25, 0,
-      587.33, 659.25, 783.99, 659.25, 587.33, 523.25, 440.0, 0,
-      // Phrase B: "Jike wasa..."
-      440.0, 523.25, 587.33, 659.25, 783.99, 880.0, 783.99, 0,
-      659.25, 587.33, 523.25, 587.33, 440.0, 392.0, 440.0, 0,
-      // Phrase C: High joyful refrain
-      783.99, 880.0, 1046.5, 880.0, 783.99, 659.25, 587.33, 0,
-      659.25, 783.99, 659.25, 587.33, 523.25, 440.0, 587.33, 0,
-    ];
-
-    let step = 0;
-
-    const tick = () => {
-      if (!this.musicPlaying || this.musicMuted || !this.ctx || this.ctx.state !== 'running') {
-        if (this.musicPlaying && this.ctx?.state !== 'running') {
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.then === 'function') {
+      void playPromise
+        .then(() => {
+          if (!this.wantFolkMusic || this.musicMuted) {
+            audio.pause();
+            audio.currentTime = 0;
+            this.musicPlaying = false;
+          } else {
+            this.musicPlaying = true;
+          }
+        })
+        .catch(() => {
           this.musicPlaying = false;
-        }
-        return;
-      }
-      const now = this.ctx.currentTime;
-      const freq = rajamatiPhrase[step % rajamatiPhrase.length];
-
-      if (freq > 0) {
-        const osc = this.ctx.createOscillator();
-        const overtone = this.ctx.createOscillator();
-        const lfo = this.ctx.createOscillator();
-        const lfoGain = this.ctx.createGain();
-        const filter = this.ctx.createBiquadFilter();
-        const gain = this.ctx.createGain();
-        const overtoneGain = this.ctx.createGain();
-
-        // Warm bamboo Bansuri flute tone + soft 2nd harmonic
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq * 0.975, now);
-        osc.frequency.exponentialRampToValueAtTime(freq, now + 0.045);
-
-        overtone.type = 'triangle';
-        overtone.frequency.setValueAtTime(freq * 2, now);
-        overtoneGain.gain.setValueAtTime(0.18, now);
-
-        lfo.type = 'sine';
-        lfo.frequency.setValueAtTime(5.4, now);
-        lfoGain.gain.setValueAtTime(4.2, now);
-        lfo.connect(lfoGain);
-        lfoGain.connect(osc.frequency);
-
-        filter.type = 'lowpass';
-        filter.frequency.setValueAtTime(1650, now);
-        filter.Q.setValueAtTime(0.85, now);
-
-        gain.gain.setValueAtTime(0.0001, now);
-        gain.gain.exponentialRampToValueAtTime(0.052, now + 0.045);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.31);
-
-        osc.connect(filter);
-        overtone.connect(overtoneGain);
-        overtoneGain.connect(filter);
-        filter.connect(gain);
-        gain.connect(masterDest);
-
-        osc.start(now);
-        overtone.start(now);
-        lfo.start(now);
-        osc.stop(now + 0.33);
-        overtone.stop(now + 0.33);
-        lfo.stop(now + 0.33);
-      }
-
-      // Traditional 8-beat Newari Dhime / Khin / Taa rhythm
-      const beat = step % 8;
-      if (beat === 0 || beat === 4) {
-        this.triggerDhimeBeat(now, 'bass', masterDest, true);
-        this.triggerDhimeBeat(now, 'taa', masterDest, true);
-      } else if (beat === 2 || beat === 5 || beat === 7) {
-        this.triggerDhimeBeat(now, 'slap', masterDest, true);
-      } else if (beat === 6) {
-        this.triggerDhimeBeat(now, 'bass', masterDest, true);
-      }
-
-      step++;
-      this.musicTimer = window.setTimeout(tick, 275);
-    };
-
-    tick();
+        });
+    }
   }
 
   public stopFolkMusic() {
     this.wantFolkMusic = false;
     this.musicPlaying = false;
-    if (this.musicTimer !== null && typeof window !== 'undefined') {
-      window.clearTimeout(this.musicTimer);
-      this.musicTimer = null;
+    if (this.titleAudio) {
+      try {
+        this.titleAudio.pause();
+        this.titleAudio.currentTime = 0;
+      } catch {
+        // ignore
+      }
     }
   }
 
