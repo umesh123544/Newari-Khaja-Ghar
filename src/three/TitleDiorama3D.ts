@@ -26,6 +26,10 @@ import {
   makeWoodBumpTexture,
   makeWoodTexture,
 } from './textures';
+import {
+  buildDistantNepalLandscape,
+  type DistantLandscapeHandle,
+} from './distantLandscape';
 
 const _emberDummy = new THREE.Object3D();
 const EMBER_COUNT = 42;
@@ -60,6 +64,7 @@ export class TitleDiorama3D {
   private emberMesh!: THREE.InstancedMesh;
   private emberData = new Float32Array(EMBER_COUNT * 4); // x, y, z, phase
   private disposableTextures: THREE.Texture[] = [];
+  private distantLandscape: DistantLandscapeHandle | null = null;
 
   private cleanupListeners = () => {};
 
@@ -97,13 +102,13 @@ export class TitleDiorama3D {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x2a1b16);
-    this.scene.fog = new THREE.Fog(0x2a1b16, 11, 30);
+    this.scene.fog = new THREE.Fog(0x2a1b16, 32, 185);
 
     // Golden-hour / dusk tinted Kathmandu skyline dome
     const skyTex = makeSkyDomeTexture();
     this.disposableTextures.push(skyTex);
     const skyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(38, 28, 16),
+      new THREE.SphereGeometry(220, 32, 18),
       new THREE.MeshBasicMaterial({
         map: skyTex,
         color: 0xd9a074,
@@ -122,12 +127,14 @@ export class TitleDiorama3D {
       45,
       Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
       0.1,
-      60
+      320
     );
     this.applyResponsiveCamera(container.clientWidth, container.clientHeight);
 
     this.setupLighting();
     this.buildStage();
+    this.distantLandscape = buildDistantNepalLandscape(this.maxAniso, this.isSoftwareGl);
+    this.scene.add(this.distantLandscape.group);
     this.buildStreetLife();
     this.buildEmbers();
 
@@ -450,27 +457,38 @@ export class TitleDiorama3D {
     });
     this.scene.add(radio);
 
-    // Sidewalks, Asphalt Road & Opposite Kathmandu Heritage Shops
+    // Sidewalks, Wide Asphalt Road & Opposite Kathmandu Heritage Shops
     const pavementTex = makeStonePavementTexture(this.maxAniso);
+    pavementTex.repeat.set(14, 1);
     this.disposableTextures.push(pavementTex);
     const pavementMat = new THREE.MeshStandardMaterial({ map: pavementTex, roughness: 0.88 });
 
-    const nearSidewalk = new THREE.Mesh(new THREE.BoxGeometry(28, 0.1, 2.1), pavementMat);
+    const nearSidewalk = new THREE.Mesh(new THREE.BoxGeometry(44, 0.1, 2.1), pavementMat);
     nearSidewalk.position.set(0, -0.05, -0.45);
     this.scene.add(nearSidewalk);
 
     const roadTex = makeRoadTexture(this.maxAniso);
+    roadTex.repeat.set(22, 1);
     this.disposableTextures.push(roadTex);
     const road = new THREE.Mesh(
-      new THREE.PlaneGeometry(34, 4.6),
+      new THREE.PlaneGeometry(180, 7.2),
       new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.85 })
     );
     road.rotation.x = -Math.PI / 2;
-    road.position.set(0, -0.02, -3.7);
+    road.position.set(0, -0.02, -5.1);
     this.scene.add(road);
 
-    const farSidewalk = new THREE.Mesh(new THREE.BoxGeometry(34, 0.14, 2.2), pavementMat);
-    farSidewalk.position.set(0, 0.04, -6.9);
+    const curbMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.9 });
+    const nearCurb = new THREE.Mesh(new THREE.BoxGeometry(180, 0.1, 0.22), curbMat);
+    nearCurb.position.set(0, 0.01, -1.48);
+    this.scene.add(nearCurb);
+
+    const farCurb = new THREE.Mesh(new THREE.BoxGeometry(180, 0.1, 0.22), curbMat);
+    farCurb.position.set(0, 0.01, -8.72);
+    this.scene.add(farCurb);
+
+    const farSidewalk = new THREE.Mesh(new THREE.BoxGeometry(46, 0.14, 2.2), pavementMat);
+    farSidewalk.position.set(0, 0.04, -9.8);
     this.scene.add(farSidewalk);
 
     const winTex = makeNewariWindowTexture(this.maxAniso);
@@ -479,10 +497,10 @@ export class TitleDiorama3D {
     const roofMat = new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.78 });
 
     const shops = [
-      { x: -6.8, w: 4.4, h: 4.2, brick: '#b45309', sign: 'नेपाल डेरी', bg: '#1d4ed8', fg: '#ffffff' },
-      { x: -2.0, w: 4.8, h: 4.5, brick: '#9a3412', sign: 'मम पसल', bg: '#f59e0b', fg: '#1c1512' },
-      { x: 3.0, w: 4.8, h: 4.3, brick: '#7c2d12', sign: 'किराना स्टोर', bg: '#15803d', fg: '#fef08a' },
-      { x: 8.0, w: 4.6, h: 4.4, brick: '#881337', sign: 'मिठाई भण्डार', bg: '#b91c1c', fg: '#ffffff' },
+      { x: -8.9, w: 4.2, h: 4.2, brick: '#b45309', sign: 'नेपाल डेरी', bg: '#1d4ed8', fg: '#ffffff' },
+      { x: -3.9, w: 4.4, h: 4.5, brick: '#9a3412', sign: 'मम पसल', bg: '#f59e0b', fg: '#1c1512' },
+      { x: 4.1, w: 4.4, h: 4.3, brick: '#7c2d12', sign: 'किराना स्टोर', bg: '#15803d', fg: '#fef08a' },
+      { x: 9.1, w: 4.2, h: 4.4, brick: '#881337', sign: 'मिठाई भण्डार', bg: '#b91c1c', fg: '#ffffff' },
     ];
 
     shops.forEach((b) => {
@@ -494,18 +512,18 @@ export class TitleDiorama3D {
         new THREE.BoxGeometry(b.w, b.h, 2.5),
         new THREE.MeshStandardMaterial({ map: brickTex, roughness: 0.86 })
       );
-      bldg.position.set(b.x, b.h / 2, -9.1);
+      bldg.position.set(b.x, b.h / 2, -12.0);
       this.scene.add(bldg);
 
       const roof = new THREE.Mesh(new THREE.ConeGeometry(b.w * 0.74, 0.95, 4), roofMat);
       roof.rotation.y = Math.PI / 4;
       roof.scale.set(1, 1, 0.65);
-      roof.position.set(b.x, b.h + 0.45, -9.05);
+      roof.position.set(b.x, b.h + 0.45, -11.95);
       this.scene.add(roof);
 
       [-1.15, 1.15].forEach((wx) => {
         const win = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.78, 0.08), winMat);
-        win.position.set(b.x + wx, 2.82, -7.82);
+        win.position.set(b.x + wx, 2.82, -10.72);
         this.scene.add(win);
       });
 
@@ -515,7 +533,7 @@ export class TitleDiorama3D {
         new THREE.PlaneGeometry(b.w * 0.72, 0.52),
         new THREE.MeshBasicMaterial({ map: signTex })
       );
-      sign.position.set(b.x, 2.12, -7.8);
+      sign.position.set(b.x, 2.12, -10.7);
       this.scene.add(sign);
     });
   }
@@ -551,12 +569,12 @@ export class TitleDiorama3D {
 
     // Passing Nepali Street Vehicles
     const scooter = createVehicleMesh('scooter', this.maxAniso);
-    scooter.position.set(-5.0, 0, -2.35);
+    scooter.position.set(-5.0, 0, -2.45);
     this.scene.add(scooter);
     this.vehicles.push({ group: scooter, x: -5.0, speed: 2.2 });
 
     const bus = createVehicleMesh('sajha_bus', this.maxAniso);
-    bus.position.set(8.0, 0, -4.25);
+    bus.position.set(8.0, 0, -6.45);
     bus.rotation.y = Math.PI;
     this.scene.add(bus);
     this.vehicles.push({ group: bus, x: 8.0, speed: -1.75 });
@@ -694,8 +712,8 @@ export class TitleDiorama3D {
       // Background Kathmandu road traffic
       for (const v of this.vehicles) {
         v.x += v.speed * dt;
-        if (v.speed > 0 && v.x > 13) v.x = -13;
-        if (v.speed < 0 && v.x < -13) v.x = 13;
+        if (v.speed > 0 && v.x > 32) v.x = -32;
+        if (v.speed < 0 && v.x < -32) v.x = 32;
         v.group.position.x = v.x;
       }
 
@@ -716,6 +734,7 @@ export class TitleDiorama3D {
       }
       this.emberMesh.instanceMatrix.needsUpdate = true;
 
+      this.distantLandscape?.update(this.elapsed, dt, 0);
       this.renderer.render(this.scene, this.camera);
 
       if (this.isSoftwareGl) {
@@ -749,6 +768,7 @@ export class TitleDiorama3D {
       }
     });
     this.disposableTextures.forEach((t) => t.dispose());
+    this.distantLandscape?.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);

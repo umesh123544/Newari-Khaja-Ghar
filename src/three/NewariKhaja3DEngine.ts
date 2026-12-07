@@ -46,6 +46,7 @@ import {
   makeFoodTexture,
   makeMenuBoardTexture,
   makeNewariWindowTexture,
+  makeRainCurtainTexture,
   makeRoadTexture,
   makeSignTexture,
   makeSkyDomeTexture,
@@ -54,6 +55,10 @@ import {
   makeWoodTexture,
   type PatienceMood,
 } from './textures';
+import {
+  buildDistantNepalLandscape,
+  type DistantLandscapeHandle,
+} from './distantLandscape';
 
 export type ClickAction =
   | { type: 'toggle_flame' }
@@ -125,8 +130,8 @@ const _targetHemiSky = new THREE.Color();
 const _targetHemiGround = new THREE.Color();
 const _targetCloudColor = new THREE.Color();
 
-const RAIN_DROP_COUNT = 320;
-const RAIN_SPLASH_COUNT = 26;
+const RAIN_DROP_COUNT = 1200;
+const RAIN_SPLASH_COUNT = 110;
 
 export class NewariKhaja3DEngine {
   private container: HTMLElement;
@@ -185,6 +190,7 @@ export class NewariKhaja3DEngine {
 
   // Decor groups & outdoor foliage
   private decorGroups: Partial<Record<DecorId, THREE.Group>> = {};
+  private distantLandscape: DistantLandscapeHandle | null = null;
   private foliageSwayItems: { obj: THREE.Object3D; phase: number; amp: number }[] = [];
   private panFoodTextures = new Map<string, THREE.CanvasTexture>();
   private dogRig!: DogRig;
@@ -235,7 +241,10 @@ export class NewariKhaja3DEngine {
   private rainData = new Float32Array(RAIN_DROP_COUNT * 4); // x, y, z, speed
   private splashMesh!: THREE.InstancedMesh;
   private splashMat!: THREE.MeshBasicMaterial;
-  private splashData = new Float32Array(RAIN_SPLASH_COUNT * 4); // x, z, phase, speed
+  private splashData = new Float32Array(RAIN_SPLASH_COUNT * 4); // x, z, phase, y
+  private farRainGroup: THREE.Group | null = null;
+  private farRainMat: THREE.MeshBasicMaterial | null = null;
+  private farRainTex: THREE.CanvasTexture | null = null;
   private rainIntensity = 0;
   private cloudIntensity = 0;
 
@@ -281,7 +290,7 @@ export class NewariKhaja3DEngine {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0xd8cfc4);
-    this.scene.fog = new THREE.Fog(0xd8cfc4, 15, 38);
+    this.scene.fog = new THREE.Fog(0xd8cfc4, 42, 225);
 
     // Panoramic Kathmandu Sky & Himalayan Horizon Dome
     const skyTex = makeSkyDomeTexture();
@@ -292,7 +301,7 @@ export class NewariKhaja3DEngine {
       fog: false,
     });
     const skyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(42, 28, 16),
+      new THREE.SphereGeometry(240, 32, 18),
       this.skyDomeMat
     );
     skyDome.rotation.y = Math.PI / 2;
@@ -311,7 +320,7 @@ export class NewariKhaja3DEngine {
       54,
       Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
       0.1,
-      65
+      360
     );
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = !this.isSoftwareGl;
@@ -324,7 +333,7 @@ export class NewariKhaja3DEngine {
     this.controls.panSpeed = 0.65;
     this.controls.screenSpacePanning = false;
     this.controls.minDistance = 1.35;
-    this.controls.maxDistance = 12.0;
+    this.controls.maxDistance = 24.0;
     this.controls.minAzimuthAngle = -Infinity;
     this.controls.maxAzimuthAngle = Infinity;
     this.controls.minPolarAngle = 0.14;
@@ -334,6 +343,8 @@ export class NewariKhaja3DEngine {
 
     this.setupLighting();
     this.buildShopAndStreet();
+    this.distantLandscape = buildDistantNepalLandscape(this.maxAniso, this.isSoftwareGl);
+    this.scene.add(this.distantLandscape.group);
     this.buildWorkbenchProps();
     this.buildDecorGroups();
     this.buildStreetTraffic();
@@ -371,9 +382,9 @@ export class NewariKhaja3DEngine {
     const landscapeBack = isShortLandscape ? 0.72 : 0;
     const extraBack = Math.max(portraitBack, landscapeBack);
 
-    this.baseCamY = 2.48 + extraBack * 0.34;
+    this.baseCamY = 2.28 + extraBack * 0.30;
     this.baseCamZ = 3.56 + extraBack;
-    this.baseLookY = 0.96;
+    this.baseLookY = 1.06;
     this.baseLookZ = isShortLandscape ? 1.02 : 0.98;
 
     const dist = Math.hypot(
@@ -527,11 +538,11 @@ export class NewariKhaja3DEngine {
     this.scene.add(lowerCounter);
 
     const courtyardGround = new THREE.Mesh(
-      new THREE.PlaneGeometry(46, 46),
+      new THREE.PlaneGeometry(38, 28),
       new THREE.MeshStandardMaterial({ color: 0x4b433b, roughness: 0.94 })
     );
     courtyardGround.rotation.x = -Math.PI / 2;
-    courtyardGround.position.set(0, -0.09, 0);
+    courtyardGround.position.set(0, -0.09, 0.2);
     this.scene.add(courtyardGround);
 
     const shopFloor = new THREE.Mesh(
@@ -691,14 +702,15 @@ export class NewariKhaja3DEngine {
     qr.rotation.y = -0.25;
     this.scene.add(qr);
 
-    // 7. Kathmandu Stone-Paved Sidewalks & Asphalt Road Outside
+    // 7. Kathmandu Stone-Paved Sidewalks & Wide Valley-Spanning Boulevard Road
     const pavementTex = makeStonePavementTexture(this.maxAniso);
+    pavementTex.repeat.set(14, 1);
     this.pavementMat = new THREE.MeshStandardMaterial({
       map: pavementTex,
       roughness: 0.88,
     });
     const nearSidewalk = new THREE.Mesh(
-      new THREE.BoxGeometry(28, 0.1, 2.1),
+      new THREE.BoxGeometry(44, 0.1, 2.1),
       this.pavementMat
     );
     nearSidewalk.position.set(0, -0.05, -0.45);
@@ -706,21 +718,29 @@ export class NewariKhaja3DEngine {
     this.scene.add(nearSidewalk);
 
     const roadTex = makeRoadTexture(this.maxAniso);
+    roadTex.repeat.set(22, 1);
     this.roadMat = new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.9, metalness: 0.08 });
     const road = new THREE.Mesh(
-      new THREE.PlaneGeometry(34, 4.6),
+      new THREE.PlaneGeometry(180, 7.2),
       this.roadMat
     );
     road.rotation.x = -Math.PI / 2;
-    road.position.set(0, -0.02, -3.7);
+    road.position.set(0, -0.02, -5.1);
     road.receiveShadow = !this.isSoftwareGl;
     this.scene.add(road);
 
+    const curbMat = new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.88 });
+    [-1.48, -8.72].forEach((cz) => {
+      const curb = new THREE.Mesh(new THREE.BoxGeometry(180, 0.06, 0.18), curbMat);
+      curb.position.set(0, 0.0, cz);
+      this.scene.add(curb);
+    });
+
     const farSidewalk = new THREE.Mesh(
-      new THREE.BoxGeometry(34, 0.14, 2.2),
+      new THREE.BoxGeometry(46, 0.14, 2.2),
       this.pavementMat
     );
-    farSidewalk.position.set(0, 0.04, -6.9);
+    farSidewalk.position.set(0, 0.04, -9.8);
     this.scene.add(farSidewalk);
 
     // 8. Opposite Kathmandu Brick Buildings with Carved Ankhijhya Windows & Sloped Roofs
@@ -738,8 +758,8 @@ export class NewariKhaja3DEngine {
       signFg: string;
     }[] = [
       {
-        x: -7.0,
-        w: 4.4,
+        x: -8.9,
+        w: 4.2,
         h: 4.2,
         brickHex: '#b45309',
         sign: 'नेपाल डेरी',
@@ -747,8 +767,8 @@ export class NewariKhaja3DEngine {
         signFg: '#ffffff',
       },
       {
-        x: -2.2,
-        w: 4.8,
+        x: -3.9,
+        w: 4.4,
         h: 4.5,
         brickHex: '#9a3412',
         sign: 'मम पसल',
@@ -756,8 +776,8 @@ export class NewariKhaja3DEngine {
         signFg: '#1c1512',
       },
       {
-        x: 2.8,
-        w: 4.8,
+        x: 4.1,
+        w: 4.4,
         h: 4.3,
         brickHex: '#7c2d12',
         sign: 'किराना स्टोर',
@@ -765,8 +785,8 @@ export class NewariKhaja3DEngine {
         signFg: '#fef08a',
       },
       {
-        x: 7.8,
-        w: 4.6,
+        x: 9.1,
+        w: 4.2,
         h: 4.4,
         brickHex: '#881337',
         sign: 'मिठाई भण्डार',
@@ -782,7 +802,7 @@ export class NewariKhaja3DEngine {
         new THREE.BoxGeometry(b.w, b.h, 2.5),
         new THREE.MeshStandardMaterial({ map: brickTex, roughness: 0.86 })
       );
-      bldg.position.set(b.x, b.h / 2, -9.1);
+      bldg.position.set(b.x, b.h / 2, -12.0);
       this.scene.add(bldg);
 
       // Sloped Jhingati tiled roof overhang
@@ -792,7 +812,7 @@ export class NewariKhaja3DEngine {
       );
       roof.rotation.y = Math.PI / 4;
       roof.scale.set(1, 1, 0.65);
-      roof.position.set(b.x, b.h + 0.45, -9.05);
+      roof.position.set(b.x, b.h + 0.45, -11.95);
       this.scene.add(roof);
 
       // Corrugated steel shutter door
@@ -800,13 +820,13 @@ export class NewariKhaja3DEngine {
         new THREE.BoxGeometry(b.w * 0.55, 1.75, 0.08),
         new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.5, metalness: 0.45 })
       );
-      shutter.position.set(b.x, 0.92, -7.82);
+      shutter.position.set(b.x, 0.92, -10.72);
       this.scene.add(shutter);
 
       // Carved Newari Ankhijhya windows
       [-1.15, 1.15].forEach((wx) => {
         const win = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.78, 0.08), winMat);
-        win.position.set(b.x + wx, 2.82, -7.82);
+        win.position.set(b.x + wx, 2.82, -10.72);
         this.scene.add(win);
       });
 
@@ -816,30 +836,30 @@ export class NewariKhaja3DEngine {
         new THREE.PlaneGeometry(b.w * 0.72, 0.52),
         new THREE.MeshBasicMaterial({ map: signTex })
       );
-      sign.position.set(b.x, 2.12, -7.8);
+      sign.position.set(b.x, 2.12, -10.7);
       this.scene.add(sign);
     });
 
     // 9. Iconic Kathmandu Roadside Electric Utility Poles & Sagging Wires
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x57534e, roughness: 0.75, metalness: 0.35 });
-    [-4.6, 4.6].forEach((px) => {
+    [-5.2, 5.2].forEach((px) => {
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 5.2, 10), poleMat);
-      pole.position.set(px, 2.5, -6.2);
+      pole.position.set(px, 2.5, -9.1);
       this.scene.add(pole);
 
       const crossArm = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.08, 0.08), poleMat);
-      crossArm.position.set(px, 4.65, -6.2);
+      crossArm.position.set(px, 4.65, -9.1);
       this.scene.add(crossArm);
     });
 
     const wireMat = new THREE.MeshBasicMaterial({ color: 0x18181b });
     [4.6, 4.45].forEach((wy, idx) => {
       const curve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(-10, wy, -6.2 + idx * 0.12),
-        new THREE.Vector3(-4.6, wy, -6.2 + idx * 0.12),
-        new THREE.Vector3(0, wy - 0.38, -6.2 + idx * 0.12),
-        new THREE.Vector3(4.6, wy, -6.2 + idx * 0.12),
-        new THREE.Vector3(10, wy, -6.2 + idx * 0.12),
+        new THREE.Vector3(-14, wy, -9.1 + idx * 0.12),
+        new THREE.Vector3(-5.2, wy, -9.1 + idx * 0.12),
+        new THREE.Vector3(0, wy - 0.38, -9.1 + idx * 0.12),
+        new THREE.Vector3(5.2, wy, -9.1 + idx * 0.12),
+        new THREE.Vector3(14, wy, -9.1 + idx * 0.12),
       ]);
       const wire = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.012, 4, false), wireMat);
       this.scene.add(wire);
@@ -859,8 +879,8 @@ export class NewariKhaja3DEngine {
       { x: 3.72, y: 0, z: -0.35, scale: 0.94, variant: 'blossom', withPlanter: true, rotY: 2.1 },
       { x: -4.45, y: -0.09, z: 1.55, scale: 1.15, variant: 'blossom', withPlanter: false, rotY: 1.2 },
       { x: 4.45, y: -0.09, z: 1.55, scale: 1.12, variant: 'peepal', withPlanter: false, rotY: 3.6 },
-      { x: -5.65, y: 0.11, z: -6.35, scale: 1.05, variant: 'peepal', withPlanter: true, rotY: 0.9 },
-      { x: 5.65, y: 0.11, z: -6.35, scale: 1.08, variant: 'blossom', withPlanter: true, rotY: 2.8 },
+      { x: -6.15, y: 0.11, z: -9.25, scale: 1.05, variant: 'peepal', withPlanter: true, rotY: 0.9 },
+      { x: 6.15, y: 0.11, z: -9.25, scale: 1.08, variant: 'blossom', withPlanter: true, rotY: 2.8 },
     ];
 
     treeSpecs.forEach((spec, idx) => {
@@ -1209,39 +1229,39 @@ export class NewariKhaja3DEngine {
   private buildStreetTraffic() {
     // Animated street dog walking along background sidewalk, sitting & barking
     this.dogRig = createStreetDog();
-    this.dogRig.group.position.set(this.dogState.x, 0.11, -6.02);
+    this.dogRig.group.position.set(this.dogState.x, 0.11, -8.92);
     this.dogRig.group.rotation.y = 0;
     this.dogRig.group.scale.setScalar(1.32);
     this.enableShadows(this.dogRig.group);
     this.registerClickable(this.dogRig.group, { type: 'dog' });
     this.scene.add(this.dogRig.group);
 
-    // Detailed Scooter (pink/maroon rider), Sajha Bus, Safa Tempo & Motorbike
+    // Detailed Scooter, Sajha Bus, Safa Tempo & Motorbike across the wide 4-lane boulevard
     const scooter = createVehicleMesh('scooter', this.maxAniso);
-    scooter.position.set(-4.5, 0, -2.35);
+    scooter.position.set(-7.5, 0, -2.45);
     this.enableShadows(scooter);
     this.scene.add(scooter);
-    this.trafficPool.push({ group: scooter, x: -4.5, z: -2.35, speed: 2.35 });
+    this.trafficPool.push({ group: scooter, x: -7.5, z: -2.45, speed: 2.45 });
 
     const bus = createVehicleMesh('sajha_bus', this.maxAniso);
-    bus.position.set(8.5, 0, -4.25);
+    bus.position.set(14.0, 0, -6.45);
     bus.rotation.y = Math.PI;
     this.enableShadows(bus);
     this.scene.add(bus);
-    this.trafficPool.push({ group: bus, x: 8.5, z: -4.25, speed: -1.9 });
+    this.trafficPool.push({ group: bus, x: 14.0, z: -6.45, speed: -2.1 });
 
     const tempo = createVehicleMesh('safa_tempo', this.maxAniso);
-    tempo.position.set(-11, 0, -2.95);
+    tempo.position.set(-18.0, 0, -3.95);
     this.enableShadows(tempo);
     this.scene.add(tempo);
-    this.trafficPool.push({ group: tempo, x: -11, z: -2.95, speed: 2.85 });
+    this.trafficPool.push({ group: tempo, x: -18.0, z: -3.95, speed: 3.05 });
 
     const motorbike = createVehicleMesh('motorbike', this.maxAniso);
-    motorbike.position.set(3.5, 0, -3.55);
+    motorbike.position.set(5.5, 0, -7.55);
     motorbike.rotation.y = Math.PI;
     this.enableShadows(motorbike);
     this.scene.add(motorbike);
-    this.trafficPool.push({ group: motorbike, x: 3.5, z: -3.55, speed: -2.55 });
+    this.trafficPool.push({ group: motorbike, x: 5.5, z: -7.55, speed: -2.75 });
 
     // Background sidewalk pedestrians strolling past the opposite shops
     const walkerSpecs: {
@@ -1252,11 +1272,11 @@ export class NewariKhaja3DEngine {
       scale: number;
       phase: number;
     }[] = [
-      { archetype: 'college_didi', x: -3.2, z: -6.42, speed: 1.08, scale: 0.96, phase: 0.4 },
-      { archetype: 'sarangi_artist', x: 1.8, z: -6.88, speed: -0.98, scale: 1.0, phase: 1.9 },
-      { archetype: 'doctor_didi', x: -8.4, z: -6.46, speed: 1.24, scale: 0.98, phase: 3.1 },
-      { archetype: 'mountain_trekker', x: 6.4, z: -6.92, speed: -1.14, scale: 0.97, phase: 4.5 },
-      { archetype: 'festive_aama', x: 10.6, z: -6.48, speed: -0.92, scale: 0.97, phase: 2.3 },
+      { archetype: 'college_didi', x: -3.2, z: -9.32, speed: 1.08, scale: 0.96, phase: 0.4 },
+      { archetype: 'sarangi_artist', x: 1.8, z: -9.78, speed: -0.98, scale: 1.0, phase: 1.9 },
+      { archetype: 'doctor_didi', x: -10.4, z: -9.36, speed: 1.24, scale: 0.98, phase: 3.1 },
+      { archetype: 'mountain_trekker', x: 7.8, z: -9.82, speed: -1.14, scale: 0.97, phase: 4.5 },
+      { archetype: 'festive_aama', x: 13.6, z: -9.38, speed: -0.92, scale: 0.97, phase: 2.3 },
     ];
 
     for (const spec of walkerSpecs) {
@@ -1978,11 +1998,11 @@ export class NewariKhaja3DEngine {
       // Update smooth 360° orbit & zoom controls
       this.controls.update();
 
-      // Animate street traffic, spinning vehicle wheels & dog tail
+      // Animate street traffic, spinning vehicle wheels & dog tail along wide boulevard
       for (const v of this.trafficPool) {
         v.x += v.speed * dt;
-        if (v.speed > 0 && v.x > 13) v.x = -13;
-        if (v.speed < 0 && v.x < -13) v.x = 13;
+        if (v.speed > 0 && v.x > 34) v.x = -34;
+        if (v.speed < 0 && v.x < -34) v.x = 34;
         v.group.position.x = v.x;
 
         const wheels = v.group.userData.wheels as THREE.Object3D[] | undefined;
@@ -2002,8 +2022,8 @@ export class NewariKhaja3DEngine {
       for (let i = 0; i < this.pedestrianPool.length; i++) {
         const p = this.pedestrianPool[i];
         p.x += p.speed * dt;
-        if (p.speed > 0 && p.x > 12) p.x = -12;
-        if (p.speed < 0 && p.x < -12) p.x = 12;
+        if (p.speed > 0 && p.x > 16) p.x = -16;
+        if (p.speed < 0 && p.x < -16) p.x = 16;
 
         p.stridePhase += Math.abs(p.speed) * dt * 6.2;
         const swing = Math.sin(p.stridePhase) * 0.52;
@@ -2158,6 +2178,7 @@ export class NewariKhaja3DEngine {
 
       // Smoothly update dynamic weather lighting, clouds & rain particles
       this.updateWeatherSystem(dt);
+      this.distantLandscape?.update(this.elapsed, dt, this.rainIntensity);
 
       // Gentle breeze sway for tree canopies and blooming flowers around the shop
       const windBoost = 1 + this.rainIntensity * 0.9 + this.cloudIntensity * 0.35;
@@ -2261,11 +2282,11 @@ export class NewariKhaja3DEngine {
     });
 
     const cloudConfigs = [
-      { x: -10, y: 6.4, z: -15, scale: 1.15, speed: 0.35, phase: 0.2 },
-      { x: -3.2, y: 7.1, z: -17, scale: 1.35, speed: 0.28, phase: 1.6 },
-      { x: 4.5, y: 6.6, z: -14, scale: 1.05, speed: 0.42, phase: 3.1 },
-      { x: 11.5, y: 7.4, z: -18, scale: 1.45, speed: 0.24, phase: 4.4 },
-      { x: -15, y: 6.9, z: -16, scale: 1.2, speed: 0.31, phase: 5.2 },
+      { x: -20, y: 8.4, z: -26, scale: 1.55, speed: 0.45, phase: 0.2 },
+      { x: -6.2, y: 10.2, z: -38, scale: 1.95, speed: 0.34, phase: 1.6 },
+      { x: 7.5, y: 9.1, z: -28, scale: 1.45, speed: 0.48, phase: 3.1 },
+      { x: 18.5, y: 11.4, z: -44, scale: 2.15, speed: 0.3, phase: 4.4 },
+      { x: -24, y: 9.8, z: -34, scale: 1.75, speed: 0.38, phase: 5.2 },
     ];
 
     const puffGeo = new THREE.DodecahedronGeometry(0.95, 1);
@@ -2289,8 +2310,8 @@ export class NewariKhaja3DEngine {
       this.cloudClusters.push({ group, speed: cfg.speed, baseY: cfg.y, phase: cfg.phase });
     });
 
-    // 2. Instanced outdoor rain streaks (stays strictly in front of shop awning, z <= 0.15)
-    const rainGeo = new THREE.BoxGeometry(0.009, 0.34, 0.009);
+    // 2. Instanced outdoor rain streaks covering the entire outdoor world (road, trees, river, hills, sides) while keeping indoor shop roof dry
+    const rainGeo = new THREE.BoxGeometry(0.011, 0.48, 0.011);
     this.rainMat = new THREE.MeshBasicMaterial({
       color: 0xdbeafe,
       transparent: true,
@@ -2301,18 +2322,30 @@ export class NewariKhaja3DEngine {
     this.rainMesh.frustumCulled = false;
     this.rainMesh.visible = false;
 
+    const sampleRainPoint = (): [number, number] => {
+      let rx = (Math.random() - 0.5) * 76;
+      let rz = -42 + Math.random() * 58; // z in [-42, +16]
+      // Keep inside of the Khaja Ghar shop sheltered under its roof
+      if (Math.abs(rx) < 3.05 && rz > 0.2 && rz < 2.95) {
+        rz = Math.random() > 0.35 ? -Math.random() * 14 : 3.2 + Math.random() * 8;
+        if (Math.random() > 0.5) {
+          rx = (Math.random() > 0.5 ? 1 : -1) * (3.2 + Math.random() * 24);
+        }
+      }
+      return [rx, rz];
+    };
+
     for (let i = 0; i < RAIN_DROP_COUNT; i++) {
-      const rx = (Math.random() - 0.5) * 14.5;
-      const ry = Math.random() * 7.6;
-      const rz = -10.5 + Math.random() * 10.65; // max z = +0.15 (never rains indoors)
-      const speed = 13.5 + Math.random() * 5.0;
+      const [rx, rz] = sampleRainPoint();
+      const ry = Math.random() * 14.0;
+      const speed = 15.0 + Math.random() * 6.0;
       this.rainData[i * 4] = rx;
       this.rainData[i * 4 + 1] = ry;
       this.rainData[i * 4 + 2] = rz;
       this.rainData[i * 4 + 3] = speed;
 
       _weatherDummy.position.set(rx, ry, rz);
-      _weatherDummy.rotation.set(0, 0, -0.12);
+      _weatherDummy.rotation.set(0, 0, -0.11);
       _weatherDummy.scale.setScalar(1);
       _weatherDummy.updateMatrix();
       this.rainMesh.setMatrixAt(i, _weatherDummy.matrix);
@@ -2320,8 +2353,35 @@ export class NewariKhaja3DEngine {
     this.rainMesh.instanceMatrix.needsUpdate = true;
     this.scene.add(this.rainMesh);
 
-    // 3. Instanced street/pavement rain splash rings
-    const splashGeo = new THREE.RingGeometry(0.03, 0.055, 12);
+    // 2b. Valley-wide monsoon rain sheet curtains (makes distant river, temples, jungle & mountains visibly rain-drenched)
+    this.farRainTex = makeRainCurtainTexture(this.maxAniso);
+    this.farRainMat = new THREE.MeshBasicMaterial({
+      map: this.farRainTex,
+      color: 0xdbeafe,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.farRainGroup = new THREE.Group();
+    this.farRainGroup.visible = false;
+    const curtainSpecs: [number, number, number, number, number, number][] = [
+      [0, 10, -24, 96, 26, 0],
+      [0, 14, -48, 150, 34, 0],
+      [0, 18, -76, 210, 44, 0],
+      [-36, 10, -10, 72, 24, Math.PI / 2],
+      [36, 10, -10, 72, 24, Math.PI / 2],
+    ];
+    curtainSpecs.forEach(([cx, cy, cz, cw, ch, rotY]) => {
+      const sheet = new THREE.Mesh(new THREE.PlaneGeometry(cw, ch), this.farRainMat!);
+      sheet.position.set(cx, cy, cz);
+      sheet.rotation.y = rotY;
+      this.farRainGroup!.add(sheet);
+    });
+    this.scene.add(this.farRainGroup);
+
+    // 3. Instanced rain splash rings across wide road, sidewalks, side yards & river
+    const splashGeo = new THREE.RingGeometry(0.035, 0.068, 12);
     splashGeo.rotateX(-Math.PI / 2);
     this.splashMat = new THREE.MeshBasicMaterial({
       color: 0xe2e8f0,
@@ -2335,10 +2395,21 @@ export class NewariKhaja3DEngine {
     this.splashMesh.visible = false;
 
     for (let i = 0; i < RAIN_SPLASH_COUNT; i++) {
-      this.splashData[i * 4] = (Math.random() - 0.5) * 8.4;
-      this.splashData[i * 4 + 1] = -6.0 + Math.random() * 5.6;
+      let sx = (Math.random() - 0.5) * 44;
+      let sz = -10.5 + Math.random() * 14.5;
+      let sy = 0.012;
+      if (i % 4 === 0) {
+        // River surface raindrop ripples
+        sx = (Math.random() - 0.5) * 34;
+        sz = -18.4 + Math.sin(sx * 0.082) * 2.25 + (Math.random() - 0.5) * 4.5;
+        sy = -0.3;
+      } else if (Math.abs(sx) < 3.2 && sz > 0.1) {
+        sz = -1.5 - Math.random() * 7.2;
+      }
+      this.splashData[i * 4] = sx;
+      this.splashData[i * 4 + 1] = sz;
       this.splashData[i * 4 + 2] = Math.random();
-      this.splashData[i * 4 + 3] = 1.6 + Math.random() * 1.1;
+      this.splashData[i * 4 + 3] = sy;
     }
     this.scene.add(this.splashMesh);
   }
@@ -2390,8 +2461,8 @@ export class NewariKhaja3DEngine {
     }
     if (this.scene.fog instanceof THREE.Fog) {
       this.scene.fog.color.lerp(_targetFogColor, smooth);
-      const targetNear = this.targetWeather === 'rainy' ? 10 : this.targetWeather === 'cloudy' ? 13 : 15;
-      const targetFar = this.targetWeather === 'rainy' ? 26 : this.targetWeather === 'cloudy' ? 32 : 38;
+      const targetNear = this.targetWeather === 'rainy' ? 20 : this.targetWeather === 'cloudy' ? 30 : 42;
+      const targetFar = this.targetWeather === 'rainy' ? 115 : this.targetWeather === 'cloudy' ? 165 : 225;
       this.scene.fog.near += (targetNear - this.scene.fog.near) * smooth;
       this.scene.fog.far += (targetFar - this.scene.fog.far) * smooth;
     }
@@ -2412,36 +2483,49 @@ export class NewariKhaja3DEngine {
     const cloudSpeedScale = this.targetWeather === 'rainy' ? 1.55 : this.targetWeather === 'cloudy' ? 1.15 : 0.7;
     for (const c of this.cloudClusters) {
       c.group.position.x += c.speed * cloudSpeedScale * dt;
-      if (c.group.position.x > 16) c.group.position.x = -16;
+      if (c.group.position.x > 28) c.group.position.x = -28;
       c.group.position.y = c.baseY + Math.sin(this.elapsed * 0.35 + c.phase) * 0.14;
-      const s = 0.78 + this.cloudIntensity * 0.42;
-      c.group.scale.set(s * 1.15, s * 0.85, s);
+      const s = 0.85 + this.cloudIntensity * 0.48;
+      c.group.scale.set(s * 1.3, s * 0.85, s);
     }
 
-    // Update falling rain streaks & ground splashes
+    // Update falling rain streaks, distant monsoon curtains & ground/river splashes everywhere outdoors
     const showRain = this.rainIntensity > 0.03;
     this.rainMesh.visible = showRain;
     this.splashMesh.visible = showRain;
+    if (this.farRainGroup) {
+      this.farRainGroup.visible = showRain;
+    }
 
     if (showRain) {
-      this.rainMat.opacity = this.rainIntensity * 0.48;
-      this.splashMat.opacity = this.rainIntensity * 0.38;
+      this.rainMat.opacity = this.rainIntensity * 0.5;
+      this.splashMat.opacity = this.rainIntensity * 0.42;
+      if (this.farRainMat && this.farRainTex) {
+        this.farRainMat.opacity = this.rainIntensity * 0.34;
+        this.farRainTex.offset.y = (this.farRainTex.offset.y + dt * 1.65) % 1;
+        this.farRainTex.offset.x = (this.farRainTex.offset.x + dt * 0.14) % 1;
+      }
 
       for (let i = 0; i < RAIN_DROP_COUNT; i++) {
         const idx = i * 4;
-        let rx = this.rainData[idx] + dt * 1.1;
+        let rx = this.rainData[idx] + dt * 1.3;
         let ry = this.rainData[idx + 1] - this.rainData[idx + 3] * dt;
-        const rz = this.rainData[idx + 2];
-        if (ry < 0) {
-          ry = 7.4 + Math.random() * 0.8;
-          rx = (Math.random() - 0.5) * 14.5;
+        let rz = this.rainData[idx + 2];
+        if (ry < -0.4) {
+          ry = 12.5 + Math.random() * 2.5;
+          rx = (Math.random() - 0.5) * 76;
+          rz = -42 + Math.random() * 58;
+          if (Math.abs(rx) < 3.05 && rz > 0.2 && rz < 2.95) {
+            rz = -Math.random() * 14;
+          }
+          this.rainData[idx + 2] = rz;
         }
         this.rainData[idx] = rx;
         this.rainData[idx + 1] = ry;
 
         _weatherDummy.position.set(rx, ry, rz);
-        _weatherDummy.rotation.set(0, 0, -0.1);
-        _weatherDummy.scale.set(1, 0.85 + this.rainIntensity * 0.4, 1);
+        _weatherDummy.rotation.set(0, 0, -0.11);
+        _weatherDummy.scale.set(1, 0.9 + this.rainIntensity * 0.45, 1);
         _weatherDummy.updateMatrix();
         this.rainMesh.setMatrixAt(i, _weatherDummy.matrix);
       }
@@ -2449,15 +2533,30 @@ export class NewariKhaja3DEngine {
 
       for (let i = 0; i < RAIN_SPLASH_COUNT; i++) {
         const idx = i * 4;
-        let phase = this.splashData[idx + 2] + this.splashData[idx + 3] * dt;
+        let phase = this.splashData[idx + 2] + dt * 2.1;
         if (phase >= 1) {
           phase = 0;
-          this.splashData[idx] = (Math.random() - 0.5) * 8.4;
-          this.splashData[idx + 1] = -6.0 + Math.random() * 5.6;
+          let sx = (Math.random() - 0.5) * 44;
+          let sz = -10.5 + Math.random() * 14.5;
+          let sy = 0.012;
+          if (i % 4 === 0) {
+            sx = (Math.random() - 0.5) * 34;
+            sz = -18.4 + Math.sin(sx * 0.082) * 2.25 + (Math.random() - 0.5) * 4.5;
+            sy = -0.3;
+          } else if (Math.abs(sx) < 3.2 && sz > 0.1) {
+            sz = -1.5 - Math.random() * 7.2;
+          }
+          this.splashData[idx] = sx;
+          this.splashData[idx + 1] = sz;
+          this.splashData[idx + 3] = sy;
         }
         this.splashData[idx + 2] = phase;
-        const scale = 0.4 + phase * 1.8;
-        _weatherDummy.position.set(this.splashData[idx], 0.012, this.splashData[idx + 1]);
+        const scale = (0.45 + phase * 1.9) * (this.splashData[idx + 3] < -0.1 ? 1.4 : 1.0);
+        _weatherDummy.position.set(
+          this.splashData[idx],
+          this.splashData[idx + 3],
+          this.splashData[idx + 1]
+        );
         _weatherDummy.rotation.set(0, 0, 0);
         _weatherDummy.scale.set(scale, 1, scale);
         _weatherDummy.updateMatrix();
@@ -2591,6 +2690,8 @@ export class NewariKhaja3DEngine {
     this.panFoodTextures.forEach((t) => t.dispose());
     this.panFoodTextures.clear();
     this.menuBoardTex?.dispose();
+    this.farRainTex?.dispose();
+    this.distantLandscape?.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);

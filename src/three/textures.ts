@@ -2103,3 +2103,643 @@ export function makeDesignedPlateTexture(
 
 export type PatienceMood = 'happy' | 'calm' | 'worried' | 'angry';
 
+export function makeRiverWaterTexture(maxAniso = 4): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  const rand = seededRand(812);
+
+  // Rich Himalayan glacial river gradient across channel width (V)
+  const grad = ctx.createLinearGradient(0, 0, 0, 512);
+  grad.addColorStop(0.0, '#3a7d7b');
+  grad.addColorStop(0.14, '#1b6b78');
+  grad.addColorStop(0.5, '#135769');
+  grad.addColorStop(0.86, '#1b6b78');
+  grad.addColorStop(1.0, '#3a7d7b');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Flowing river current ribbons & sunlit shimmer streaks along U (X)
+  for (let i = 0; i < 160; i++) {
+    const y = 18 + rand() * 476;
+    const x = rand() * 512;
+    const len = 45 + rand() * 140;
+    const bright = rand() > 0.45;
+    ctx.strokeStyle = bright
+      ? `rgba(186, 230, 253, ${0.08 + rand() * 0.16})`
+      : `rgba(12, 62, 78, ${0.14 + rand() * 0.18})`;
+    ctx.lineWidth = 1.2 + rand() * 2.8;
+    const wave = (rand() - 0.5) * 14;
+    for (const wrapX of [x - 512, x, x + 512]) {
+      ctx.beginPath();
+      ctx.moveTo(wrapX, y);
+      ctx.bezierCurveTo(wrapX + len * 0.35, y + wave, wrapX + len * 0.7, y - wave, wrapX + len, y);
+      ctx.stroke();
+    }
+  }
+
+  // Bank foam & aerated white-water wisps near top & bottom river edges
+  for (let i = 0; i < 90; i++) {
+    const nearTop = rand() > 0.5;
+    const y = nearTop ? 8 + rand() * 44 : 460 + rand() * 44;
+    const x = rand() * 512;
+    const w = 18 + rand() * 46;
+    ctx.fillStyle = `rgba(240, 249, 255, ${0.12 + rand() * 0.22})`;
+    for (const wrapX of [x - 512, x, x + 512]) {
+      ctx.beginPath();
+      ctx.ellipse(wrapX, y, w * 0.5, 2.2 + rand() * 2.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+export function makeRiverBumpTexture(maxAniso = 4): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  const rand = seededRand(919);
+
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, 512, 512);
+
+  for (let i = 0; i < 320; i++) {
+    const x = rand() * 512;
+    const y = rand() * 512;
+    const rx = 18 + rand() * 46;
+    const ry = 3 + rand() * 7;
+    const lum = Math.floor(85 + rand() * 145);
+    ctx.fillStyle = `rgba(${lum}, ${lum}, ${lum}, 0.24)`;
+    for (const wrapX of [x - 512, x, x + 512]) {
+      for (const wrapY of [y - 512, y, y + 512]) {
+        ctx.beginPath();
+        ctx.ellipse(wrapX, wrapY, rx, ry, (rand() - 0.5) * 0.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+export function makeHillTerrainTexture(maxAniso = 4): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  const rand = seededRand(531);
+
+  ctx.fillStyle = '#3b6431';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Terraced Nepali hillside bands + mossy grass & rich mountain soil patches
+  for (let i = 0; i < 420; i++) {
+    const x = rand() * 512;
+    const y = rand() * 512;
+    const r = 10 + rand() * 34;
+    const tone = rand();
+    ctx.fillStyle =
+      tone < 0.35
+        ? 'rgba(42, 82, 36, 0.24)'
+        : tone < 0.72
+          ? 'rgba(79, 118, 49, 0.20)'
+          : 'rgba(92, 74, 48, 0.16)';
+    for (const wrapX of [x - 512, x, x + 512]) {
+      for (const wrapY of [y - 512, y, y + 512]) {
+        ctx.beginPath();
+        ctx.ellipse(wrapX, wrapY, r * 1.4, r * 0.7, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // Fine grass & terrace contour grain
+  for (let i = 0; i < 2400; i++) {
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(134,179,78,0.09)' : 'rgba(22,42,18,0.11)';
+    ctx.fillRect(rand() * 512, rand() * 512, 3 + rand() * 7, 1.5);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+export function makeHimalayanRockTexture(maxAniso = 4): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  const rand = seededRand(743);
+
+  ctx.fillStyle = '#d4dde8';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Diagonal granite strata & alpine ice-ridge crevices (neutral high-key so vertexColors tint naturally)
+  for (let i = 0; i < 420; i++) {
+    const x = rand() * 512;
+    const y = rand() * 512;
+    const len = 24 + rand() * 64;
+    const shade = rand() > 0.45 ? 'rgba(255,255,255,0.22)' : 'rgba(95,112,135,0.22)';
+    ctx.strokeStyle = shade;
+    ctx.lineWidth = 1.5 + rand() * 4;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + (rand() - 0.3) * len, y + len * 0.85);
+    ctx.stroke();
+  }
+
+  for (let i = 0; i < 2200; i++) {
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.12)' : 'rgba(70,84,104,0.12)';
+    ctx.fillRect(rand() * 512, rand() * 512, 2 + rand() * 3, 2 + rand() * 4);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+export function makeStupaEyesTexture(maxAniso = 4): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+
+  // Gilded Harmika gold background with crimson/azure border
+  ctx.fillStyle = '#eab308';
+  ctx.fillRect(0, 0, 256, 128);
+  ctx.fillStyle = '#b91c1c';
+  ctx.fillRect(0, 0, 256, 12);
+  ctx.fillRect(0, 116, 256, 12);
+  ctx.fillStyle = '#1d4ed8';
+  ctx.fillRect(0, 12, 256, 6);
+  ctx.fillRect(0, 110, 256, 6);
+
+  // Pair of serene Wisdom Eyes + Third Eye + Nepali '१' unity nose symbol
+  for (const ex of [72, 184]) {
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.ellipse(ex, 58, 32, 13, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 3.5;
+    ctx.stroke();
+
+    ctx.fillStyle = '#1e3a8a';
+    ctx.beginPath();
+    ctx.arc(ex, 58, 10, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.arc(ex, 58, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Sweeping brow line
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(ex - 36, 44);
+    ctx.quadraticCurveTo(ex, 30, ex + 36, 44);
+    ctx.stroke();
+  }
+
+  // Third eye urna
+  ctx.fillStyle = '#dc2626';
+  ctx.beginPath();
+  ctx.arc(128, 36, 6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#7f1d1d';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Curly Nepali '१' nose symbol
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 5;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(128, 74, 8, Math.PI * 0.2, Math.PI * 1.9);
+  ctx.quadraticCurveTo(126, 94, 134, 102);
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+export function makeBotanicalLeafSprigTexture(
+  variant: 'peepal' | 'blossom' = 'peepal',
+  maxAniso = 4
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  const rand = seededRand(variant === 'peepal' ? 1181 : 1297);
+
+  ctx.clearRect(0, 0, 512, 512);
+
+  // Draw organic woody central twig + 5 lateral twigs
+  const drawTwig = (x1: number, y1: number, x2: number, y2: number, w: number) => {
+    ctx.strokeStyle = '#4a321e';
+    ctx.lineWidth = w;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.quadraticCurveTo((x1 + x2) * 0.5 + (rand() - 0.5) * 26, (y1 + y2) * 0.5, x2, y2);
+    ctx.stroke();
+  };
+
+  drawTwig(256, 495, 252, 85, 8);
+  const subBranches: [number, number, number, number][] = [
+    [255, 390, 120, 290],
+    [255, 360, 392, 260],
+    [254, 275, 108, 172],
+    [254, 245, 404, 148],
+    [253, 175, 165, 86],
+    [253, 155, 345, 76],
+  ];
+  subBranches.forEach(([x1, y1, x2, y2]) => drawTwig(x1, y1, x2, y2, 4.5));
+
+  // Helper to draw a realistic heart-shaped Peepal leaf (with pointed drip-tip) or lance leaf
+  const drawLeaf = (
+    cx: number,
+    cy: number,
+    angle: number,
+    len: number,
+    wid: number,
+    fillHex: string,
+    veinHex: string
+  ) => {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(angle);
+
+    // Stem petiole
+    ctx.strokeStyle = '#4d6b22';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(0, 8);
+    ctx.lineTo(0, -4);
+    ctx.stroke();
+
+    // Leaf blade gradient
+    const g = ctx.createLinearGradient(-wid, 0, wid, -len);
+    g.addColorStop(0, fillHex);
+    g.addColorStop(1, variant === 'peepal' ? '#65a30d' : '#4d7c0f');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    if (variant === 'peepal') {
+      // Classic Nepali Peepal cordate base + long acuminate drip tip
+      ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(-wid * 1.15, -len * 0.08, -wid, -len * 0.58, -wid * 0.14, -len * 0.84);
+      ctx.lineTo(0, -len * 1.08);
+      ctx.lineTo(wid * 0.14, -len * 0.84);
+      ctx.bezierCurveTo(wid, -len * 0.58, wid * 1.15, -len * 0.08, 0, 0);
+    } else {
+      ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(-wid * 0.9, -len * 0.25, -wid * 0.78, -len * 0.72, 0, -len);
+      ctx.bezierCurveTo(wid * 0.78, -len * 0.72, wid * 0.9, -len * 0.25, 0, 0);
+    }
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(20, 40, 12, 0.55)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    // Crisp central midrib & delicate lateral leaf veins
+    ctx.strokeStyle = veinHex;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(0, -2);
+    ctx.lineTo(0, -len * 0.88);
+    for (let v = 1; v <= 4; v++) {
+      const vy = -len * (v * 0.18);
+      const vw = wid * (0.58 - v * 0.1);
+      ctx.moveTo(0, vy);
+      ctx.lineTo(-vw, vy - len * 0.12);
+      ctx.moveTo(0, vy);
+      ctx.lineTo(vw, vy - len * 0.12);
+    }
+    ctx.stroke();
+
+    ctx.restore();
+  };
+
+  const greens =
+    variant === 'peepal'
+      ? ['#2d6a2e', '#367c2b', '#418932', '#265826', '#4c9436']
+      : ['#245628', '#2e6830', '#387536', '#1e4a22'];
+
+  // Layer 42 lush overlapping individual leaves clustered naturally along the twigs
+  for (let i = 0; i < 44; i++) {
+    const t = i / 44;
+    const baseBranch = subBranches[i % subBranches.length];
+    const along = 0.25 + rand() * 0.85;
+    const lx =
+      THREE.MathUtils.lerp(baseBranch[0], baseBranch[2], along) + (rand() - 0.5) * 68;
+    const ly =
+      THREE.MathUtils.lerp(baseBranch[1], baseBranch[3], along) + (rand() - 0.5) * 62;
+    const angle = Math.atan2(baseBranch[3] - baseBranch[1], baseBranch[2] - baseBranch[0]) +
+      Math.PI / 2 +
+      (rand() - 0.5) * 1.45;
+    const len = 54 + rand() * 34;
+    const wid = 26 + rand() * 14;
+    const hex = greens[Math.floor(t * greens.length + rand() * 2) % greens.length];
+    drawLeaf(lx, ly, angle, len, wid, hex, 'rgba(190, 242, 100, 0.45)');
+  }
+
+  // Crown apex leaf cluster
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 1.4 - Math.PI * 0.7;
+    drawLeaf(
+      252 + (rand() - 0.5) * 56,
+      105 + (rand() - 0.5) * 42,
+      a,
+      58 + rand() * 26,
+      28 + rand() * 10,
+      greens[i % greens.length],
+      'rgba(217, 249, 157, 0.52)'
+    );
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+export function makeHimalayanBumpTexture(maxAniso = 4): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  const rand = seededRand(8821);
+
+  ctx.fillStyle = '#7e7e7e';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Steep vertical glacier couloir channels & serrated granite crags
+  for (let i = 0; i < 360; i++) {
+    const x = rand() * 512;
+    const y = rand() * 512;
+    const len = 28 + rand() * 88;
+    const lum = rand() > 0.46 ? 225 : 38;
+    ctx.strokeStyle = `rgba(${lum}, ${lum}, ${lum}, ${0.14 + rand() * 0.22})`;
+    ctx.lineWidth = 1.4 + rand() * 3.8;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + (rand() - 0.5) * 28, y + len);
+    ctx.stroke();
+  }
+
+  // Diagonal stratified sedimentary rock ledges & wind-blown snow sastrugi
+  for (let i = 0; i < 240; i++) {
+    const x = rand() * 512;
+    const y = rand() * 512;
+    const len = 20 + rand() * 56;
+    const lum = rand() > 0.5 ? 205 : 52;
+    ctx.strokeStyle = `rgba(${lum}, ${lum}, ${lum}, 0.16)`;
+    ctx.lineWidth = 1.2 + rand() * 2.2;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + len, y + (rand() - 0.35) * len * 0.45);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+export function makeJhingatiRoofTexture(maxAniso = 4): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  const rand = seededRand(3309);
+
+  ctx.fillStyle = '#4e2010';
+  ctx.fillRect(0, 0, 512, 512);
+
+  const rows = 16;
+  const cols = 18;
+  const rowH = 512 / rows;
+  const colW = 512 / cols;
+
+  for (let r = 0; r < rows; r++) {
+    const y = r * rowH;
+    for (let c = 0; c < cols; c++) {
+      const x = c * colW;
+      const tone = Math.floor(rand() * 24 - 12);
+      ctx.fillStyle = `rgb(${84 + tone}, ${34 + Math.floor(tone * 0.5)}, ${20 + Math.floor(tone * 0.3)})`;
+      ctx.beginPath();
+      ctx.roundRect(x + 1, y + 1, colW - 2, rowH - 2, [2, 2, 8, 8]);
+      ctx.fill();
+
+      // Highlight rib along tile crest
+      ctx.fillStyle = 'rgba(255, 200, 165, 0.12)';
+      ctx.fillRect(x + 3, y + 2, colW * 0.3, rowH - 6);
+      // Dark shadow under overlapping shingle
+      ctx.fillStyle = 'rgba(18, 6, 3, 0.42)';
+      ctx.fillRect(x, y + rowH - 3, colW, 3);
+    }
+  }
+
+  // Subtle green temple-roof moss & weathered rain patina
+  for (let i = 0; i < 420; i++) {
+    ctx.fillStyle = rand() > 0.3 ? 'rgba(65, 92, 42, 0.14)' : 'rgba(22, 10, 6, 0.14)';
+    ctx.fillRect(rand() * 512, rand() * 512, 4 + rand() * 8, 3 + rand() * 6);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+export function makeMandirWallTexture(maxAniso = 4): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  const rand = seededRand(6113);
+
+  ctx.fillStyle = '#923015';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Fine glazed Nepali Dachi Appa brick masonry
+  const rows = 20;
+  const cols = 10;
+  const rh = 512 / rows;
+  const cw = 512 / cols;
+
+  for (let r = 0; r < rows; r++) {
+    const offset = (r % 2) * (cw * 0.5);
+    for (let c = -1; c <= cols; c++) {
+      const bx = c * cw + offset;
+      const by = r * rh;
+      const shift = Math.floor(rand() * 24 - 12);
+      ctx.fillStyle = `rgb(${152 + shift}, ${48 + Math.floor(shift * 0.4)}, ${24 + Math.floor(shift * 0.25)})`;
+      ctx.fillRect(bx + 1.5, by + 1.5, cw - 3, rh - 3);
+      ctx.fillStyle = 'rgba(255,215,180,0.08)';
+      ctx.fillRect(bx + 2, by + 2, cw - 4, 2);
+    }
+  }
+
+  // Decorative dark carved timber cornice band & brick frieze
+  ctx.fillStyle = '#3b1d0f';
+  ctx.fillRect(0, 76, 512, 34);
+  ctx.fillStyle = '#d97706';
+  for (let x = 16; x < 512; x += 32) {
+    ctx.beginPath();
+    ctx.arc(x, 93, 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Twin carved Newari Ankhijhya lattice windows on upper facade
+  for (const wx of [118, 394]) {
+    ctx.fillStyle = '#2d150a';
+    ctx.fillRect(wx - 46, 150, 92, 118);
+    ctx.strokeStyle = '#5c2d16';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(wx - 42, 154, 84, 110);
+    ctx.fillStyle = '#1a0b05';
+    ctx.fillRect(wx - 30, 168, 60, 82);
+    ctx.strokeStyle = '#78350f';
+    ctx.lineWidth = 2;
+    for (let gx = -20; gx <= 20; gx += 10) {
+      ctx.beginPath();
+      ctx.moveTo(wx + gx, 168);
+      ctx.lineTo(wx + gx, 250);
+      ctx.stroke();
+    }
+    for (let gy = 178; gy <= 240; gy += 12) {
+      ctx.beginPath();
+      ctx.moveTo(wx - 30, gy);
+      ctx.lineTo(wx + 30, gy);
+      ctx.stroke();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+export function makeCarvedStoneTexture(maxAniso = 4): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  const rand = seededRand(4471);
+
+  ctx.fillStyle = '#9c9284';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Chiselled Patan sandstone ashlar stone blocks + decorative frieze carvings
+  const rows = 12;
+  const rh = 512 / rows;
+  for (let r = 0; r < rows; r++) {
+    const cols = r % 3 === 0 ? 12 : 8;
+    const cw = 512 / cols;
+    const shiftX = (r % 2) * (cw * 0.45);
+    for (let c = -1; c <= cols; c++) {
+      const x = c * cw + shiftX;
+      const y = r * rh;
+      const tone = Math.floor(rand() * 22 - 11);
+      ctx.fillStyle = `rgb(${156 + tone}, ${146 + tone}, ${132 + tone})`;
+      ctx.fillRect(x + 2, y + 2, cw - 4, rh - 4);
+      ctx.fillStyle = 'rgba(255,250,240,0.14)';
+      ctx.fillRect(x + 2, y + 2, cw - 4, 3);
+      ctx.fillStyle = 'rgba(35,30,25,0.28)';
+      ctx.fillRect(x, y + rh - 2, cw, 2);
+
+      // Lotus carving notch every 3rd row
+      if (r % 3 === 0) {
+        ctx.strokeStyle = 'rgba(72,62,52,0.45)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(x + cw * 0.5, y + rh * 0.55, Math.min(cw, rh) * 0.24, 0, Math.PI);
+        ctx.stroke();
+      }
+    }
+  }
+
+  for (let i = 0; i < 1800; i++) {
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.06)' : 'rgba(30,28,22,0.08)';
+    ctx.fillRect(rand() * 512, rand() * 512, 2 + rand() * 3, 2);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+export function makeRainCurtainTexture(maxAniso = 4): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  const rand = seededRand(9042);
+
+  ctx.clearRect(0, 0, 256, 256);
+
+  for (let i = 0; i < 160; i++) {
+    const x = rand() * 256;
+    const y = rand() * 256;
+    const len = 18 + rand() * 34;
+    const alpha = 0.09 + rand() * 0.19;
+    ctx.strokeStyle = `rgba(219, 234, 254, ${alpha})`;
+    ctx.lineWidth = 0.9 + rand() * 1.1;
+    for (const wy of [y - 256, y, y + 256]) {
+      for (const wx of [x - 256, x, x + 256]) {
+        ctx.beginPath();
+        ctx.moveTo(wx, wy);
+        ctx.lineTo(wx - len * 0.1, wy + len);
+        ctx.stroke();
+      }
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(16, 4);
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+
+
+

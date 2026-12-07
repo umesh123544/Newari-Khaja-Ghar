@@ -3,6 +3,7 @@ import type { CustomerArchetypeId, DishId, IngredientId } from '../game/data';
 import type { RupeeDenomination } from '../components/NepaliNote';
 import {
   makeBanknoteTexture,
+  makeBotanicalLeafSprigTexture,
   makeBrushedMetalBumpTexture,
   makeContactShadowTexture,
   makeDesignedPlateTexture,
@@ -95,6 +96,7 @@ function getFoodBumpTexture(kind: FoodBumpKind, maxAniso = 4): THREE.CanvasTextu
 let cachedBarkTex: THREE.CanvasTexture | null = null;
 let cachedBarkBump: THREE.CanvasTexture | null = null;
 const cachedLeafTextures: Partial<Record<'peepal' | 'blossom', THREE.CanvasTexture>> = {};
+const cachedSprigTextures: Partial<Record<'peepal' | 'blossom', THREE.CanvasTexture>> = {};
 
 function getTreeTextures(variant: 'peepal' | 'blossom', maxAniso = 4) {
   if (!cachedBarkTex) cachedBarkTex = makeTreeBarkTexture(maxAniso);
@@ -105,10 +107,14 @@ function getTreeTextures(variant: 'peepal' | 'blossom', maxAniso = 4) {
         ? makeLeafCanopyTexture('#2a5c2a', '#4d7c0f', maxAniso)
         : makeLeafCanopyTexture('#2f6b2f', '#65a30d', maxAniso);
   }
+  if (!cachedSprigTextures[variant]) {
+    cachedSprigTextures[variant] = makeBotanicalLeafSprigTexture(variant, maxAniso);
+  }
   return {
     barkTex: cachedBarkTex,
     barkBump: cachedBarkBump,
     leafTex: cachedLeafTextures[variant]!,
+    sprigTex: cachedSprigTextures[variant]!,
   };
 }
 
@@ -4622,143 +4628,262 @@ export function createRealisticTree(
   maxAniso = 4
 ): { group: THREE.Group; canopyGroup: THREE.Group } {
   const group = new THREE.Group();
-  const { barkTex, barkBump, leafTex } = getTreeTextures(variant, maxAniso);
+  const { barkTex, barkBump, leafTex, sprigTex } = getTreeTextures(variant, maxAniso);
 
-  group.add(createContactShadow(0.75, 0.75, 0.44));
+  group.add(createContactShadow(0.84, 0.84, 0.44));
 
+  const stoneMat = new THREE.MeshStandardMaterial({ color: 0x8c8275, roughness: 0.88 });
   if (withPlanter) {
+    // Traditional octagonal Kathmandu Chautara brick planter with sandstone coping
     const planterBrick = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.46, 0.5, 0.15, 14),
+      new THREE.CylinderGeometry(0.49, 0.53, 0.18, 8),
       new THREE.MeshStandardMaterial({
         map: makeTerracottaTexture('#8c3919', maxAniso),
         roughness: 0.86,
       })
     );
-    planterBrick.position.y = 0.075;
+    planterBrick.position.y = 0.09;
     group.add(planterBrick);
 
-    const copingRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.46, 0.032, 8, 16),
-      new THREE.MeshStandardMaterial({ color: 0xb8a38c, roughness: 0.85 })
+    const copingSlab = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.52, 0.52, 0.045, 8),
+      stoneMat
     );
-    copingRing.rotation.x = Math.PI / 2;
-    copingRing.position.y = 0.15;
-    group.add(copingRing);
+    copingSlab.position.y = 0.185;
+    group.add(copingSlab);
 
     const soil = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.42, 0.42, 0.05, 14),
+      new THREE.CylinderGeometry(0.43, 0.43, 0.055, 8),
       new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.95 })
     );
-    soil.position.y = 0.135;
+    soil.position.y = 0.19;
     group.add(soil);
+  } else {
+    // Natural mossy earth mound & weathered base stones
+    const mound = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.36, 0.56, 0.14, 12),
+      new THREE.MeshStandardMaterial({ color: 0x3f4f28, roughness: 0.95 })
+    );
+    mound.position.y = 0.07;
+    group.add(mound);
   }
 
   const barkMat = new THREE.MeshStandardMaterial({
     map: barkTex,
     bumpMap: barkBump,
-    bumpScale: 0.018,
+    bumpScale: 0.022,
     roughness: 0.9,
   });
 
-  const baseY = withPlanter ? 0.14 : 0;
+  const baseY = withPlanter ? 0.19 : 0.06;
 
-  // Exposed flared buttress roots anchored into soil/planter
-  for (let r = 0; r < 5; r++) {
-    const a = (r * Math.PI * 2) / 5 + 0.3;
+  // Exposed twisting flared buttress roots + mossy root pebbles
+  for (let r = 0; r < 6; r++) {
+    const a = (r * Math.PI * 2) / 6 + (r % 2) * 0.18;
+    const rootReach = 0.3 + (r % 2) * 0.06;
     const rootCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, baseY + 0.24, 0),
-      new THREE.Vector3(Math.cos(a) * 0.15, baseY + 0.09, Math.sin(a) * 0.15),
-      new THREE.Vector3(Math.cos(a) * 0.28, baseY, Math.sin(a) * 0.28),
+      new THREE.Vector3(0, baseY + 0.3, 0),
+      new THREE.Vector3(Math.cos(a) * 0.15, baseY + 0.12, Math.sin(a) * 0.15),
+      new THREE.Vector3(
+        Math.cos(a + 0.14) * rootReach,
+        baseY + 0.01,
+        Math.sin(a + 0.14) * rootReach
+      ),
     ]);
-    group.add(new THREE.Mesh(new THREE.TubeGeometry(rootCurve, 8, 0.052, 7, false), barkMat));
+    group.add(new THREE.Mesh(new THREE.TubeGeometry(rootCurve, 9, 0.048, 7, false), barkMat));
+
+    if (r % 2 === 0) {
+      const pebble = new THREE.Mesh(new THREE.DodecahedronGeometry(0.055, 0), stoneMat);
+      pebble.scale.set(1.2, 0.65, 1.0);
+      pebble.position.set(
+        Math.cos(a + 0.4) * 0.28,
+        baseY + 0.02,
+        Math.sin(a + 0.4) * 0.28
+      );
+      group.add(pebble);
+    }
   }
 
-  // Naturally curved Lathe trunk
+  // Naturally curved gnarled Lathe trunk with slight organic lean
   const trunkProfile = [
-    new THREE.Vector2(0.18, 0),
-    new THREE.Vector2(0.14, 0.35),
-    new THREE.Vector2(0.118, 0.9),
-    new THREE.Vector2(0.1, 1.48),
-    new THREE.Vector2(0.075, 1.82),
+    new THREE.Vector2(0.19, 0),
+    new THREE.Vector2(0.145, 0.32),
+    new THREE.Vector2(0.125, 0.72),
+    new THREE.Vector2(0.112, 1.16),
+    new THREE.Vector2(0.095, 1.54),
+    new THREE.Vector2(0.072, 1.82),
   ];
   const trunk = new THREE.Mesh(new THREE.LatheGeometry(trunkProfile, 14), barkMat);
   trunk.position.y = baseY;
   group.add(trunk);
 
-  // Upper swaying boughs + layered botanical canopy crown
+  // Upper swaying boughs + secondary twigs + alpha-cutout botanical leaf sprays
   const canopyGroup = new THREE.Group();
-  canopyGroup.position.set(0, baseY + 1.56, 0);
+  canopyGroup.position.set(0, baseY + 1.54, 0);
   group.add(canopyGroup);
 
-  const limbAngles = [0.2, 1.85, 3.45, 5.05];
+  const twigTips: THREE.Vector3[] = [];
+  const limbAngles = [0.15, 1.22, 2.32, 3.38, 4.46, 5.48];
   limbAngles.forEach((a, idx) => {
-    const reach = 0.72 + (idx % 2) * 0.18;
-    const rise = 0.65 + (idx % 2) * 0.2;
-    const limbCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 0, 0),
-      new THREE.Vector3(Math.cos(a) * (reach * 0.48), rise * 0.52, Math.sin(a) * (reach * 0.48)),
-      new THREE.Vector3(Math.cos(a) * reach, rise, Math.sin(a) * reach),
-    ]);
-    canopyGroup.add(new THREE.Mesh(new THREE.TubeGeometry(limbCurve, 8, 0.052, 7, false), barkMat));
-  });
+    const reach = 0.78 + (idx % 3) * 0.14;
+    const rise = 0.58 + (idx % 2) * 0.24;
+    const midPt = new THREE.Vector3(
+      Math.cos(a) * (reach * 0.48),
+      rise * 0.52,
+      Math.sin(a) * (reach * 0.48)
+    );
+    const tipPt = new THREE.Vector3(Math.cos(a) * reach, rise, Math.sin(a) * reach);
+    const limbCurve = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0, 0), midPt, tipPt]);
+    canopyGroup.add(new THREE.Mesh(new THREE.TubeGeometry(limbCurve, 9, 0.045, 7, false), barkMat));
+    twigTips.push(tipPt);
 
-  const leafMatMain = new THREE.MeshStandardMaterial({
-    map: leafTex,
-    roughness: 0.8,
-  });
-  const leafMatSun = new THREE.MeshStandardMaterial({
-    map: leafTex,
-    color: 0xd9f99d,
-    roughness: 0.78,
-  });
-
-  const foliagePuffs: [number, number, number, number, boolean][] = [
-    [0, 0.92, 0, 0.68, true],
-    [-0.58, 0.56, 0.28, 0.58, false],
-    [0.62, 0.62, -0.22, 0.6, true],
-    [0.14, 0.52, 0.62, 0.56, true],
-    [-0.22, 0.58, -0.62, 0.58, false],
-    [-0.44, 0.98, -0.34, 0.52, true],
-    [0.46, 0.96, 0.34, 0.5, true],
-    [0.05, 1.24, -0.08, 0.52, true],
-  ];
-
-  foliagePuffs.forEach(([fx, fy, fz, rad, sunny], idx) => {
-    const geo = new THREE.IcosahedronGeometry(rad, 1);
-    const pos = geo.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const vx = pos.getX(i);
-      const vy = pos.getY(i);
-      const vz = pos.getZ(i);
-      const n = 1 + Math.sin(vx * 5 + idx) * 0.11 + Math.cos(vz * 5 - idx) * 0.1;
-      pos.setXYZ(i, vx * n * 1.14, vy * n * 0.82, vz * n * 1.08);
-    }
-    geo.computeVertexNormals();
-    const puff = new THREE.Mesh(geo, sunny ? leafMatSun : leafMatMain);
-    puff.position.set(fx, fy, fz);
-    canopyGroup.add(puff);
-  });
-
-  if (variant === 'blossom') {
-    const blossomMat = new THREE.MeshStandardMaterial({
-      color: 0xe11d48,
-      roughness: 0.58,
-    });
-    const warmBlossomMat = new THREE.MeshStandardMaterial({
-      color: 0xfb7185,
-      roughness: 0.55,
-    });
-    for (let b = 0; b < 14; b++) {
-      const a = b * 2.39996;
-      const r = 0.42 + (b % 3) * 0.24;
-      const by = 0.55 + ((b * 7) % 5) * 0.16;
-      const cluster = new THREE.Mesh(
-        new THREE.DodecahedronGeometry(0.085 + (b % 3) * 0.02),
-        b % 2 === 0 ? blossomMat : warmBlossomMat
+    // Secondary forked twigs sprouting upward and outward from each main limb
+    for (const side of [-1, 1]) {
+      const subAngle = a + side * 0.48;
+      const subLen = 0.42 + (idx % 2) * 0.1;
+      const subTip = new THREE.Vector3(
+        midPt.x + Math.cos(subAngle) * subLen,
+        midPt.y + 0.38 + (side > 0 ? 0.12 : 0),
+        midPt.z + Math.sin(subAngle) * subLen
       );
-      cluster.position.set(Math.cos(a) * r, by, Math.sin(a) * r);
-      canopyGroup.add(cluster);
+      const twigCurve = new THREE.CatmullRomCurve3([
+        midPt.clone(),
+        midPt.clone().lerp(subTip, 0.5).add(new THREE.Vector3(0, 0.08, 0)),
+        subTip,
+      ]);
+      canopyGroup.add(
+        new THREE.Mesh(new THREE.TubeGeometry(twigCurve, 6, 0.022, 6, false), barkMat)
+      );
+      twigTips.push(subTip);
     }
+
+    // Slender hanging Peepal aerial tendrils from lower boughs
+    if (variant === 'peepal' && idx % 2 === 0) {
+      const vineCurve = new THREE.CatmullRomCurve3([
+        midPt.clone(),
+        new THREE.Vector3(midPt.x * 1.08, midPt.y - 0.34, midPt.z * 1.08),
+        new THREE.Vector3(midPt.x * 1.12, midPt.y - 0.68, midPt.z * 1.12),
+      ]);
+      canopyGroup.add(
+        new THREE.Mesh(new THREE.TubeGeometry(vineCurve, 6, 0.011, 5, false), barkMat)
+      );
+    }
+  });
+
+  // Shaded inner foliage core for realistic crown density (not hollow!)
+  const innerCoreMat = new THREE.MeshStandardMaterial({
+    map: leafTex,
+    color: 0x1d4b22,
+    roughness: 0.92,
+  });
+  const coreSpecs: [number, number, number, number][] = [
+    [0, 0.68, 0, 0.44],
+    [-0.36, 0.5, 0.24, 0.32],
+    [0.38, 0.54, -0.2, 0.32],
+    [0.04, 0.88, 0.08, 0.34],
+  ];
+  coreSpecs.forEach(([cx, cy, cz, cr]) => {
+    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(cr, 1), innerCoreMat);
+    core.scale.set(1.12, 0.85, 1.08);
+    core.position.set(cx, cy, cz);
+    canopyGroup.add(core);
+  });
+
+  // Curved alpha-cutout botanical leaf sprig cards with dappled leaf shadows
+  const sprigGeo = new THREE.PlaneGeometry(0.76, 0.8, 3, 3);
+  const sPos = sprigGeo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < sPos.count; i++) {
+    const sx = sPos.getX(i);
+    const sy = sPos.getY(i);
+    // Gentle botanical arch/cup so every sprig catches directional sunlight naturally
+    sPos.setZ(i, -(sx * sx + sy * sy) * 0.42);
+  }
+  sprigGeo.computeVertexNormals();
+
+  const sprigMatSun = new THREE.MeshStandardMaterial({
+    map: sprigTex,
+    alphaTest: 0.36,
+    side: THREE.DoubleSide,
+    roughness: 0.72,
+    color: 0xf7fee7,
+  });
+  const sprigMatMid = new THREE.MeshStandardMaterial({
+    map: sprigTex,
+    alphaTest: 0.36,
+    side: THREE.DoubleSide,
+    roughness: 0.78,
+    color: 0xd9f99d,
+  });
+  const sprigDepthMat = new THREE.MeshDepthMaterial({
+    depthPacking: THREE.RGBADepthPacking,
+    map: sprigTex,
+    alphaTest: 0.36,
+  });
+
+  const addSprigCluster = (center: THREE.Vector3, scale: number, seed: number) => {
+    for (let p = 0; p < 2; p++) {
+      const card = new THREE.Mesh(sprigGeo, (seed + p) % 3 === 0 ? sprigMatMid : sprigMatSun);
+      card.customDepthMaterial = sprigDepthMat;
+      card.position.copy(center);
+      card.rotation.set(
+        ((seed % 5) - 2) * 0.24 + p * 0.38,
+        seed * 1.15 + p * 1.48,
+        ((seed % 3) - 1) * 0.3
+      );
+      card.scale.setScalar(scale * (p === 0 ? 1.0 : 0.88));
+      canopyGroup.add(card);
+    }
+  };
+
+  twigTips.forEach((tip, idx) => {
+    addSprigCluster(tip, idx < 6 ? 1.08 : 0.92, idx);
+  });
+
+  // High crown zenith sprig clusters
+  const apexPts: [number, number, number][] = [
+    [0, 1.18, 0],
+    [-0.38, 1.02, 0.24],
+    [0.36, 1.04, -0.22],
+    [0.12, 1.06, 0.42],
+    [-0.14, 1.0, -0.4],
+  ];
+  apexPts.forEach(([ax, ay, az], idx) => {
+    addSprigCluster(new THREE.Vector3(ax, ay, az), 1.02, idx + 20);
+  });
+
+  // Multi-petal 3D blossom clusters on flowering Laliguras/Sakura-style street trees
+  if (variant === 'blossom') {
+    const petalMatA = new THREE.MeshStandardMaterial({
+      color: 0xe11d48,
+      roughness: 0.48,
+      side: THREE.DoubleSide,
+    });
+    const petalMatB = new THREE.MeshStandardMaterial({
+      color: 0xfb7185,
+      roughness: 0.46,
+      side: THREE.DoubleSide,
+    });
+    const stamenMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, roughness: 0.4 });
+    const petalGeo = new THREE.CircleGeometry(0.036, 6);
+
+    twigTips.forEach((tip, idx) => {
+      const flower = new THREE.Group();
+      flower.position.copy(tip).add(new THREE.Vector3(0, 0.08, 0));
+      flower.rotation.set((idx % 3) * 0.3, idx * 0.9, 0.25);
+
+      for (let p = 0; p < 5; p++) {
+        const pa = (p * Math.PI * 2) / 5;
+        const pet = new THREE.Mesh(petalGeo, idx % 2 === 0 ? petalMatA : petalMatB);
+        pet.position.set(Math.cos(pa) * 0.032, 0.008, Math.sin(pa) * 0.032);
+        pet.rotation.x = -Math.PI * 0.36;
+        pet.rotation.z = -pa;
+        flower.add(pet);
+      }
+      const center = new THREE.Mesh(new THREE.SphereGeometry(0.015, 6, 6), stamenMat);
+      center.position.y = 0.012;
+      flower.add(center);
+      canopyGroup.add(flower);
+    });
   }
 
   return { group, canopyGroup };

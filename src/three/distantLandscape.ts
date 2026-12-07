@@ -1,0 +1,1388 @@
+import * as THREE from 'three';
+import { createRealisticTree } from './models';
+import {
+  makeCarvedStoneTexture,
+  makeHillTerrainTexture,
+  makeHimalayanBumpTexture,
+  makeHimalayanRockTexture,
+  makeJhingatiRoofTexture,
+  makeMandirWallTexture,
+  makeRiverBumpTexture,
+  makeRiverWaterTexture,
+  makeStupaEyesTexture,
+} from './textures';
+
+export interface DistantLandscapeHandle {
+  group: THREE.Group;
+  update: (elapsed: number, dt: number, rainIntensity: number) => void;
+  dispose: () => void;
+}
+
+function createSeededRand(seed: number): () => number {
+  let s = seed | 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) | 0;
+    return ((s >>> 0) % 100000) / 100000;
+  };
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = THREE.MathUtils.clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+export function getRiverCenterZ(x: number): number {
+  return -18.4 + Math.sin(x * 0.082) * 2.25 + Math.cos(x * 0.038) * 1.05;
+}
+
+export function getRiverHalfWidth(x: number): number {
+  return 3.35 + Math.sin(x * 0.13 + 0.5) * 0.62;
+}
+
+export function getValleyTerrainHeight(x: number, z: number): number {
+  const rCenter = getRiverCenterZ(x);
+  const rHalfW = getRiverHalfWidth(x);
+  const distRiver = Math.abs(z - rCenter);
+
+  const backRamp = smoothstep(-22.5, -65, z);
+  const sideRamp = smoothstep(16.0, 50, Math.abs(x));
+  const farBackRidge = smoothstep(-51, -112, z);
+
+  const undulation =
+    Math.sin(x * 0.065 + 0.4) * Math.cos(z * 0.072 - 0.3) * 3.1 +
+    Math.sin(x * 0.14 - z * 0.09) * 1.45 +
+    Math.cos(x * 0.27 + z * 0.21) * 0.52;
+
+  let h =
+    backRamp * (5.6 + undulation * 0.85) +
+    sideRamp * (4.4 + undulation * 0.65) +
+    farBackRidge * (9.2 + Math.abs(Math.sin(x * 0.055)) * 4.8);
+
+  const northBankClear = smoothstep(rHalfW + 0.8, rHalfW + 6.5, distRiver);
+  h *= northBankClear;
+
+  // Scenic Himalayan river gorge opening along center-north
+  if (z < -21) {
+    const gorgeMask = 1 - smoothstep(2.8, 12.5, Math.abs(x + Math.sin(z * 0.06) * 2.2));
+    h *= THREE.MathUtils.lerp(1.0, 0.32, gorgeMask);
+  }
+
+  // Dedicated scenic terraces for temples
+  const flattenPlateau = (px: number, pz: number, radius: number, targetY: number) => {
+    const d = Math.hypot(x - px, z - pz);
+    const blend = 1 - smoothstep(radius * 0.45, radius, d);
+    h = THREE.MathUtils.lerp(h, targetY, blend);
+  };
+
+  flattenPlateau(-0.7, -26.0, 5.4, 0.95);
+  flattenPlateau(5.8, -33.5, 6.2, 3.55);
+  flattenPlateau(14.8, -24.2, 4.8, 1.35);
+  flattenPlateau(-12.8, -23.6, 4.6, 0.9);
+
+  // Central stone ghat path leading from street alley to the river bridge
+  const inCentralPath =
+    Math.abs(x) < 2.6 && z <= -12.6 && z >= rCenter - rHalfW - 0.5;
+  if (inCentralPath) {
+    const pathBlend = 1 - smoothstep(1.4, 2.6, Math.abs(x));
+    h = THREE.MathUtils.lerp(h, 0.08, pathBlend);
+  }
+
+  // Recessed riverbed channel
+  if (distRiver < rHalfW + 1.8) {
+    const bankT = smoothstep(rHalfW - 0.5, rHalfW + 1.8, distRiver);
+    const bedDepth = -1.25 + Math.sin(x * 0.25) * 0.08;
+    h = THREE.MathUtils.lerp(bedDepth, Math.max(0.18, h), bankT);
+  }
+
+  // Valley-wide wide road corridor (keeps the 180m boulevard clear of hills across all X)
+  if (z > -11.4 && z < 0.8) {
+    const roadCorridorMask =
+      smoothstep(-11.4, -9.6, z) * (1 - smoothstep(-1.0, 0.8, z));
+    h = THREE.MathUtils.lerp(h, -0.18, roadCorridorMask);
+  }
+
+  // Keep Kathmandu urban core flat below courtyard/road plane (-0.22)
+  const inUrbanX = smoothstep(15.2, 18.5, Math.abs(x));
+  const outUrbanZFront = smoothstep(11.5, 18.0, z);
+  const outUrbanZBack = smoothstep(-13.4, -15.8, z);
+  const urbanMask = Math.max(inUrbanX, outUrbanZFront, outUrbanZBack);
+  h = THREE.MathUtils.lerp(-0.22, h, urbanMask);
+
+  return h;
+}
+
+// 5-Octave domain-warped ridged multifractal Himalayan heightfield
+function getHimalayaHeight(x: number, z: number): number {
+  const distZ = Math.max(0, -z - 60);
+  const edgeFade = smoothstep(-60, -86, z) * (1 - smoothstep(122, 150, Math.abs(x)));
+  if (edgeFade <= 0.001) return 0;
+
+  // Domain warp coordinates so ridges twist naturally like real tectonic folds
+  const wx = x + Math.sin(z * 0.045) * 8.5 + Math.cos(x * 0.03) * 4.2;
+  const wz = z + Math.cos(x * 0.042) * 7.5;
+
+  const ridge = (nx: number, nz: number) => {
+    const s = Math.sin(nx) * Math.cos(nz) + 0.45 * Math.sin(nx * 0.7 - nz * 0.9);
+    return Math.max(0, 1 - Math.abs(s) * 0.78);
+  };
+
+  // Rotated multi-octave arêtes (knife-edge mountain ridges)
+  const r1 = Math.pow(ridge(wx * 0.031 + 0.6, wz * 0.041 - 0.3), 1.85);
+  const r2 = Math.pow(ridge(wx * 0.068 - wz * 0.048 + 1.4, wz * 0.074 + wx * 0.032), 1.75) * 0.56;
+  const r3 = Math.pow(ridge(wx * 0.145 + wz * 0.09 - 0.8, wz * 0.155 - wx * 0.08), 1.65) * 0.28;
+  const r4 = Math.pow(ridge(wx * 0.29 - 1.2, wz * 0.31 + 0.7), 1.5) * 0.14;
+  // Fine glacial gully ribs
+  const couloir = Math.pow(Math.abs(Math.sin(wx * 0.42 + wz * 0.18)), 0.75) * 0.09;
+
+  // Named Himalayan massif peaks with sharp directional spurs (arete ridges)
+  const peaks: { px: number; pz: number; rx: number; rz: number; amp: number; rot: number }[] = [
+    { px: -88, pz: -106, rx: 28, rz: 20, amp: 24, rot: 0.35 },
+    { px: -56, pz: -98, rx: 24, rz: 19, amp: 29, rot: -0.25 },
+    { px: -25, pz: -93, rx: 21, rz: 18, amp: 31, rot: 0.42 },
+    { px: -3, pz: -89, rx: 17, rz: 15, amp: 34.5, rot: -0.18 }, // Main central Machhapuchhre spire
+    { px: 11, pz: -96, rx: 18, rz: 16, amp: 37.5, rot: 0.22 }, // Towering twin massif behind valley
+    { px: 28, pz: -108, rx: 22, rz: 18, amp: 33, rot: -0.35 },
+    { px: 56, pz: -100, rx: 25, rz: 20, amp: 30, rot: 0.28 },
+    { px: 90, pz: -105, rx: 27, rz: 21, amp: 26, rot: -0.22 },
+    { px: -114, pz: -86, rx: 24, rz: 20, amp: 20, rot: 0.5 },
+    { px: 116, pz: -88, rx: 24, rz: 20, amp: 21, rot: -0.45 },
+  ];
+
+  let peakBoost = 0;
+  for (const p of peaks) {
+    const dx = x - p.px;
+    const dz = z - p.pz;
+    const c = Math.cos(p.rot);
+    const s = Math.sin(p.rot);
+    const lx = (dx * c - dz * s) / p.rx;
+    const lz = (dx * s + dz * c) / p.rz;
+    // Star-shaped pyramidal ridge profile (sharp spurs radiating along X and Z axes!)
+    const spur = Math.min(Math.abs(lx), Math.abs(lz)) * 0.34;
+    const dist = Math.hypot(lx, lz) - spur * 0.45;
+    const t = Math.max(0, 1 - dist);
+    if (t > 0) {
+      peakBoost += Math.pow(t, 1.48) * p.amp;
+    }
+  }
+
+  const alpineBase = (r1 + r2 + r3 + r4 - couloir) * (6.2 + Math.min(20, distZ * 0.32));
+  return Math.max(0, (alpineBase + peakBoost) * edgeFade);
+}
+
+function createPrayerFlagString(
+  start: THREE.Vector3,
+  end: THREE.Vector3,
+  sag: number,
+  flagCount: number,
+  flagSize: number,
+  animatedFlags: { mesh: THREE.Object3D; phase: number }[]
+): THREE.Group {
+  const group = new THREE.Group();
+  const mid = new THREE.Vector3().addVectors(start, end).multiplyScalar(0.5);
+  mid.y -= sag;
+
+  const curve = new THREE.QuadraticBezierCurve3(start, mid, end);
+  const ropeGeo = new THREE.TubeGeometry(curve, 14, 0.013, 4, false);
+  const ropeMat = new THREE.MeshBasicMaterial({ color: 0x334155 });
+  group.add(new THREE.Mesh(ropeGeo, ropeMat));
+
+  const palette = [0x2563eb, 0xf8fafc, 0xdc2626, 0x16a34a, 0xeab308];
+  const flagGeo = new THREE.PlaneGeometry(flagSize, flagSize * 1.25);
+  flagGeo.translate(0, -flagSize * 0.62, 0);
+
+  const flagMats = palette.map(
+    (c) =>
+      new THREE.MeshStandardMaterial({
+        color: c,
+        roughness: 0.78,
+        side: THREE.DoubleSide,
+      })
+  );
+
+  const dir = new THREE.Vector3().subVectors(end, start).normalize();
+  const yaw = Math.atan2(dir.z, dir.x);
+
+  for (let i = 1; i <= flagCount; i++) {
+    const t = i / (flagCount + 1);
+    const pt = curve.getPoint(t);
+    const flag = new THREE.Mesh(flagGeo, flagMats[i % flagMats.length]);
+    flag.position.copy(pt);
+    flag.rotation.y = -yaw;
+    group.add(flag);
+    animatedFlags.push({ mesh: flag, phase: i * 0.75 + start.x * 0.4 });
+  }
+
+  return group;
+}
+
+// Helper to build a sculpted scalloped Jhingati Pagoda roof tier with upturned corners & corner bells
+function createPagodaRoofTier(
+  radius: number,
+  height: number,
+  roofMat: THREE.Material,
+  woodMat: THREE.Material,
+  goldMat: THREE.Material,
+  withFrontBanner: boolean
+): THREE.Group {
+  const tier = new THREE.Group();
+
+  // Subdivided square pyramid roof with curved Nepali pagoda droop & upturned corner tips
+  const roofGeo = new THREE.ConeGeometry(radius, height, 4, 4);
+  const pos = roofGeo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const rNorm = Math.min(1, Math.hypot(x, z) / Math.max(0.01, radius));
+    // Concave pagoda sweep + subtle corner lift
+    const cornerFlare = Math.pow(rNorm, 2.2) * height * 0.24;
+    const midSag = Math.sin(rNorm * Math.PI) * height * 0.1;
+    pos.setY(i, y - midSag + cornerFlare);
+  }
+  roofGeo.computeVertexNormals();
+
+  const roof = new THREE.Mesh(roofGeo, roofMat);
+  roof.rotation.y = Math.PI / 4;
+  tier.add(roof);
+
+  // Carved dark timber eave beam & ornamental dentil trim under the roof skirt
+  const eaveSpan = radius * 1.41;
+  const trim = new THREE.Mesh(
+    new THREE.BoxGeometry(eaveSpan, 0.075, eaveSpan),
+    woodMat
+  );
+  trim.position.y = -height * 0.44;
+  tier.add(trim);
+
+  // 4 upturned golden corner finials + hanging brass temple bells (Ghanta) at the eaves
+  const halfSpan = eaveSpan * 0.49;
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const cx = sx * halfSpan;
+      const cz = sz * halfSpan;
+      const eaveBird = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.14, 6), goldMat);
+      eaveBird.position.set(cx, -height * 0.34, cz);
+      eaveBird.rotation.z = -sx * 0.45;
+      eaveBird.rotation.x = sz * 0.45;
+      tier.add(eaveBird);
+
+      const bell = new THREE.Mesh(new THREE.ConeGeometry(0.048, 0.1, 8), goldMat);
+      bell.position.set(cx * 0.94, -height * 0.54, cz * 0.94);
+      tier.add(bell);
+    }
+  }
+
+  // Traditional gilded brass banner strip (Pata / Kinkini) running down front center roof slope
+  if (withFrontBanner) {
+    const slopeLen = Math.hypot(radius * 0.72, height);
+    const banner = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.035, slopeLen),
+      goldMat
+    );
+    banner.position.set(0, 0.02, radius * 0.36);
+    banner.rotation.x = Math.atan2(height, radius * 0.72);
+    tier.add(banner);
+  }
+
+  return tier;
+}
+
+// Hyper-Detailed 3-Tier Newari Pagoda Mandir (Nyatapola / Taleju Style)
+function createNewariPagodaMandir(
+  maxAniso: number,
+  scale = 1,
+  disposableTextures?: THREE.Texture[]
+): THREE.Group {
+  const mandir = new THREE.Group();
+
+  const carvedStoneTex = makeCarvedStoneTexture(maxAniso);
+  const mandirWallTex = makeMandirWallTexture(maxAniso);
+  const jhingatiTex = makeJhingatiRoofTexture(maxAniso);
+  jhingatiTex.repeat.set(3, 2);
+  disposableTextures?.push(carvedStoneTex, mandirWallTex, jhingatiTex);
+
+  const stoneMat = new THREE.MeshStandardMaterial({ map: carvedStoneTex, roughness: 0.88 });
+  const darkStoneMat = new THREE.MeshStandardMaterial({ color: 0x57534e, roughness: 0.9 });
+  const brickWallMat = new THREE.MeshStandardMaterial({ map: mandirWallTex, roughness: 0.82 });
+  const roofMat = new THREE.MeshStandardMaterial({ map: jhingatiTex, roughness: 0.76 });
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x3b1d0f, roughness: 0.7 });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    roughness: 0.22,
+    metalness: 0.9,
+  });
+
+  // 1. Stone Courtyard Parapet Floor (Chauk) + 3-Stepped Peti Plinth
+  const chauk = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.14, 5.8), darkStoneMat);
+  chauk.position.y = 0.07;
+  mandir.add(chauk);
+
+  const steps: [number, number, number][] = [
+    [4.65, 0.38, 0.28],
+    [3.85, 0.34, 0.64],
+    [3.08, 0.32, 0.96],
+  ];
+  steps.forEach(([w, h, y]) => {
+    const step = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), stoneMat);
+    step.position.y = y;
+    mandir.add(step);
+  });
+
+  // Front ceremonial staircase with stone cheek walls
+  for (let s = 0; s < 5; s++) {
+    const tread = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.22, 0.36), darkStoneMat);
+    tread.position.set(0, 0.14 + s * 0.21, 2.52 - s * 0.3);
+    mandir.add(tread);
+  }
+  [-0.78, 0.78].forEach((cx) => {
+    const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.85, 1.55), stoneMat);
+    cheek.position.set(cx, 0.48, 2.02);
+    cheek.rotation.x = 0.54;
+    mandir.add(cheek);
+  });
+
+  // Twin Carved Stone Guardian Lions (Singha) with manes & pedestals flanking stairs
+  [-0.96, 0.96].forEach((lx) => {
+    const ped = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.48, 0.42), darkStoneMat);
+    ped.position.set(lx, 0.56, 2.26);
+    mandir.add(ped);
+
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.26, 0.34), stoneMat);
+    body.position.set(lx, 0.92, 2.24);
+    mandir.add(body);
+
+    const chest = new THREE.Mesh(new THREE.DodecahedronGeometry(0.16, 0), stoneMat);
+    chest.position.set(lx, 1.06, 2.33);
+    mandir.add(chest);
+
+    const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.13, 0), darkStoneMat);
+    head.position.set(lx, 1.19, 2.37);
+    mandir.add(head);
+  });
+
+  // Ceremonial Brass Hanging Temple Bell (Ghanta) Archway + Diyo Lamp Stand at entrance
+  const bellPostMat = woodMat;
+  [-0.58, 0.58].forEach((bx) => {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.95, 8), bellPostMat);
+    post.position.set(bx, 1.48, 2.38);
+    mandir.add(post);
+  });
+  const bellBar = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.07, 0.08), bellPostMat);
+  bellBar.position.set(0, 1.94, 2.38);
+  mandir.add(bellBar);
+
+  const mainBell = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.24, 12), goldMat);
+  mainBell.position.set(0, 1.76, 2.38);
+  mandir.add(mainBell);
+
+  const bellClapper = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 8), goldMat);
+  bellClapper.position.set(0, 1.63, 2.38);
+  mandir.add(bellClapper);
+
+  // Brass Diyo Oil Lamp stand & Trident (Trishul) on side of courtyard
+  const diyoStem = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.09, 0.72, 10), goldMat);
+  diyoStem.position.set(1.85, 0.5, 2.25);
+  mandir.add(diyoStem);
+  const diyoBowl = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.06, 0.09, 12), goldMat);
+  diyoBowl.position.set(1.85, 0.88, 2.25);
+  mandir.add(diyoBowl);
+
+  // 2. Red-Brick Dachi Appa Sanctum + Pillared Timber Colonnade + Ornate Golden Torana
+  const sanctum = new THREE.Mesh(new THREE.BoxGeometry(2.18, 1.62, 2.18), brickWallMat);
+  sanctum.position.y = 1.92;
+  mandir.add(sanctum);
+
+  // Colonnade perimeter wooden pillars (12 carved pillars around ground gallery)
+  for (const side of [-1, 1]) {
+    for (let i = -1; i <= 1; i++) {
+      const pZ = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.085, 1.56, 8), woodMat);
+      pZ.position.set(i * 1.18, 1.88, side * 1.32);
+      mandir.add(pZ);
+
+      if (i !== 0) {
+        const pX = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.085, 1.56, 8), woodMat);
+        pX.position.set(side * 1.32, 1.88, i * 0.58);
+        mandir.add(pX);
+      }
+    }
+  }
+
+  // Ornate carved wooden doorframe + gilded embossed doorway + golden Torana tympanum
+  const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.96, 1.24, 0.18), woodMat);
+  doorFrame.position.set(0, 1.72, 1.1);
+  mandir.add(doorFrame);
+
+  const doorGold = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.92, 0.09), goldMat);
+  doorGold.position.set(0, 1.62, 1.16);
+  mandir.add(doorGold);
+
+  const toranaBack = new THREE.Mesh(new THREE.ConeGeometry(0.66, 0.54, 4), goldMat);
+  toranaBack.rotation.y = Math.PI / 4;
+  toranaBack.scale.set(1.15, 1, 0.28);
+  toranaBack.position.set(0, 2.38, 1.18);
+  mandir.add(toranaBack);
+
+  // 3. Three Progressive Flared Jhingati Pagoda Roofs + Tudal Struts + Upper Brick Cores
+  const tiers: { y: number; roofR: number; roofH: number; coreW: number; coreH: number }[] = [
+    { y: 2.94, roofR: 2.65, roofH: 0.78, coreW: 1.62, coreH: 0.98 },
+    { y: 4.12, roofR: 2.04, roofH: 0.68, coreW: 1.12, coreH: 0.8 },
+    { y: 5.14, roofR: 1.46, roofH: 0.62, coreW: 0.68, coreH: 0.45 },
+  ];
+
+  tiers.forEach((t, idx) => {
+    // 8 diagonal carved wooden Tudal struts per tier supporting wide roof overhang
+    for (let s = 0; s < 8; s++) {
+      const ang = (s * Math.PI) / 4;
+      const strut = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.68, 0.085), woodMat);
+      strut.position.set(
+        Math.cos(ang) * (t.coreW * 0.62),
+        t.y - 0.36,
+        Math.sin(ang) * (t.coreW * 0.62)
+      );
+      strut.lookAt(0, t.y + 0.14, 0);
+      mandir.add(strut);
+    }
+
+    const roofTier = createPagodaRoofTier(
+      t.roofR,
+      t.roofH,
+      roofMat,
+      woodMat,
+      goldMat,
+      true
+    );
+    roofTier.position.y = t.y;
+    mandir.add(roofTier);
+
+    if (idx < 2) {
+      const upperBrick = new THREE.Mesh(
+        new THREE.BoxGeometry(t.coreW, t.coreH, t.coreW),
+        brickWallMat
+      );
+      upperBrick.position.y = t.y + t.coreH * 0.54;
+      mandir.add(upperBrick);
+    }
+  });
+
+  // 4. Ornate Crowning Golden Gajur Pinnacle + Parasol Rings
+  const gajurBase = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.38, 0.2, 14), goldMat);
+  gajurBase.position.y = 5.52;
+  mandir.add(gajurBase);
+
+  const gajurRing = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.045, 8, 16), goldMat);
+  gajurRing.rotation.x = Math.PI / 2;
+  gajurRing.position.y = 5.66;
+  mandir.add(gajurRing);
+
+  const gajurBulb = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 10), goldMat);
+  gajurBulb.position.y = 5.84;
+  mandir.add(gajurBulb);
+
+  const gajurUmbrella = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.3, 0.06, 14), goldMat);
+  gajurUmbrella.position.y = 6.12;
+  mandir.add(gajurUmbrella);
+
+  const gajurSpire = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.72, 12), goldMat);
+  gajurSpire.position.y = 6.48;
+  mandir.add(gajurSpire);
+
+  mandir.scale.setScalar(scale);
+  return mandir;
+}
+
+// Hyper-Detailed Swayambhu / Boudha-Style Maha-Stupa (Chaitya)
+function createNepaliStupa(
+  maxAniso: number,
+  animatedFlags: { mesh: THREE.Object3D; phase: number }[],
+  scale = 1,
+  disposableTextures?: THREE.Texture[]
+): THREE.Group {
+  const stupa = new THREE.Group();
+
+  const stoneTex = makeCarvedStoneTexture(maxAniso);
+  const eyesTex = makeStupaEyesTexture(maxAniso);
+  disposableTextures?.push(stoneTex, eyesTex);
+
+  const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.7 });
+  const stoneMat = new THREE.MeshStandardMaterial({ map: stoneTex, roughness: 0.86 });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xeab308,
+    roughness: 0.2,
+    metalness: 0.9,
+  });
+  const copperMat = new THREE.MeshStandardMaterial({
+    color: 0xb45309,
+    roughness: 0.32,
+    metalness: 0.82,
+  });
+  const harmikaMat = new THREE.MeshStandardMaterial({
+    map: eyesTex,
+    roughness: 0.38,
+    metalness: 0.42,
+  });
+
+  // 1. 3-Tiered Mandala Plinth + Kora Parapet Wall + Brass Mani Prayer Wheels
+  const plinth1 = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.44, 5.8), stoneMat);
+  plinth1.position.y = 0.22;
+  stupa.add(plinth1);
+
+  const plinth2 = new THREE.Mesh(new THREE.BoxGeometry(4.9, 0.46, 4.9), whiteMat);
+  plinth2.position.y = 0.67;
+  stupa.add(plinth2);
+
+  const plinth3 = new THREE.Mesh(new THREE.BoxGeometry(4.1, 0.36, 4.1), whiteMat);
+  plinth3.position.y = 1.08;
+  stupa.add(plinth3);
+
+  // Brass Mani Prayer Wheels embedded along the front terrace wall
+  for (let i = -3; i <= 3; i++) {
+    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.22, 10), goldMat);
+    wheel.position.set(i * 0.56, 0.68, 2.48);
+    stupa.add(wheel);
+  }
+
+  // 4 Corner Miniature Whitewashed Chaitya Turrets on terrace corners
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const miniBase = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.4, 0.56), whiteMat);
+      miniBase.position.set(sx * 2.15, 1.1, sz * 2.15);
+      stupa.add(miniBase);
+      const miniDome = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), whiteMat);
+      miniDome.position.set(sx * 2.15, 1.32, sz * 2.15);
+      stupa.add(miniDome);
+      const miniSpire = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.34, 8), goldMat);
+      miniSpire.position.set(sx * 2.15, 1.66, sz * 2.15);
+      stupa.add(miniSpire);
+    }
+  }
+
+  // 2. Hemispherical White Garbha Dome + Saffron Petal Garland
+  const dome = new THREE.Mesh(
+    new THREE.SphereGeometry(1.88, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.55),
+    whiteMat
+  );
+  dome.position.y = 1.2;
+  stupa.add(dome);
+
+  const saffronMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.62 });
+  const petalGarland = new THREE.Mesh(new THREE.TorusGeometry(1.42, 0.065, 8, 28), saffronMat);
+  petalGarland.rotation.x = Math.PI / 2;
+  petalGarland.position.y = 2.38;
+  stupa.add(petalGarland);
+
+  // 4 Cardinal Golden Dhyani Buddha Shrine Niches around base of dome
+  const cardinalDirs: [number, number, number][] = [
+    [0, 1.88, 0],
+    [0, -1.88, Math.PI],
+    [1.88, 0, Math.PI / 2],
+    [-1.88, 0, -Math.PI / 2],
+  ];
+  cardinalDirs.forEach(([nx, nz, ry]) => {
+    const shrine = new THREE.Group();
+    shrine.position.set(nx, 1.54, nz);
+    shrine.rotation.y = ry;
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.66, 0.24), goldMat);
+    shrine.add(frame);
+    const arch = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.36, 4), copperMat);
+    arch.rotation.y = Math.PI / 4;
+    arch.position.y = 0.44;
+    shrine.add(arch);
+    stupa.add(shrine);
+  });
+
+  // 3. Ornate Golden Harmika with Wisdom Eyes + Upper Crown Molding
+  const harmika = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.56, 0.96), harmikaMat);
+  harmika.position.y = 3.24;
+  stupa.add(harmika);
+
+  const harmikaCap = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.1, 1.08), goldMat);
+  harmikaCap.position.y = 3.56;
+  stupa.add(harmikaCap);
+
+  // 4. 13-Stepped Golden Chhatravali Spire + Pierced Parasol Canopy (Chhatra)
+  for (let i = 0; i < 13; i++) {
+    const r = 0.5 - i * 0.031;
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.86, r, 0.1, 16), goldMat);
+    disc.position.y = 3.66 + i * 0.115;
+    stupa.add(disc);
+  }
+
+  const umbrellaRim = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 0.09, 16), goldMat);
+  umbrellaRim.position.y = 5.24;
+  stupa.add(umbrellaRim);
+
+  const gajurCrown = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 10), goldMat);
+  gajurCrown.position.y = 5.42;
+  stupa.add(gajurCrown);
+
+  const finial = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.48, 10), goldMat);
+  finial.position.y = 5.68;
+  stupa.add(finial);
+
+  // 5. Twin Whitewashed Votive Pratapa Pillars flanking front approach
+  [-2.9, 2.9].forEach((px) => {
+    const pillarBase = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.45, 0.5), stoneMat);
+    pillarBase.position.set(px, 0.225, 2.85);
+    stupa.add(pillarBase);
+    const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.19, 2.6, 10), whiteMat);
+    pillar.position.set(px, 1.72, 2.85);
+    stupa.add(pillar);
+    const pillarCap = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.45, 8), goldMat);
+    pillarCap.position.set(px, 3.22, 2.85);
+    stupa.add(pillarCap);
+  });
+
+  // 6. Radiating Prayer Flag Strings (Lungta) down to perimeter stone poles
+  const poleMat = new THREE.MeshStandardMaterial({ color: 0x57534e, roughness: 0.88 });
+  const spireAnchor = new THREE.Vector3(0, 4.95, 0);
+  const poleCoords: [number, number][] = [
+    [-2.75, -2.75],
+    [2.75, -2.75],
+    [-2.75, 2.75],
+    [2.75, 2.75],
+  ];
+  poleCoords.forEach(([px, pz]) => {
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, 1.9, 6), poleMat);
+    pole.position.set(px, 0.95, pz);
+    stupa.add(pole);
+
+    stupa.add(
+      createPrayerFlagString(
+        spireAnchor,
+        new THREE.Vector3(px, 1.82, pz),
+        0.42,
+        8,
+        0.24,
+        animatedFlags
+      )
+    );
+  });
+
+  stupa.scale.setScalar(scale);
+  return stupa;
+}
+
+// Hyper-Detailed Patan Krishna-Mandir-Style Carved Stone Shikhara Mandir
+function createStoneShikharaMandir(
+  maxAniso: number,
+  scale = 1,
+  disposableTextures?: THREE.Texture[]
+): THREE.Group {
+  const mandir = new THREE.Group();
+  const stoneTex = makeCarvedStoneTexture(maxAniso);
+  stoneTex.repeat.set(2, 2);
+  disposableTextures?.push(stoneTex);
+
+  const stoneMat = new THREE.MeshStandardMaterial({ map: stoneTex, roughness: 0.84 });
+  const darkStoneMat = new THREE.MeshStandardMaterial({ color: 0x57534e, roughness: 0.88 });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xeab308,
+    roughness: 0.22,
+    metalness: 0.9,
+  });
+
+  // 1. Stepped Carved Stone Plinth + Approach Steps + Freestanding Garuda Pillar
+  const plinth1 = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.44, 4.4), darkStoneMat);
+  plinth1.position.y = 0.22;
+  mandir.add(plinth1);
+  const plinth2 = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.4, 3.6), stoneMat);
+  plinth2.position.y = 0.64;
+  mandir.add(plinth2);
+
+  for (let s = 0; s < 4; s++) {
+    const step = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.22, 0.34), darkStoneMat);
+    step.position.set(0, 0.14 + s * 0.2, 2.35 - s * 0.28);
+    mandir.add(step);
+  }
+
+  // Iconic Garuda Stone Pillar standing in front of Krishna Mandir
+  const garudaBase = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.42, 0.45), darkStoneMat);
+  garudaBase.position.set(0, 0.21, 2.95);
+  mandir.add(garudaBase);
+  const garudaShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 1.95, 10), stoneMat);
+  garudaShaft.position.set(0, 1.38, 2.95);
+  mandir.add(garudaShaft);
+  const garudaStatue = new THREE.Mesh(new THREE.DodecahedronGeometry(0.18, 0), goldMat);
+  garudaStatue.position.set(0, 2.48, 2.95);
+  mandir.add(garudaStatue);
+
+  // 2. Pillared Colonnaded Mandapa Arcade
+  const core = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.65, 2.1), stoneMat);
+  core.position.y = 1.66;
+  mandir.add(core);
+
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.115, 1.65, 8), darkStoneMat);
+      col.position.set(sx * 1.4, 1.66, sz * 1.4);
+      mandir.add(col);
+
+      // 4 Corner Miniature Kuta Shikhara Turrets flanking the main tower!
+      const turret = new THREE.Mesh(new THREE.ConeGeometry(0.32, 1.05, 4), stoneMat);
+      turret.rotation.y = Math.PI / 4;
+      turret.position.set(sx * 1.24, 3.02, sz * 1.24);
+      mandir.add(turret);
+      const turretTip = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 8), goldMat);
+      turretTip.position.set(sx * 1.24, 3.58, sz * 1.24);
+      mandir.add(turretTip);
+    }
+  }
+
+  // 3. Towering Ribbed Parabolic Shikhara Spire (8 carved tapering stone tiers)
+  for (let i = 0; i < 8; i++) {
+    const t = i / 7;
+    const w = THREE.MathUtils.lerp(2.25, 0.64, Math.pow(t, 0.82));
+    const tier = new THREE.Mesh(new THREE.BoxGeometry(w, 0.44, w), stoneMat);
+    tier.position.y = 2.68 + i * 0.4;
+    mandir.add(tier);
+
+    // Fluted vertical corner stone ribs & carved cornice lip
+    const cornice = new THREE.Mesh(
+      new THREE.BoxGeometry(w + 0.14, 0.08, w + 0.14),
+      darkStoneMat
+    );
+    cornice.position.y = 2.48 + i * 0.4;
+    mandir.add(cornice);
+  }
+
+  // 4. Crowning Spoked Amalaka Wheel + Golden Kalash Spire
+  const amalaka = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.24, 16), darkStoneMat);
+  amalaka.position.y = 5.76;
+  mandir.add(amalaka);
+
+  const kalash = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 10), goldMat);
+  kalash.position.y = 6.06;
+  mandir.add(kalash);
+
+  const spire = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.62, 10), goldMat);
+  spire.position.y = 6.46;
+  mandir.add(spire);
+
+  mandir.scale.setScalar(scale);
+  return mandir;
+}
+
+function createRiverFootbridge(
+  animatedFlags: { mesh: THREE.Object3D; phase: number }[]
+): THREE.Group {
+  const bridge = new THREE.Group();
+  const stoneMat = new THREE.MeshStandardMaterial({ color: 0x78716c, roughness: 0.9 });
+  const timberMat = new THREE.MeshStandardMaterial({ color: 0x5c341d, roughness: 0.76 });
+  const deckMat = new THREE.MeshStandardMaterial({ color: 0x785233, roughness: 0.84 });
+
+  const halfSpanZ = 4.35;
+
+  [-halfSpanZ, halfSpanZ].forEach((pz) => {
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(2.55, 1.55, 1.3), stoneMat);
+    pier.position.set(0, -0.35, pz);
+    bridge.add(pier);
+
+    [-1.08, 1.08].forEach((bx) => {
+      const bollard = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.92, 0.24), stoneMat);
+      bollard.position.set(bx, 0.72, pz);
+      bridge.add(bollard);
+    });
+  });
+
+  const plankCount = 18;
+  for (let i = 0; i < plankCount; i++) {
+    const t = i / (plankCount - 1);
+    const z = THREE.MathUtils.lerp(-halfSpanZ + 0.35, halfSpanZ - 0.35, t);
+    const archY = Math.sin(t * Math.PI) * 0.68 + 0.28;
+    const slope = Math.cos(t * Math.PI) * 0.24;
+
+    const plank = new THREE.Mesh(new THREE.BoxGeometry(2.12, 0.14, 0.5), deckMat);
+    plank.position.set(0, archY, z);
+    plank.rotation.x = -slope;
+    bridge.add(plank);
+  }
+
+  [-0.98, 0.98].forEach((rx) => {
+    const railPts: THREE.Vector3[] = [];
+    for (let i = 0; i <= 8; i++) {
+      const t = i / 8;
+      const z = THREE.MathUtils.lerp(-halfSpanZ + 0.2, halfSpanZ - 0.2, t);
+      const y = Math.sin(t * Math.PI) * 0.68 + 0.92;
+      railPts.push(new THREE.Vector3(rx, y, z));
+
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.68, 6), timberMat);
+      post.position.set(rx, y - 0.32, z);
+      bridge.add(post);
+    }
+    const railCurve = new THREE.CatmullRomCurve3(railPts);
+    const railMesh = new THREE.Mesh(
+      new THREE.TubeGeometry(railCurve, 18, 0.042, 6, false),
+      timberMat
+    );
+    bridge.add(railMesh);
+  });
+
+  for (const [px, pz] of [
+    [-1.02, -1.8],
+    [1.02, 1.8],
+    [-1.02, 1.8],
+    [1.02, -1.8],
+  ] as [number, number][]) {
+    const flagPole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.05, 1.9, 6), timberMat);
+    flagPole.position.set(px, 1.5, pz);
+    bridge.add(flagPole);
+  }
+
+  bridge.add(
+    createPrayerFlagString(
+      new THREE.Vector3(-1.02, 2.38, -1.8),
+      new THREE.Vector3(1.02, 2.38, 1.8),
+      0.32,
+      8,
+      0.22,
+      animatedFlags
+    )
+  );
+  bridge.add(
+    createPrayerFlagString(
+      new THREE.Vector3(-1.02, 2.38, 1.8),
+      new THREE.Vector3(1.02, 2.38, -1.8),
+      0.32,
+      8,
+      0.22,
+      animatedFlags
+    )
+  );
+
+  return bridge;
+}
+
+// Helper to sculpt natural notched/scalloped Himalayan conifer bough rings instead of smooth cones
+function createSculptedConiferTierGeometry(
+  radius: number,
+  height: number,
+  yOffset: number
+): THREE.BufferGeometry {
+  const geo = new THREE.ConeGeometry(radius, height, 11, 2);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const vx = pos.getX(i);
+    const vy = pos.getY(i);
+    const vz = pos.getZ(i);
+    const r = Math.hypot(vx, vz);
+    if (r > 0.05) {
+      const ang = Math.atan2(vz, vx);
+      // Irregular branch bough lobes & natural needle droop
+      const lobe = 0.84 + 0.24 * Math.sin(ang * 5.0 + yOffset) + 0.12 * Math.cos(ang * 3.0);
+      const droop = -0.14 * (1 - (vy + height * 0.5) / height) * Math.abs(Math.sin(ang * 5));
+      pos.setXYZ(i, vx * lobe, vy + droop, vz * lobe);
+    }
+  }
+  geo.translate(0, yOffset, 0);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+export function buildDistantNepalLandscape(
+  maxAniso: number,
+  isSoftwareGl: boolean
+): DistantLandscapeHandle {
+  const group = new THREE.Group();
+  const rand = createSeededRand(2083);
+  const animatedFlags: { mesh: THREE.Object3D; phase: number }[] = [];
+  const animatedMist: { mesh: THREE.Mesh; baseX: number; phase: number; speed: number }[] = [];
+  const animatedCanopies: { obj: THREE.Object3D; phase: number }[] = [];
+  const disposableTextures: THREE.Texture[] = [];
+
+  // ============================================================================
+  // 1. SCULPTED KATHMANDU VALLEY & FOOTHILL TERRAIN
+  // ============================================================================
+  const terrainGeo = new THREE.PlaneGeometry(270, 200, 146, 118);
+  terrainGeo.rotateX(-Math.PI / 2);
+  terrainGeo.translate(0, 0, -45);
+
+  const tPos = terrainGeo.attributes.position as THREE.BufferAttribute;
+  const tColors = new Float32Array(tPos.count * 3);
+  const cTmp = new THREE.Color();
+
+  for (let i = 0; i < tPos.count; i++) {
+    const x = tPos.getX(i);
+    const z = tPos.getZ(i);
+    const y = getValleyTerrainHeight(x, z);
+    tPos.setY(i, y);
+
+    const distRiver = Math.abs(z - getRiverCenterZ(x));
+    const rHalf = getRiverHalfWidth(x);
+
+    if (distRiver < rHalf + 0.5 && y < 0.05) {
+      cTmp.setHex(0x69655e);
+    } else if (distRiver < rHalf + 2.2 && y < 0.45) {
+      cTmp.setHex(0x8e8679);
+    } else if (y > 12) {
+      cTmp.setHex(0x3a5242);
+    } else if (y > 4.5) {
+      cTmp.setHex(0x3e6b36);
+    } else {
+      cTmp.setHex(0x52803e);
+    }
+
+    const n = (Math.sin(x * 0.21 + z * 0.17) + 1) * 0.04;
+    tColors[i * 3] = Math.min(1, cTmp.r + n);
+    tColors[i * 3 + 1] = Math.min(1, cTmp.g + n * 0.8);
+    tColors[i * 3 + 2] = Math.min(1, cTmp.b + n * 0.5);
+  }
+  terrainGeo.setAttribute('color', new THREE.BufferAttribute(tColors, 3));
+  terrainGeo.computeVertexNormals();
+
+  const hillTex = makeHillTerrainTexture(maxAniso);
+  hillTex.repeat.set(22, 18);
+  disposableTextures.push(hillTex);
+  const terrainMat = new THREE.MeshStandardMaterial({
+    map: hillTex,
+    vertexColors: true,
+    roughness: 0.94,
+    metalness: 0.02,
+  });
+  const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
+  terrainMesh.receiveShadow = !isSoftwareGl;
+  group.add(terrainMesh);
+
+  // ============================================================================
+  // 2. HYPER-DETAILED SNOW-CAPPED HIMALAYAS (HIMAL) + ALPINE CLOUD WISPS
+  // ============================================================================
+  const himalSegX = isSoftwareGl ? 140 : 224;
+  const himalSegZ = isSoftwareGl ? 40 : 66;
+  const himalGeo = new THREE.PlaneGeometry(296, 86, himalSegX, himalSegZ);
+  himalGeo.rotateX(-Math.PI / 2);
+  himalGeo.translate(0, 0, -102);
+
+  const hPos = himalGeo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < hPos.count; i++) {
+    const x = hPos.getX(i);
+    const z = hPos.getZ(i);
+    hPos.setY(i, getHimalayaHeight(x, z));
+  }
+  himalGeo.computeVertexNormals();
+
+  const hNorm = himalGeo.attributes.normal as THREE.BufferAttribute;
+  const hColors = new Float32Array(hPos.count * 3);
+  const rockDark = new THREE.Color(0x283242);
+  const slateMid = new THREE.Color(0x4b5c73);
+  const glacierShadow = new THREE.Color(0xb8d4f2);
+  const snowBright = new THREE.Color(0xfffdf8);
+
+  for (let i = 0; i < hPos.count; i++) {
+    const x = hPos.getX(i);
+    const y = hPos.getY(i);
+    const z = hPos.getZ(i);
+    const nx = hNorm.getX(i);
+    const ny = hNorm.getY(i);
+
+    const snowLine = 6.4 + Math.sin(x * 0.14) * 1.4 + Math.cos(z * 0.18) * 1.0;
+    const altitudeFactor = smoothstep(snowLine - 1.6, snowLine + 3.2, y);
+    // Steep knife-edge granite faces shed snow cleanly while glacier couloirs hold snow
+    const gullySnow = Math.max(0, Math.sin(x * 0.44 + z * 0.22)) * 0.18;
+    const slopeFactor = smoothstep(0.5, 0.75, ny + gullySnow);
+    const snowCover = THREE.MathUtils.clamp(altitudeFactor * slopeFactor, 0, 1);
+
+    const sunFacing = smoothstep(-0.35, 0.48, nx);
+    cTmp.lerpColors(rockDark, slateMid, smoothstep(3, 15, y));
+
+    const snowTint = cTmp.clone().lerpColors(glacierShadow, snowBright, sunFacing);
+    cTmp.lerp(snowTint, snowCover);
+
+    hColors[i * 3] = cTmp.r;
+    hColors[i * 3 + 1] = cTmp.g;
+    hColors[i * 3 + 2] = cTmp.b;
+  }
+  himalGeo.setAttribute('color', new THREE.BufferAttribute(hColors, 3));
+
+  const rockTex = makeHimalayanRockTexture(maxAniso);
+  rockTex.repeat.set(18, 7);
+  const rockBumpTex = makeHimalayanBumpTexture(maxAniso);
+  rockBumpTex.repeat.set(22, 8);
+  disposableTextures.push(rockTex, rockBumpTex);
+
+  const himalMat = new THREE.MeshStandardMaterial({
+    map: rockTex,
+    bumpMap: rockBumpTex,
+    bumpScale: 0.28,
+    vertexColors: true,
+    roughness: 0.72,
+    metalness: 0.04,
+  });
+  const himalMesh = new THREE.Mesh(himalGeo, himalMat);
+  group.add(himalMesh);
+
+  // Delicate alpine cloud-mist ribbons drifting across Himalayan flanks
+  const mistMat = new THREE.MeshBasicMaterial({
+    color: 0xf8fafc,
+    transparent: true,
+    opacity: 0.24,
+    depthWrite: false,
+  });
+  const mistGeo = new THREE.SphereGeometry(1, 10, 6);
+  const mistSpecs: [number, number, number, number, number][] = [
+    [-46, 11.2, -74, 15, 0.42],
+    [-12, 10.6, -68, 12, 0.35],
+    [18, 12.2, -78, 14, 0.46],
+    [52, 11.8, -75, 16, 0.32],
+  ];
+  mistSpecs.forEach(([mx, my, mz, mw, spd], idx) => {
+    const mist = new THREE.Mesh(mistGeo, mistMat);
+    mist.position.set(mx, my, mz);
+    mist.scale.set(mw, 1.35, 3.2);
+    group.add(mist);
+    animatedMist.push({ mesh: mist, baseX: mx, phase: idx * 1.4, speed: spd });
+  });
+
+  // ============================================================================
+  // 3. FLOWING 3D HIMALAYAN RIVER (KHOLA) + STONE GHAT + INSTANCED BOULDERS
+  // ============================================================================
+  const riverWaterTex = makeRiverWaterTexture(maxAniso);
+  riverWaterTex.repeat.set(14, 1);
+  const riverBumpTex = makeRiverBumpTexture(maxAniso);
+  riverBumpTex.repeat.set(18, 2);
+  disposableTextures.push(riverWaterTex, riverBumpTex);
+
+  const riverSegX = 112;
+  const riverSegZ = 10;
+  const riverGeo = new THREE.BufferGeometry();
+  const rVerts: number[] = [];
+  const rUvs: number[] = [];
+  const rIndices: number[] = [];
+
+  for (let ix = 0; ix <= riverSegX; ix++) {
+    const u = ix / riverSegX;
+    const x = THREE.MathUtils.lerp(-92, 92, u);
+    const cz = getRiverCenterZ(x);
+    const hw = getRiverHalfWidth(x) + 0.55;
+    for (let iz = 0; iz <= riverSegZ; iz++) {
+      const v = iz / riverSegZ;
+      const z = THREE.MathUtils.lerp(cz - hw, cz + hw, v);
+      rVerts.push(x, -0.32, z);
+      rUvs.push(u * 12, v);
+    }
+  }
+  for (let ix = 0; ix < riverSegX; ix++) {
+    for (let iz = 0; iz < riverSegZ; iz++) {
+      const a = ix * (riverSegZ + 1) + iz;
+      const b = a + 1;
+      const c = (ix + 1) * (riverSegZ + 1) + iz;
+      const d = c + 1;
+      rIndices.push(a, b, c, b, d, c);
+    }
+  }
+  riverGeo.setAttribute('position', new THREE.Float32BufferAttribute(rVerts, 3));
+  riverGeo.setAttribute('uv', new THREE.Float32BufferAttribute(rUvs, 2));
+  riverGeo.setIndex(rIndices);
+  riverGeo.computeVertexNormals();
+
+  const riverUniforms = { uTime: { value: 0 } };
+  const riverMat = new THREE.MeshPhysicalMaterial({
+    map: riverWaterTex,
+    bumpMap: riverBumpTex,
+    bumpScale: 0.048,
+    roughness: 0.14,
+    metalness: 0.08,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.12,
+    envMapIntensity: 1.45,
+    transparent: true,
+    opacity: 0.9,
+  });
+  riverMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = riverUniforms.uTime;
+    shader.vertexShader = `uniform float uTime;\n` + shader.vertexShader;
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `
+      #include <begin_vertex>
+      transformed.y += sin(position.x * 0.75 + uTime * 2.2) * 0.028
+                     + cos(position.z * 1.4 - uTime * 1.6) * 0.018;
+      `
+    );
+  };
+
+  const riverMesh = new THREE.Mesh(riverGeo, riverMat);
+  riverMesh.receiveShadow = !isSoftwareGl;
+  group.add(riverMesh);
+
+  const ghatStoneMat = new THREE.MeshStandardMaterial({ color: 0x78716c, roughness: 0.9 });
+  const ghatPath = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.18, 4.6), ghatStoneMat);
+  ghatPath.position.set(0.1, -0.02, -12.6);
+  group.add(ghatPath);
+
+  const boulderCount = isSoftwareGl ? 85 : 135;
+  const boulderGeo = new THREE.DodecahedronGeometry(0.46, 1);
+  const boulderMat = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.04 });
+  const bouldersMesh = new THREE.InstancedMesh(boulderGeo, boulderMat, boulderCount);
+  const dummy = new THREE.Object3D();
+  const boulderColors = [0x6b7280, 0x78716c, 0x57534e, 0x847e74, 0x5d675c];
+
+  for (let i = 0; i < boulderCount; i++) {
+    const bx = -58 + (i / boulderCount) * 116 + (rand() - 0.5) * 1.6;
+    const cz = getRiverCenterZ(bx);
+    const hw = getRiverHalfWidth(bx);
+    const isMidstream = i % 5 === 0 && Math.abs(bx) > 3.2;
+    const side = rand() > 0.5 ? 1 : -1;
+    const bz = isMidstream
+      ? cz + (rand() - 0.5) * hw * 1.15
+      : cz + side * (hw * (0.82 + rand() * 0.42));
+    const by = isMidstream ? -0.36 + rand() * 0.14 : -0.18 + rand() * 0.28;
+
+    dummy.position.set(bx, by, bz);
+    dummy.rotation.set(rand() * 0.5, rand() * Math.PI * 2, rand() * 0.5);
+    dummy.scale.set(0.65 + rand() * 1.35, 0.45 + rand() * 0.72, 0.6 + rand() * 1.2);
+    dummy.updateMatrix();
+    bouldersMesh.setMatrixAt(i, dummy.matrix);
+
+    cTmp.setHex(boulderColors[i % boulderColors.length]);
+    bouldersMesh.setColorAt(i, cTmp);
+  }
+  bouldersMesh.instanceMatrix.needsUpdate = true;
+  if (bouldersMesh.instanceColor) bouldersMesh.instanceColor.needsUpdate = true;
+  bouldersMesh.computeBoundingSphere();
+  group.add(bouldersMesh);
+
+  const bridge = createRiverFootbridge(animatedFlags);
+  bridge.position.set(0.1, 0, getRiverCenterZ(0.1));
+  group.add(bridge);
+
+  // ============================================================================
+  // 4. HYPER-DETAILED NEPALI TEMPLES (MANDIR HARU)
+  // ============================================================================
+  const mainPagoda = createNewariPagodaMandir(maxAniso, 1.08, disposableTextures);
+  mainPagoda.position.set(-0.7, 0.92, -26.0);
+  mainPagoda.rotation.y = 0.08;
+  group.add(mainPagoda);
+
+  const stupa = createNepaliStupa(maxAniso, animatedFlags, 1.12, disposableTextures);
+  stupa.position.set(5.8, 3.5, -33.5);
+  stupa.rotation.y = -0.25;
+  group.add(stupa);
+
+  const shikhara = createStoneShikharaMandir(maxAniso, 1.05, disposableTextures);
+  shikhara.position.set(14.8, 1.3, -24.2);
+  shikhara.rotation.y = -0.35;
+  group.add(shikhara);
+
+  const westShrine = createNewariPagodaMandir(maxAniso, 0.78, disposableTextures);
+  westShrine.position.set(-12.8, 0.86, -23.6);
+  westShrine.rotation.y = 0.32;
+  group.add(westShrine);
+
+  // ============================================================================
+  // 5. HERO BOTANICAL TREES ALONG NEAR RIVERBANK & TEMPLE GROVE + SCULPTED JUNGLE
+  // ============================================================================
+  // Detailed botanical Peepal & Blossom trees framing the riverbank & ghat entrance
+  const heroGroveSpecs: {
+    x: number;
+    z: number;
+    scale: number;
+    variant: 'peepal' | 'blossom';
+    rotY: number;
+  }[] = [
+    { x: -3.2, z: -14.2, scale: 1.02, variant: 'peepal', rotY: 0.7 },
+    { x: 3.4, z: -14.3, scale: 0.96, variant: 'blossom', rotY: 2.3 },
+    { x: -11.6, z: -13.6, scale: 1.15, variant: 'blossom', rotY: 1.1 },
+    { x: 11.8, z: -13.4, scale: 1.12, variant: 'peepal', rotY: 3.4 },
+    { x: -16.8, z: 0.8, scale: 1.18, variant: 'peepal', rotY: 0.3 },
+    { x: 17.0, z: 0.9, scale: 1.22, variant: 'blossom', rotY: 2.8 },
+    { x: -3.6, z: -23.6, scale: 1.08, variant: 'blossom', rotY: 1.6 },
+    { x: 2.6, z: -24.0, scale: 1.04, variant: 'peepal', rotY: 4.1 },
+  ];
+
+  heroGroveSpecs.forEach((spec, idx) => {
+    const { group: tree, canopyGroup } = createRealisticTree(spec.variant, false, maxAniso);
+    const ty = Math.max(-0.08, getValleyTerrainHeight(spec.x, spec.z));
+    tree.position.set(spec.x, ty, spec.z);
+    tree.rotation.y = spec.rotY;
+    tree.scale.setScalar(spec.scale);
+    group.add(tree);
+    animatedCanopies.push({ obj: canopyGroup, phase: idx * 0.9 });
+  });
+
+  // Sculpted 4-Part Himalayan Pine / Deodar Forest (3 scalloped bough tiers + bark trunk)
+  const pineCount = isSoftwareGl ? 150 : 250;
+  const trunkGeo = new THREE.CylinderGeometry(0.1, 0.17, 1.7, 7);
+  trunkGeo.translate(0, 0.85, 0);
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x452d1e, roughness: 0.94 });
+
+  const tier1Geo = createSculptedConiferTierGeometry(1.12, 1.75, 1.85);
+  const tier2Geo = createSculptedConiferTierGeometry(0.86, 1.65, 2.72);
+  const tier3Geo = createSculptedConiferTierGeometry(0.56, 1.5, 3.55);
+  const pineLeafMat = new THREE.MeshStandardMaterial({ roughness: 0.86, metalness: 0.02 });
+
+  const pineTrunks = new THREE.InstancedMesh(trunkGeo, trunkMat, pineCount);
+  const pineTiers1 = new THREE.InstancedMesh(tier1Geo, pineLeafMat, pineCount);
+  const pineTiers2 = new THREE.InstancedMesh(tier2Geo, pineLeafMat, pineCount);
+  const pineTiers3 = new THREE.InstancedMesh(tier3Geo, pineLeafMat, pineCount);
+
+  const pinePalette = [0x1c4b2b, 0x245932, 0x2c6639, 0x194025, 0x346b3b];
+
+  const isValidForestSpot = (tx: number, tz: number): boolean => {
+    // Keep clear of wide 180m valley boulevard + sidewalks
+    if (tz > -11.8 && tz < 0.8) return false;
+    // Keep clear of urban street & courtyard
+    if (Math.abs(tx) < 16.5 && tz > -14.8 && tz < 14.5) return false;
+    const distR = Math.abs(tz - getRiverCenterZ(tx));
+    if (distR < getRiverHalfWidth(tx) + 1.35) return false;
+    if (Math.abs(tx) < 2.8 && tz <= -10 && tz >= -23) return false;
+    if (Math.hypot(tx - -0.7, tz - -26.0) < 4.5) return false;
+    if (Math.hypot(tx - 5.8, tz - -33.5) < 4.8) return false;
+    if (Math.hypot(tx - 14.8, tz - -24.2) < 4.0) return false;
+    if (Math.hypot(tx - -12.8, tz - -23.6) < 3.8) return false;
+    return true;
+  };
+
+  let placedPines = 0;
+  let attempts = 0;
+  while (placedPines < pineCount && attempts < pineCount * 8) {
+    attempts++;
+    const zone = rand();
+    let tx: number;
+    let tz: number;
+    if (zone < 0.62) {
+      tx = (rand() - 0.5) * 112;
+      tz = -18.5 - rand() * 54;
+    } else if (zone < 0.84) {
+      const side = rand() > 0.5 ? 1 : -1;
+      tx = side * (15.5 + rand() * 44);
+      tz = -16 + rand() * 32;
+    } else {
+      tx = (rand() - 0.5) * 126;
+      tz = -50 - rand() * 34;
+    }
+
+    if (!isValidForestSpot(tx, tz)) continue;
+    const ty = getValleyTerrainHeight(tx, tz);
+    if (ty < 0.1) continue;
+
+    const s = (0.78 + rand() * 0.58) * (tz < -48 ? 1.25 : 1.0);
+    dummy.position.set(tx, ty - 0.08, tz);
+    dummy.rotation.set((rand() - 0.5) * 0.08, rand() * Math.PI * 2, (rand() - 0.5) * 0.08);
+    dummy.scale.set(
+      s * (0.9 + rand() * 0.2),
+      s * (0.88 + rand() * 0.28),
+      s * (0.9 + rand() * 0.2)
+    );
+    dummy.updateMatrix();
+
+    pineTrunks.setMatrixAt(placedPines, dummy.matrix);
+    pineTiers1.setMatrixAt(placedPines, dummy.matrix);
+    pineTiers2.setMatrixAt(placedPines, dummy.matrix);
+    pineTiers3.setMatrixAt(placedPines, dummy.matrix);
+
+    cTmp.setHex(pinePalette[placedPines % pinePalette.length]);
+    pineTiers1.setColorAt(placedPines, cTmp);
+    cTmp.offsetHSL(0, 0, 0.035);
+    pineTiers2.setColorAt(placedPines, cTmp);
+    cTmp.offsetHSL(0, 0, 0.035);
+    pineTiers3.setColorAt(placedPines, cTmp);
+
+    placedPines++;
+  }
+  pineTrunks.count = placedPines;
+  pineTiers1.count = placedPines;
+  pineTiers2.count = placedPines;
+  pineTiers3.count = placedPines;
+  [pineTrunks, pineTiers1, pineTiers2, pineTiers3].forEach((m) => {
+    m.instanceMatrix.needsUpdate = true;
+    if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    m.computeBoundingSphere();
+  });
+  group.add(pineTrunks, pineTiers1, pineTiers2, pineTiers3);
+
+  // Broadleaf Sal & Blooming Laliguras Trees (4-Part Forked Branches + 3 Sculpted Crowns)
+  const broadCount = isSoftwareGl ? 65 : 115;
+  const broadTrunkGeo = new THREE.CylinderGeometry(0.09, 0.15, 1.45, 7);
+  broadTrunkGeo.translate(0, 0.72, 0);
+  const crownGeo1 = new THREE.IcosahedronGeometry(0.88, 1);
+  crownGeo1.scale(1.18, 0.82, 1.12);
+  crownGeo1.translate(0, 2.1, 0);
+  const crownGeo2 = new THREE.IcosahedronGeometry(0.68, 1);
+  crownGeo2.scale(1.12, 0.85, 1.05);
+  crownGeo2.translate(0.48, 1.85, 0.28);
+  const crownGeo3 = new THREE.IcosahedronGeometry(0.64, 1);
+  crownGeo3.scale(1.1, 0.84, 1.1);
+  crownGeo3.translate(-0.44, 1.9, -0.24);
+
+  const broadTrunks = new THREE.InstancedMesh(broadTrunkGeo, trunkMat, broadCount);
+  const broadCanopyA = new THREE.InstancedMesh(crownGeo1, pineLeafMat, broadCount);
+  const broadCanopyB = new THREE.InstancedMesh(crownGeo2, pineLeafMat, broadCount);
+  const broadCanopyC = new THREE.InstancedMesh(crownGeo3, pineLeafMat, broadCount);
+
+  const broadGreens = [0x2e6f3a, 0x3b7d3e, 0x4b8742, 0x265c32];
+  const laligurasReds = [0xbe294b, 0xd63b5c, 0xc93152];
+
+  let placedBroad = 0;
+  attempts = 0;
+  while (placedBroad < broadCount && attempts < broadCount * 8) {
+    attempts++;
+    const tx = (rand() - 0.5) * 92;
+    const tz = -17.5 - rand() * 40;
+    if (!isValidForestSpot(tx, tz)) continue;
+    const ty = getValleyTerrainHeight(tx, tz);
+    if (ty < 0.08) continue;
+
+    const s = 0.74 + rand() * 0.52;
+    dummy.position.set(tx, ty - 0.06, tz);
+    dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+    dummy.scale.set(s, s * (0.9 + rand() * 0.22), s);
+    dummy.updateMatrix();
+
+    broadTrunks.setMatrixAt(placedBroad, dummy.matrix);
+    broadCanopyA.setMatrixAt(placedBroad, dummy.matrix);
+    broadCanopyB.setMatrixAt(placedBroad, dummy.matrix);
+    broadCanopyC.setMatrixAt(placedBroad, dummy.matrix);
+
+    const isRhododendron = placedBroad % 4 === 0;
+    cTmp.setHex(
+      isRhododendron
+        ? laligurasReds[placedBroad % laligurasReds.length]
+        : broadGreens[placedBroad % broadGreens.length]
+    );
+    broadCanopyA.setColorAt(placedBroad, cTmp);
+    cTmp.offsetHSL(0, 0, 0.03);
+    broadCanopyB.setColorAt(placedBroad, cTmp);
+    cTmp.offsetHSL(0, 0, -0.04);
+    broadCanopyC.setColorAt(placedBroad, cTmp);
+
+    placedBroad++;
+  }
+  broadTrunks.count = placedBroad;
+  broadCanopyA.count = placedBroad;
+  broadCanopyB.count = placedBroad;
+  broadCanopyC.count = placedBroad;
+  [broadTrunks, broadCanopyA, broadCanopyB, broadCanopyC].forEach((m) => {
+    m.instanceMatrix.needsUpdate = true;
+    if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    m.computeBoundingSphere();
+  });
+  group.add(broadTrunks, broadCanopyA, broadCanopyB, broadCanopyC);
+
+  return {
+    group,
+    update: (elapsed: number, dt: number, rainIntensity: number) => {
+      riverUniforms.uTime.value = elapsed;
+      riverWaterTex.offset.x = (riverWaterTex.offset.x + dt * (0.12 + rainIntensity * 0.06)) % 1;
+      riverBumpTex.offset.x = (riverBumpTex.offset.x + dt * 0.21) % 1;
+      riverBumpTex.offset.y = Math.sin(elapsed * 0.55) * 0.04;
+
+      const windBoost = 1 + rainIntensity * 0.85;
+      for (let i = 0; i < animatedFlags.length; i++) {
+        const f = animatedFlags[i];
+        f.mesh.rotation.x = Math.sin(elapsed * 4.2 + f.phase) * 0.24 * windBoost;
+        f.mesh.rotation.z = Math.cos(elapsed * 3.1 + f.phase * 1.3) * 0.14 * windBoost;
+      }
+      for (let i = 0; i < animatedCanopies.length; i++) {
+        const c = animatedCanopies[i];
+        c.obj.rotation.z = Math.sin(elapsed * 1.35 + c.phase) * 0.018 * windBoost;
+        c.obj.rotation.x = Math.cos(elapsed * 1.05 + c.phase * 1.2) * 0.012 * windBoost;
+      }
+      for (let i = 0; i < animatedMist.length; i++) {
+        const m = animatedMist[i];
+        m.mesh.position.x = m.baseX + Math.sin(elapsed * 0.08 * m.speed + m.phase) * 9.5;
+      }
+    },
+    dispose: () => {
+      disposableTextures.forEach((t) => t.dispose());
+    },
+  };
+}
