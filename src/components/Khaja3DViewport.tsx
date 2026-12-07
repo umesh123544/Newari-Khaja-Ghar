@@ -172,6 +172,10 @@ export function Khaja3DViewport({
       (action) => {
         if (action.type === 'dog') {
           engine.triggerDogBark(false);
+        } else if (action.type === 'stray_dog') {
+          engine.triggerStrayDog(true, false);
+        } else if (action.type === 'stray_cat') {
+          engine.triggerStrayCat(true, false);
         } else if (action.type === 'stir_station') {
           engine.triggerStirBurst(action.index);
         } else if (action.type === 'station') {
@@ -298,6 +302,10 @@ export function Khaja3DViewport({
   const gallaPos = projected['galla'];
   const radioPos = projected['radio'];
   const dogBarkPos = projected['dog_bark'];
+  const strayDogPawPos = projected['stray_dog_paw'];
+  const strayDogHeartPos = projected['stray_dog_heart'];
+  const strayCatCatPos = projected['stray_cat_cat'];
+  const strayCatHeartPos = projected['stray_cat_heart'];
 
   // Compute exact bouncing golden arrow target so player sees the next tap immediately
   let arrowTarget: { pt: ProjectedPoint; yOffset: number } | null = null;
@@ -367,7 +375,7 @@ export function Khaja3DViewport({
 
       {/* PROJECTED 3D SCENE OVERLAYS (Zero backdrop-filter, zero text!) */}
       <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
-        {/* 0. Street Dog Bark Icon Bubble */}
+        {/* 0. Street Dog & Shopfront Stray Animal Icon Bubbles */}
         {dogBarkPos && dogBarkPos.visible && (
           <div
             className="pointer-events-none absolute -translate-x-1/2 -translate-y-full z-10 animate-bounce"
@@ -375,6 +383,32 @@ export function Khaja3DViewport({
           >
             <div className="px-1.5 py-0.5 rounded-full bg-white/95 text-[#7c2d12] border-2 border-[#b45309] shadow-md text-xs leading-none">
               🐾
+            </div>
+          </div>
+        )}
+        {(strayDogPawPos?.visible || strayDogHeartPos?.visible) && (
+          <div
+            className="pointer-events-none absolute -translate-x-1/2 -translate-y-full z-10 animate-bounce"
+            style={{
+              left: `${(strayDogHeartPos?.visible ? strayDogHeartPos : strayDogPawPos)!.x}px`,
+              top: `${Math.max(48, (strayDogHeartPos?.visible ? strayDogHeartPos : strayDogPawPos)!.y)}px`,
+            }}
+          >
+            <div className="px-1.5 py-0.5 rounded-full bg-[#fffdf7]/95 text-[#7c2d12] border border-[#b45309]/80 shadow-md text-xs leading-none">
+              {strayDogHeartPos?.visible ? '💛' : '🐾'}
+            </div>
+          </div>
+        )}
+        {(strayCatCatPos?.visible || strayCatHeartPos?.visible) && (
+          <div
+            className="pointer-events-none absolute -translate-x-1/2 -translate-y-full z-10 animate-bounce"
+            style={{
+              left: `${(strayCatHeartPos?.visible ? strayCatHeartPos : strayCatCatPos)!.x}px`,
+              top: `${Math.max(48, (strayCatHeartPos?.visible ? strayCatHeartPos : strayCatCatPos)!.y)}px`,
+            }}
+          >
+            <div className="px-1.5 py-0.5 rounded-full bg-[#fffdf7]/95 text-[#7c2d12] border border-[#b45309]/80 shadow-md text-xs leading-none">
+              {strayCatHeartPos?.visible ? '💛' : '🐱'}
             </div>
           </div>
         )}
@@ -689,21 +723,26 @@ export function Khaja3DViewport({
           </div>
         )}
 
-        {/* 4. Ingredient Bowl Target Dots (larger easy-touch pulse highlight for needed items) */}
+        {/* 4. Clear Named Ingredient Labels on Counter Bowls (needed items highlighted in warm amber) */}
         {visibleIngredients.map((ing) => {
           const pt = projected[`ing_${ing.id}`];
           if (!pt || !pt.visible) return null;
           const isNeeded = highlightedIngredients.has(ing.id);
-          if (!isNeeded) return null;
           return (
             <button
               key={ing.id}
-              aria-label="Ingredient"
+              type="button"
+              title={`${ing.name} · ${ing.nepaliName} (${ing.hotkey})`}
+              aria-label={`Add ${ing.name}`}
               onClick={() => onActionRef.current({ type: 'ingredient', id: ing.id })}
-              className="pointer-events-auto absolute -translate-x-1/2 w-5 h-5 rounded-full bg-amber-400 hover:bg-amber-300 border-2 border-white shadow-md cursor-pointer flex items-center justify-center"
-              style={{ left: `${pt.x}px`, top: `${pt.y}px` }}
+              className={`pointer-events-auto absolute -translate-x-1/2 px-1.5 py-0.5 rounded-md border text-[9px] sm:text-[10px] font-bold leading-none whitespace-nowrap shadow cursor-pointer transition-transform active:scale-95 ${
+                isNeeded
+                  ? 'bg-amber-400 hover:bg-amber-300 text-[#2b1406] border-white ring-2 ring-amber-300/80 z-10'
+                  : 'bg-[#1c120d]/90 hover:bg-[#2c1d15] text-amber-100/90 border-amber-800/65'
+              }`}
+              style={{ left: `${pt.x}px`, top: `${pt.y + 2}px` }}
             >
-              <span className="w-2 h-2 rounded-full bg-[#451a03]" />
+              {ing.name}
             </button>
           );
         })}
@@ -797,130 +836,175 @@ export function Khaja3DViewport({
         )}
       </div>
 
-      {/* VISUAL CLICKABLE RECIPE HELPER STRIP (Bottom-center: Icons ONLY — tap ingredients directly OR in 3D!) */}
-      {recipeGuideDish && !activePayingCustomer && (
-        <div className="pointer-events-auto fixed bottom-1.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 py-1 rounded-xl bg-[#1c120d]/95 border border-amber-600/70 shadow-xl max-w-[calc(100%-12rem)] overflow-hidden">
-          <DishIllustration dishId={recipeGuideDish.id} className="w-5 h-5 sm:w-7 sm:h-7 shrink-0" />
-          <span className="text-amber-400 text-[10px] sm:text-xs font-bold shrink-0">=</span>
-          {recipeGuideDish.recipe.map((ingId, idx) => {
-            const added = recipeAddedList.includes(ingId);
-            return (
-              <button
-                key={`${recipeGuideDish.id}-${ingId}-${idx}`}
-                aria-label="Add recipe ingredient"
-                onClick={() => onActionRef.current({ type: 'ingredient', id: ingId })}
-                className={`relative p-0.5 sm:p-1 rounded-md sm:rounded-lg border transition-transform active:scale-95 cursor-pointer shrink-0 ${
-                  added
-                    ? 'bg-emerald-800/75 border-emerald-400 opacity-70'
-                    : 'bg-[#2c1d15] hover:bg-[#3f2a1e] border-amber-400/80 ring-1 ring-amber-300/50'
-                }`}
-              >
-                <IngredientIllustration
-                  ingredientId={ingId}
-                  className="w-5 h-5 sm:w-7 sm:h-7"
-                />
-                {added && (
-                  <span className="absolute -top-1 -right-1 w-3 h-3 sm:w-3.5 sm:h-3.5 rounded-full bg-emerald-500 text-white flex items-center justify-center">
-                    <Check className="w-2 h-2 sm:w-2.5 sm:h-2.5 stroke-[3]" />
-                  </span>
-                )}
-              </button>
-            );
-          })}
-          {recipeGuideDish.needsHeat && (
-            <span className="p-0.5 sm:p-1 rounded-md sm:rounded-lg bg-orange-950/90 border border-orange-500/60 text-orange-400 shrink-0">
-              <Flame className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-            </span>
+      {/* COORDINATED BOTTOM DOCK: Menu (Left) + Clear Named Recipe Board (Center) + Camera Controls (Right) */}
+      <div className="pointer-events-none fixed bottom-1.5 inset-x-1.5 sm:bottom-2 sm:inset-x-2 z-20 flex items-end justify-between gap-2">
+        {/* LEFT: QUICK DISH STARTER MENU */}
+        <div className="flex flex-col items-start gap-1 shrink-0">
+          {mobileCookOpen && (
+            <div className="pointer-events-auto lg:hidden flex flex-wrap items-center gap-2 p-2.5 rounded-xl bg-[#fbf6ee]/95 border-2 border-[#d5ba91] shadow-xl max-w-[calc(100vw-1rem)] max-h-[42dvh] overflow-y-auto overscroll-contain">
+              {DISHES.filter((d) => unlockedDishes.includes(d.id)).map((dish) => {
+                const isCurrent = activeStation?.targetDishId === dish.id;
+                return (
+                  <button
+                    key={dish.id}
+                    onClick={() => {
+                      showDishPreview(dish.id);
+                      onStartDishOnStation(dish.id);
+                      setMobileCookOpen(false);
+                    }}
+                    className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer shrink-0 border ${
+                      isCurrent
+                        ? 'bg-amber-500 text-[#1c1008] border-amber-600/40 ring-2 ring-amber-300'
+                        : 'bg-[#fffdf8] hover:bg-[#f6ead4] text-[#3b200f] border-[#dfc8a2]'
+                    }`}
+                  >
+                    <DishIllustration dishId={dish.id} className="w-5 h-5 shrink-0" />
+                    <span className="whitespace-nowrap">{dish.romanName}</span>
+                  </button>
+                );
+              })}
+            </div>
           )}
-        </div>
-      )}
 
-      {/* QUICK DISH STARTER MENU (Clean Light Cream Cook Menu with Dish Pictures & Names) */}
-      <div className="pointer-events-none fixed bottom-1.5 inset-x-1.5 sm:bottom-2 sm:inset-x-2 z-20 flex flex-col items-start gap-1">
-        {mobileCookOpen && (
-          <div className="pointer-events-auto lg:hidden flex flex-wrap items-center gap-2 p-2.5 rounded-xl bg-[#fbf6ee]/95 border-2 border-[#d5ba91] shadow-xl max-w-full max-h-[42dvh] overflow-y-auto overscroll-contain">
+          <button
+            onClick={() => setMobileCookOpen((o) => !o)}
+            className="pointer-events-auto lg:hidden flex items-center min-h-[30px] px-3 py-1 rounded-lg bg-[#fbf6ee]/95 hover:bg-[#f3e7d1] border border-[#d5ba91] text-[11px] font-extrabold text-[#3b200f] shadow-lg cursor-pointer whitespace-nowrap"
+          >
+            <span>मेनु · Menu</span>
+          </button>
+
+          <div className="pointer-events-auto hidden lg:flex flex-wrap items-center gap-1.5 px-2 py-1.5 rounded-lg bg-[#fbf6ee]/95 border border-[#d5ba91] shadow-lg max-w-[330px] xl:max-w-[420px] max-h-24 overflow-y-auto overscroll-contain">
             {DISHES.filter((d) => unlockedDishes.includes(d.id)).map((dish) => {
               const isCurrent = activeStation?.targetDishId === dish.id;
               return (
                 <button
                   key={dish.id}
+                  onMouseEnter={() => showDishPreview(dish.id, true)}
+                  onMouseLeave={() =>
+                    setPreviewDish((curr) => (curr?.fromHover ? null : curr))
+                  }
                   onClick={() => {
                     showDishPreview(dish.id);
                     onStartDishOnStation(dish.id);
-                    setMobileCookOpen(false);
                   }}
-                  className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer shrink-0 border ${
+                  className={`flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] font-bold cursor-pointer transition-colors shrink-0 border ${
                     isCurrent
                       ? 'bg-amber-500 text-[#1c1008] border-amber-600/40 ring-2 ring-amber-300'
                       : 'bg-[#fffdf8] hover:bg-[#f6ead4] text-[#3b200f] border-[#dfc8a2]'
                   }`}
                 >
-                  <DishIllustration dishId={dish.id} className="w-5 h-5 shrink-0" />
+                  <DishIllustration dishId={dish.id} className="w-4 h-4 shrink-0" />
                   <span className="whitespace-nowrap">{dish.romanName}</span>
                 </button>
               );
             })}
           </div>
-        )}
-
-        <button
-          onClick={() => setMobileCookOpen((o) => !o)}
-          className="pointer-events-auto lg:hidden flex items-center min-h-[28px] px-3 py-1 rounded-lg bg-[#fbf6ee]/95 hover:bg-[#f3e7d1] border border-[#d5ba91] text-[11px] font-extrabold text-[#3b200f] shadow-lg cursor-pointer whitespace-nowrap"
-        >
-          <span>मेनु · Menu</span>
-        </button>
-
-        <div className="pointer-events-auto hidden lg:flex flex-wrap items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[#fbf6ee]/95 border border-[#d5ba91] shadow-lg max-w-[38%] max-h-24 overflow-y-auto overscroll-contain">
-          {DISHES.filter((d) => unlockedDishes.includes(d.id)).map((dish) => {
-            const isCurrent = activeStation?.targetDishId === dish.id;
-            return (
-              <button
-                key={dish.id}
-                onMouseEnter={() => showDishPreview(dish.id, true)}
-                onMouseLeave={() =>
-                  setPreviewDish((curr) => (curr?.fromHover ? null : curr))
-                }
-                onClick={() => {
-                  showDishPreview(dish.id);
-                  onStartDishOnStation(dish.id);
-                }}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer transition-colors shrink-0 border ${
-                  isCurrent
-                    ? 'bg-amber-500 text-[#1c1008] border-amber-600/40 ring-2 ring-amber-300'
-                    : 'bg-[#fffdf8] hover:bg-[#f6ead4] text-[#3b200f] border-[#dfc8a2]'
-                }`}
-              >
-                <DishIllustration dishId={dish.id} className="w-4 h-4 shrink-0" />
-                <span>{dish.romanName}</span>
-              </button>
-            );
-          })}
         </div>
-      </div>
 
-      {/* 360° CAMERA ZOOM & RESET VIEW CONTROLS */}
-      <div className="pointer-events-auto fixed bottom-1.5 right-1.5 sm:bottom-2 sm:right-2 z-20 flex items-center gap-1 px-1.5 py-1 rounded-lg bg-[#1c120d]/92 border border-amber-800/60 shadow-lg">
-        <button
-          onClick={() => engineRef.current?.zoomCamera(0.8)}
-          aria-label="Zoom in"
-          className="p-1.5 rounded bg-[#2c1d15] hover:bg-[#3d291d] text-amber-200 cursor-pointer"
-        >
-          <ZoomIn className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-        </button>
-        <button
-          onClick={() => engineRef.current?.zoomCamera(1.25)}
-          aria-label="Zoom out"
-          className="p-1.5 rounded bg-[#2c1d15] hover:bg-[#3d291d] text-amber-200 cursor-pointer"
-        >
-          <ZoomOut className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-        </button>
-        <button
-          onClick={() => engineRef.current?.resetCamera()}
-          aria-label="Reset camera"
-          className="p-1.5 rounded bg-[#2c1d15] hover:bg-[#3d291d] text-amber-200 cursor-pointer"
-        >
-          <RotateCcw className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-        </button>
+        {/* CENTER: CLEAR NAMED RECIPE GUIDE BOARD */}
+        <div className="flex-1 flex justify-center min-w-0">
+          {recipeGuideDish && !activePayingCustomer && (
+            <div className="pointer-events-auto flex flex-col gap-1 px-2.5 py-1.5 rounded-xl bg-[#1c120d]/95 border border-amber-600/75 shadow-xl max-w-full overflow-x-auto">
+              <div className="flex items-center justify-between gap-2 text-[10px] sm:text-[11px] font-bold text-amber-200 whitespace-nowrap border-b border-amber-800/60 pb-0.5">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <DishIllustration dishId={recipeGuideDish.id} className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+                  <span className="text-[#fff8ed] truncate">{recipeGuideDish.romanName}</span>
+                  <span className="hidden sm:inline text-amber-300/80 font-normal">·</span>
+                  <span className="hidden sm:inline text-amber-300/90 font-semibold truncate">
+                    {recipeGuideDish.nepaliName}
+                  </span>
+                </div>
+                <span className="text-[9px] sm:text-[10px] font-semibold text-amber-300/90 shrink-0">
+                  {recipeGuideDish.needsHeat ? '🔥 Stove Cook' : '🍽️ No Heat'}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1 sm:gap-1.5">
+                {recipeGuideDish.recipe.map((ingId, idx) => {
+                  const ing = INGREDIENTS.find((item) => item.id === ingId);
+                  if (!ing) return null;
+                  const added = recipeAddedList.includes(ingId);
+                  return (
+                    <div key={`${recipeGuideDish.id}-${ingId}-${idx}`} className="flex items-center gap-1 shrink-0">
+                      {idx > 0 && (
+                        <span className="text-amber-400/80 text-[10px] font-extrabold">+</span>
+                      )}
+                      <button
+                        type="button"
+                        title={`${ing.name} (${ing.nepaliName})`}
+                        aria-label={`Add ${ing.name}`}
+                        onClick={() => onActionRef.current({ type: 'ingredient', id: ingId })}
+                        className={`relative flex items-center gap-1 px-1.5 py-0.5 sm:px-2 sm:py-1 rounded-md border transition-transform active:scale-95 cursor-pointer shrink-0 ${
+                          added
+                            ? 'bg-emerald-900/80 border-emerald-400 text-emerald-100'
+                            : 'bg-[#2c1d15] hover:bg-[#3f2a1e] border-amber-400/80 text-[#fff8ed] ring-1 ring-amber-300/40'
+                        }`}
+                      >
+                        <IngredientIllustration
+                          ingredientId={ingId}
+                          className="w-4 h-4 sm:w-5 sm:h-5 shrink-0"
+                        />
+                        <span className="text-[9px] sm:text-[10px] font-bold leading-none whitespace-nowrap">
+                          {ing.name}
+                        </span>
+                        {added && (
+                          <span className="w-3 h-3 rounded-full bg-emerald-500 text-white flex items-center justify-center shrink-0">
+                            <Check className="w-2 h-2 stroke-[3]" />
+                          </span>
+                        )}
+                      </button>
+                    </div>
+                  );
+                })}
+
+                {recipeGuideDish.needsHeat && (
+                  <div className="flex items-center gap-1 shrink-0">
+                    <span className="text-amber-400/80 text-[10px] font-extrabold">+</span>
+                    <button
+                      type="button"
+                      title={flameOn ? 'Flame On' : 'Turn Flame On'}
+                      aria-label="Toggle stove flame"
+                      onClick={() => onActionRef.current({ type: 'toggle_flame' })}
+                      className={`flex items-center gap-1 px-1.5 py-0.5 sm:px-2 sm:py-1 rounded-md border text-[9px] sm:text-[10px] font-bold whitespace-nowrap cursor-pointer ${
+                        flameOn
+                          ? 'bg-emerald-900/80 border-emerald-400 text-emerald-100'
+                          : 'bg-orange-950/95 hover:bg-orange-900 border-orange-400 text-orange-200 animate-pulse'
+                      }`}
+                    >
+                      <Flame className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+                      <span>{flameOn ? 'Flame ✓' : 'Turn On'}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* RIGHT: 360° CAMERA ZOOM & RESET VIEW CONTROLS */}
+        <div className="pointer-events-auto flex items-center gap-1 px-1.5 py-1 rounded-lg bg-[#1c120d]/92 border border-amber-800/60 shadow-lg shrink-0">
+          <button
+            onClick={() => engineRef.current?.zoomCamera(0.8)}
+            aria-label="Zoom in"
+            className="p-1.5 rounded bg-[#2c1d15] hover:bg-[#3d291d] text-amber-200 cursor-pointer"
+          >
+            <ZoomIn className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+          </button>
+          <button
+            onClick={() => engineRef.current?.zoomCamera(1.25)}
+            aria-label="Zoom out"
+            className="p-1.5 rounded bg-[#2c1d15] hover:bg-[#3d291d] text-amber-200 cursor-pointer"
+          >
+            <ZoomOut className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+          </button>
+          <button
+            onClick={() => engineRef.current?.resetCamera()}
+            aria-label="Reset camera"
+            className="p-1.5 rounded bg-[#2c1d15] hover:bg-[#3d291d] text-amber-200 cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+          </button>
+        </div>
       </div>
 
       {/* TEXT-FREE VISUAL GALLA MODAL */}

@@ -1373,6 +1373,60 @@ class NepaliAudioEngine {
       breathSrc.stop(start + dur + 0.02);
     });
   }
+
+  public playCatMeow(fromUserAction = false) {
+    if (this.sfxMuted) return;
+    const ctx = fromUserAction ? this.ensureContext() : this.ctx;
+    if (!ctx || ctx.state !== 'running') return;
+
+    const now = ctx.currentTime;
+    const dur = 0.38;
+    const pitchJitter = 1 + (Math.random() - 0.5) * 0.1;
+    const level = fromUserAction ? 0.18 : 0.11;
+
+    const osc = ctx.createOscillator();
+    const harm = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    harm.type = 'triangle';
+
+    // Classic gentle feline "m-e-o-w" contour glide
+    osc.frequency.setValueAtTime(480 * pitchJitter, now);
+    osc.frequency.exponentialRampToValueAtTime(790 * pitchJitter, now + 0.11);
+    osc.frequency.exponentialRampToValueAtTime(520 * pitchJitter, now + dur);
+
+    harm.frequency.setValueAtTime(960 * pitchJitter, now);
+    harm.frequency.exponentialRampToValueAtTime(1580 * pitchJitter, now + 0.11);
+    harm.frequency.exponentialRampToValueAtTime(1040 * pitchJitter, now + dur);
+
+    const f1 = ctx.createBiquadFilter();
+    f1.type = 'bandpass';
+    f1.frequency.setValueAtTime(1050, now);
+    f1.frequency.exponentialRampToValueAtTime(1720, now + 0.13);
+    f1.frequency.exponentialRampToValueAtTime(920, now + dur);
+    f1.Q.setValueAtTime(3.2, now);
+
+    const mix = ctx.createGain();
+    const harmGain = ctx.createGain();
+    harmGain.gain.setValueAtTime(0.35, now);
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.exponentialRampToValueAtTime(level, now + 0.045);
+    env.gain.setValueAtTime(level * 0.9, now + 0.16);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    osc.connect(mix);
+    harm.connect(harmGain);
+    harmGain.connect(mix);
+    mix.connect(f1);
+    f1.connect(env);
+    env.connect(ctx.destination);
+
+    osc.start(now);
+    harm.start(now);
+    osc.stop(now + dur + 0.02);
+    harm.stop(now + dur + 0.02);
+  }
 }
 
 export const nepaliAudio = new NepaliAudioEngine();

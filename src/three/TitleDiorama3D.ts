@@ -7,10 +7,12 @@ import {
   createKhataBook,
   createMarigoldGarlandMesh,
   createStoveAndTawa,
+  createStrayCat,
   createStreetDog,
   createSukundaLampMesh,
   createVehicleMesh,
   createVintageRadio,
+  type CatRig,
   type CustomerRig,
   type DogRig,
   type StoveRig,
@@ -30,6 +32,12 @@ import {
   buildDistantNepalLandscape,
   type DistantLandscapeHandle,
 } from './distantLandscape';
+import {
+  createKhajaGharHouse,
+  createSideHeritageShops,
+  type KhajaGharHouseHandle,
+  type SideHeritageShopsHandle,
+} from './khajaGharHouse';
 
 const _emberDummy = new THREE.Object3D();
 const EMBER_COUNT = 42;
@@ -60,11 +68,14 @@ export class TitleDiorama3D {
   private garlandsGroup!: THREE.Group;
   private customerGuests: { rig: CustomerRig; baseY: number; phase: number }[] = [];
   private dogRig!: DogRig;
+  private catRig!: CatRig;
   private vehicles: { group: THREE.Group; x: number; speed: number }[] = [];
   private emberMesh!: THREE.InstancedMesh;
   private emberData = new Float32Array(EMBER_COUNT * 4); // x, y, z, phase
   private disposableTextures: THREE.Texture[] = [];
   private distantLandscape: DistantLandscapeHandle | null = null;
+  private khajaHouse: KhajaGharHouseHandle | null = null;
+  private sideShops: SideHeritageShopsHandle | null = null;
 
   private cleanupListeners = () => {};
 
@@ -307,22 +318,11 @@ export class TitleDiorama3D {
     carvedFrieze.position.set(0, 2.96, 0.88);
     this.scene.add(carvedFrieze);
 
-    // Sloped terracotta Pagoda roof eave & brass Gajur crown above header
-    const pagodaEave = new THREE.Mesh(
-      new THREE.BoxGeometry(5.8, 0.14, 1.05),
-      new THREE.MeshStandardMaterial({ color: 0x6b2214, roughness: 0.78 })
-    );
-    pagodaEave.position.set(0, 3.22, 0.62);
-    pagodaEave.rotation.x = 0.22;
-    this.scene.add(pagodaEave);
-
-    const gajurBase = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.18, 0.12, 20), brassMat);
-    gajurBase.position.set(0, 3.33, 0.62);
-    this.scene.add(gajurBase);
-
-    const gajurSpire = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.28, 20), brassMat);
-    gajurSpire.position.set(0, 3.52, 0.62);
-    this.scene.add(gajurSpire);
+    // Full 3-Story Newari Heritage Khaja Ghar House & Flanking Heritage Shops
+    this.khajaHouse = createKhajaGharHouse(this.maxAniso, this.isSoftwareGl);
+    this.scene.add(this.khajaHouse.group);
+    this.sideShops = createSideHeritageShops(this.maxAniso, this.isSoftwareGl);
+    this.scene.add(this.sideShops.group);
 
     // Festive Tihar Canopy Lights + Marigold Garlands
     this.garlandsGroup = createMarigoldGarlandMesh();
@@ -567,6 +567,19 @@ export class TitleDiorama3D {
     this.dogRig.group.scale.setScalar(1.25);
     this.scene.add(this.dogRig.group);
 
+    // Subtle alley cat curled comfortably beside the right counter edge
+    this.catRig = createStrayCat();
+    this.catRig.group.position.set(1.92, 0.01, -0.34);
+    this.catRig.group.rotation.y = 2.45;
+    this.catRig.group.scale.setScalar(1.12);
+    this.catRig.bodyPivot.position.y = 0.115;
+    this.catRig.bodyPivot.rotation.z = 0.25;
+    this.catRig.frontLeftLeg.rotation.z = -0.42;
+    this.catRig.frontRightLeg.rotation.z = -0.4;
+    this.catRig.backLeftLeg.rotation.z = 0.72;
+    this.catRig.backRightLeg.rotation.z = 0.72;
+    this.scene.add(this.catRig.group);
+
     // Passing Nepali Street Vehicles
     const scooter = createVehicleMesh('scooter', this.maxAniso);
     scooter.position.set(-5.0, 0, -2.45);
@@ -708,13 +721,28 @@ export class TitleDiorama3D {
         this.dogRig.tail.rotation.y = Math.sin(this.elapsed * 10.5) * 0.48;
         this.dogRig.head.rotation.y = Math.sin(this.elapsed * 1.4) * 0.15;
       }
+      if (this.catRig) {
+        this.catRig.tail.rotation.y = Math.sin(this.elapsed * 2.8) * 0.34;
+        this.catRig.tailTip.rotation.y = Math.cos(this.elapsed * 3.5) * 0.42;
+        this.catRig.head.rotation.y = Math.sin(this.elapsed * 1.1) * 0.14;
+      }
 
-      // Background Kathmandu road traffic
+      // Background Kathmandu road traffic with spinning wheels & subtle road suspension
       for (const v of this.vehicles) {
         v.x += v.speed * dt;
         if (v.speed > 0 && v.x > 32) v.x = -32;
         if (v.speed < 0 && v.x < -32) v.x = 32;
         v.group.position.x = v.x;
+        v.group.position.y = Math.abs(Math.sin(v.x * 1.15)) * 0.007;
+
+        const wheels = v.group.userData.wheels as THREE.Object3D[] | undefined;
+        if (wheels) {
+          const forwardDist = Math.abs(v.speed) * dt;
+          for (const wheel of wheels) {
+            const r = (wheel.userData.wheelRadius as number) || 0.22;
+            wheel.rotation.z -= forwardDist / r;
+          }
+        }
       }
 
       // Floating warm dusk lantern embers
@@ -734,6 +762,8 @@ export class TitleDiorama3D {
       }
       this.emberMesh.instanceMatrix.needsUpdate = true;
 
+      this.khajaHouse?.update(this.elapsed, dt, 0.25, this.camera.position);
+      this.sideShops?.update(this.elapsed, dt, 0.25);
       this.distantLandscape?.update(this.elapsed, dt, 0);
       this.renderer.render(this.scene, this.camera);
 
@@ -768,6 +798,8 @@ export class TitleDiorama3D {
       }
     });
     this.disposableTextures.forEach((t) => t.dispose());
+    this.khajaHouse?.dispose();
+    this.sideShops?.dispose();
     this.distantLandscape?.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {

@@ -59,6 +59,18 @@ import {
   buildDistantNepalLandscape,
   type DistantLandscapeHandle,
 } from './distantLandscape';
+import {
+  createKhajaGharHouse,
+  createSideHeritageShops,
+  type KhajaGharHouseHandle,
+  type SideHeritageShopsHandle,
+} from './khajaGharHouse';
+import {
+  createStrayAnimalsSystem,
+  type StrayAnimalsHandle,
+  type StrayAnimalsUpdateResult,
+  type StrayCustomerSnapshot,
+} from './strayAnimals';
 
 export type ClickAction =
   | { type: 'toggle_flame' }
@@ -76,7 +88,9 @@ export type ClickAction =
   | { type: 'radio_news' }
   | { type: 'dustbin' }
   | { type: 'bucket' }
-  | { type: 'dog' };
+  | { type: 'dog' }
+  | { type: 'stray_dog' }
+  | { type: 'stray_cat' };
 
 export interface ProjectedPoint {
   id: string;
@@ -191,9 +205,14 @@ export class NewariKhaja3DEngine {
   // Decor groups & outdoor foliage
   private decorGroups: Partial<Record<DecorId, THREE.Group>> = {};
   private distantLandscape: DistantLandscapeHandle | null = null;
+  private khajaHouse: KhajaGharHouseHandle | null = null;
+  private sideShops: SideHeritageShopsHandle | null = null;
   private foliageSwayItems: { obj: THREE.Object3D; phase: number; amp: number }[] = [];
   private panFoodTextures = new Map<string, THREE.CanvasTexture>();
   private dogRig!: DogRig;
+  private strayAnimals: StrayAnimalsHandle | null = null;
+  private strayCustomerSnapshots: StrayCustomerSnapshot[] = [];
+  private lastStrayUpdate: StrayAnimalsUpdateResult | null = null;
   private dogState = {
     x: -0.65,
     targetX: 1.55,
@@ -333,7 +352,7 @@ export class NewariKhaja3DEngine {
     this.controls.panSpeed = 0.65;
     this.controls.screenSpacePanning = false;
     this.controls.minDistance = 1.35;
-    this.controls.maxDistance = 24.0;
+    this.controls.maxDistance = 28.0;
     this.controls.minAzimuthAngle = -Infinity;
     this.controls.maxAzimuthAngle = Infinity;
     this.controls.minPolarAngle = 0.14;
@@ -449,10 +468,11 @@ export class NewariKhaja3DEngine {
     this.sunLight.castShadow = !this.isSoftwareGl;
     if (this.sunLight.castShadow) {
       this.sunLight.shadow.mapSize.set(2048, 2048);
-      this.sunLight.shadow.camera.left = -5.5;
-      this.sunLight.shadow.camera.right = 5.5;
-      this.sunLight.shadow.camera.top = 5.5;
-      this.sunLight.shadow.camera.bottom = -5.5;
+      this.sunLight.shadow.camera.left = -9.5;
+      this.sunLight.shadow.camera.right = 9.5;
+      this.sunLight.shadow.camera.top = 9.5;
+      this.sunLight.shadow.camera.bottom = -9.5;
+      this.sunLight.shadow.camera.far = 38;
       this.sunLight.shadow.bias = -0.0004;
       this.sunLight.shadow.normalBias = 0.018;
     }
@@ -600,15 +620,11 @@ export class NewariKhaja3DEngine {
     headerBeam.position.set(0, 2.95, 0.55);
     this.scene.add(headerBeam);
 
-    // Side shop brick walls & warm hanging brass pendant lamp
-    const sideWallTex = makeBrickWallTexture('#8c3919', '#c7b8a1', this.maxAniso);
-    sideWallTex.repeat.set(1.5, 2);
-    const sideWallMat = new THREE.MeshStandardMaterial({ map: sideWallTex, roughness: 0.88 });
-    [-2.75, 2.75].forEach((wx) => {
-      const wall = new THREE.Mesh(new THREE.BoxGeometry(0.35, 3.25, 2.2), sideWallMat);
-      wall.position.set(wx, 1.62, 1.55);
-      this.scene.add(wall);
-    });
+    // Full 3-Story Newari Heritage Khaja Ghar House & Flanking Heritage Shops on Both Sides
+    this.khajaHouse = createKhajaGharHouse(this.maxAniso, this.isSoftwareGl);
+    this.scene.add(this.khajaHouse.group);
+    this.sideShops = createSideHeritageShops(this.maxAniso, this.isSoftwareGl);
+    this.scene.add(this.sideShops.group);
 
     const lampCord = new THREE.Mesh(
       new THREE.CylinderGeometry(0.008, 0.008, 0.48, 8),
@@ -650,18 +666,26 @@ export class NewariKhaja3DEngine {
     calendar.rotation.y = 0.25;
     this.scene.add(calendar);
 
-    // 5. Right Pillar Hanging Price Chalkboard (मूल्य सूची)
+    // 5. Right Pillar Hanging Price Chalkboard (नेवारी खाजा मेनु)
     this.menuBoardTex = makeMenuBoardTexture(
       ['chiura_choila', 'bara', 'aalu_tama'],
       1,
       0,
       this.maxAniso
     );
+    const menuFrame = new THREE.Mesh(
+      new THREE.BoxGeometry(1.0, 1.0, 0.03),
+      new THREE.MeshStandardMaterial({ color: 0x3b2416, roughness: 0.78 })
+    );
+    menuFrame.position.set(1.75, 1.94, 0.76);
+    menuFrame.rotation.y = -0.22;
+    this.scene.add(menuFrame);
+
     this.menuBoardMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.82, 0.82),
+      new THREE.PlaneGeometry(0.94, 0.94),
       new THREE.MeshBasicMaterial({ map: this.menuBoardTex })
     );
-    this.menuBoardMesh.position.set(1.75, 1.92, 0.78);
+    this.menuBoardMesh.position.set(1.746, 1.94, 0.778);
     this.menuBoardMesh.rotation.y = -0.22;
     this.scene.add(this.menuBoardMesh);
 
@@ -875,10 +899,10 @@ export class NewariKhaja3DEngine {
       withPlanter: boolean;
       rotY: number;
     }[] = [
-      { x: -3.72, y: 0, z: -0.35, scale: 0.92, variant: 'peepal', withPlanter: true, rotY: 0.4 },
-      { x: 3.72, y: 0, z: -0.35, scale: 0.94, variant: 'blossom', withPlanter: true, rotY: 2.1 },
-      { x: -4.45, y: -0.09, z: 1.55, scale: 1.15, variant: 'blossom', withPlanter: false, rotY: 1.2 },
-      { x: 4.45, y: -0.09, z: 1.55, scale: 1.12, variant: 'peepal', withPlanter: false, rotY: 3.6 },
+      { x: -4.4, y: 0, z: -0.32, scale: 0.88, variant: 'peepal', withPlanter: true, rotY: 0.4 },
+      { x: 4.4, y: 0, z: -0.32, scale: 0.9, variant: 'blossom', withPlanter: true, rotY: 2.1 },
+      { x: -4.45, y: -0.09, z: 1.85, scale: 0.96, variant: 'blossom', withPlanter: false, rotY: 1.2 },
+      { x: 4.45, y: -0.09, z: 1.85, scale: 0.95, variant: 'peepal', withPlanter: false, rotY: 3.6 },
       { x: -6.15, y: 0.11, z: -9.25, scale: 1.05, variant: 'peepal', withPlanter: true, rotY: 0.9 },
       { x: 6.15, y: 0.11, z: -9.25, scale: 1.08, variant: 'blossom', withPlanter: true, rotY: 2.8 },
     ];
@@ -905,10 +929,10 @@ export class NewariKhaja3DEngine {
       scale: number;
       style: 'marigold' | 'mixed';
     }[] = [
-      { x: -3.05, y: 0, z: 0.12, rotY: 0.18, scale: 1.05, style: 'marigold' },
-      { x: 3.05, y: 0, z: 0.12, rotY: -0.18, scale: 1.05, style: 'marigold' },
-      { x: -3.26, y: 0, z: 1.02, rotY: 0.55, scale: 1.0, style: 'mixed' },
-      { x: 3.26, y: 0, z: 1.02, rotY: -0.55, scale: 1.0, style: 'mixed' },
+      { x: -3.48, y: 0, z: 0.12, rotY: 0.18, scale: 1.05, style: 'marigold' },
+      { x: 3.48, y: 0, z: 0.12, rotY: -0.18, scale: 1.05, style: 'marigold' },
+      { x: -3.56, y: 0, z: 1.08, rotY: 0.55, scale: 1.0, style: 'mixed' },
+      { x: 3.56, y: 0, z: 1.08, rotY: -0.55, scale: 1.0, style: 'mixed' },
       { x: -2.75, y: 0, z: -1.16, rotY: 0.08, scale: 0.96, style: 'mixed' },
       { x: 2.75, y: 0, z: -1.16, rotY: -0.08, scale: 0.96, style: 'marigold' },
     ];
@@ -1235,6 +1259,12 @@ export class NewariKhaja3DEngine {
     this.enableShadows(this.dogRig.group);
     this.registerClickable(this.dogRig.group, { type: 'dog' });
     this.scene.add(this.dogRig.group);
+
+    // Subtle roadside stray dog & alley cat wandering near Khaja Ghar shopfront
+    this.strayAnimals = createStrayAnimalsSystem(this.isSoftwareGl);
+    this.registerClickable(this.strayAnimals.dogGroup, { type: 'stray_dog' });
+    this.registerClickable(this.strayAnimals.catGroup, { type: 'stray_cat' });
+    this.scene.add(this.strayAnimals.group);
 
     // Detailed Scooter, Sajha Bus, Safa Tempo & Motorbike across the wide 4-lane boulevard
     const scooter = createVehicleMesh('scooter', this.maxAniso);
@@ -1998,12 +2028,13 @@ export class NewariKhaja3DEngine {
       // Update smooth 360° orbit & zoom controls
       this.controls.update();
 
-      // Animate street traffic, spinning vehicle wheels & dog tail along wide boulevard
+      // Animate street traffic, spinning vehicle wheels, subtle road suspension & dog tail
       for (const v of this.trafficPool) {
         v.x += v.speed * dt;
         if (v.speed > 0 && v.x > 34) v.x = -34;
         if (v.speed < 0 && v.x < -34) v.x = 34;
         v.group.position.x = v.x;
+        v.group.position.y = Math.abs(Math.sin(v.x * 1.15)) * 0.007;
 
         const wheels = v.group.userData.wheels as THREE.Object3D[] | undefined;
         if (wheels) {
@@ -2112,9 +2143,29 @@ export class NewariKhaja3DEngine {
         }
       });
 
+      // Update shopfront stray dog & cat with customer & cooking awareness
+      if (this.strayAnimals) {
+        this.strayCustomerSnapshots.length = 0;
+        for (const [custId, entry] of this.customerRigs.entries()) {
+          this.strayCustomerSnapshots.push({
+            instanceId: custId,
+            x: entry.rig.group.position.x,
+            z: entry.rig.group.position.z,
+            phase: entry.phase,
+          });
+        }
+        this.lastStrayUpdate = this.strayAnimals.update(
+          this.elapsed,
+          dt,
+          this.rainIntensity,
+          isCookingMain,
+          this.strayCustomerSnapshots
+        );
+      }
+
       // Expressive 3D facial attitude, head tilt & impatient posture matching each customer's mood
       let cIdx = 0;
-      for (const entry of this.customerRigs.values()) {
+      for (const [custId, entry] of this.customerRigs.entries()) {
         const standingAtCounter = entry.phase === 'ordering' || entry.phase === 'paying';
         if (entry.lastMood === 'angry') {
           entry.rig.head.rotation.y = Math.sin(this.elapsed * 5.8 + cIdx * 1.4) * 0.14;
@@ -2154,6 +2205,14 @@ export class NewariKhaja3DEngine {
             entry.rig.group.position.y = Math.max(0, Math.sin(this.elapsed * 3.2 + cIdx)) * 0.005;
           }
         }
+        // Subtle affectionate downward glance when stray dog or cat visits customer's feet
+        if (
+          standingAtCounter &&
+          (custId === this.lastStrayUpdate?.dogInteractingCustomerId ||
+            custId === this.lastStrayUpdate?.catInteractingCustomerId)
+        ) {
+          entry.rig.head.rotation.x += 0.24;
+        }
         cIdx++;
       }
 
@@ -2176,8 +2235,10 @@ export class NewariKhaja3DEngine {
         );
       }
 
-      // Smoothly update dynamic weather lighting, clouds & rain particles
+      // Smoothly update dynamic weather lighting, clouds, rain particles & twinkling Khaja Ghar / side shop jili mili lights
       this.updateWeatherSystem(dt);
+      this.khajaHouse?.update(this.elapsed, dt, this.rainIntensity, this.camera.position);
+      this.sideShops?.update(this.elapsed, dt, this.rainIntensity);
       this.distantLandscape?.update(this.elapsed, dt, this.rainIntensity);
 
       // Gentle breeze sway for tree canopies and blooming flowers around the shop
@@ -2254,6 +2315,40 @@ export class NewariKhaja3DEngine {
         };
       }
 
+      if (this.strayAnimals) {
+        this.strayAnimals.dogAnchor.getWorldPosition(_vec3);
+        _vec3.project(this.camera);
+        const dogVis = Boolean(this.lastStrayUpdate?.dogBubbleActive) && isProjectedVisible();
+        projected['stray_dog_paw'] = {
+          id: 'stray_dog_paw',
+          x: ((_vec3.x + 1) / 2) * w,
+          y: (-(_vec3.y - 1) / 2) * h,
+          visible: dogVis && this.lastStrayUpdate?.dogBubbleKind === 'paw',
+        };
+        projected['stray_dog_heart'] = {
+          id: 'stray_dog_heart',
+          x: ((_vec3.x + 1) / 2) * w,
+          y: (-(_vec3.y - 1) / 2) * h,
+          visible: dogVis && this.lastStrayUpdate?.dogBubbleKind === 'heart',
+        };
+
+        this.strayAnimals.catAnchor.getWorldPosition(_vec3);
+        _vec3.project(this.camera);
+        const catVis = Boolean(this.lastStrayUpdate?.catBubbleActive) && isProjectedVisible();
+        projected['stray_cat_cat'] = {
+          id: 'stray_cat_cat',
+          x: ((_vec3.x + 1) / 2) * w,
+          y: (-(_vec3.y - 1) / 2) * h,
+          visible: catVis && this.lastStrayUpdate?.catBubbleKind === 'cat',
+        };
+        projected['stray_cat_heart'] = {
+          id: 'stray_cat_heart',
+          x: ((_vec3.x + 1) / 2) * w,
+          y: (-(_vec3.y - 1) / 2) * h,
+          visible: catVis && this.lastStrayUpdate?.catBubbleKind === 'heart',
+        };
+      }
+
       this.onFrameUpdate(dt, projected);
 
       if (this.isSoftwareGl) {
@@ -2325,11 +2420,11 @@ export class NewariKhaja3DEngine {
     const sampleRainPoint = (): [number, number] => {
       let rx = (Math.random() - 0.5) * 76;
       let rz = -42 + Math.random() * 58; // z in [-42, +16]
-      // Keep inside of the Khaja Ghar shop sheltered under its roof
-      if (Math.abs(rx) < 3.05 && rz > 0.2 && rz < 2.95) {
-        rz = Math.random() > 0.35 ? -Math.random() * 14 : 3.2 + Math.random() * 8;
+      // Keep inside of the Khaja Ghar house sheltered under its roof
+      if (Math.abs(rx) < 3.3 && rz > -0.45 && rz < 2.95) {
+        rz = Math.random() > 0.35 ? -0.6 - Math.random() * 14 : 3.2 + Math.random() * 8;
         if (Math.random() > 0.5) {
-          rx = (Math.random() > 0.5 ? 1 : -1) * (3.2 + Math.random() * 24);
+          rx = (Math.random() > 0.5 ? 1 : -1) * (3.4 + Math.random() * 24);
         }
       }
       return [rx, rz];
@@ -2515,8 +2610,8 @@ export class NewariKhaja3DEngine {
           ry = 12.5 + Math.random() * 2.5;
           rx = (Math.random() - 0.5) * 76;
           rz = -42 + Math.random() * 58;
-          if (Math.abs(rx) < 3.05 && rz > 0.2 && rz < 2.95) {
-            rz = -Math.random() * 14;
+          if (Math.abs(rx) < 3.3 && rz > -0.45 && rz < 2.95) {
+            rz = -0.6 - Math.random() * 14;
           }
           this.rainData[idx + 2] = rz;
         }
@@ -2573,6 +2668,14 @@ export class NewariKhaja3DEngine {
     } else {
       nepaliAudio.playDogBark(false);
     }
+  }
+
+  public triggerStrayDog(fromUserClick = true, playSound = true) {
+    this.strayAnimals?.triggerDogInteraction(fromUserClick, playSound);
+  }
+
+  public triggerStrayCat(fromUserClick = true, playSound = true) {
+    this.strayAnimals?.triggerCatInteraction(fromUserClick, playSound);
   }
 
   private updateDogBehavior(dt: number) {
@@ -2691,6 +2794,9 @@ export class NewariKhaja3DEngine {
     this.panFoodTextures.clear();
     this.menuBoardTex?.dispose();
     this.farRainTex?.dispose();
+    this.khajaHouse?.dispose();
+    this.sideShops?.dispose();
+    this.strayAnimals?.dispose();
     this.distantLandscape?.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {

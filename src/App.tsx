@@ -327,6 +327,7 @@ export default function App() {
   const warnedCustomerIdsRef = useRef<Set<string>>(new Set());
   const prevCustomerPhaseRef = useRef<Map<string, ActiveCustomer3D['phase']>>(new Map());
   const lostProcessedIdsRef = useRef<Set<string>>(new Set());
+  const strayGoodwillCooldownRef = useRef<number>(0);
 
   const stateRef = useRef({
     gameState,
@@ -1812,6 +1813,26 @@ export default function App() {
         case 'dog':
           nepaliAudio.playDogBark(true);
           break;
+        case 'stray_dog':
+        case 'stray_cat': {
+          if (action.type === 'stray_dog') {
+            nepaliAudio.playDogBark(true);
+          } else {
+            nepaliAudio.playCatMeow(true);
+          }
+          const now = Date.now();
+          if (now - strayGoodwillCooldownRef.current > 12000) {
+            strayGoodwillCooldownRef.current = now;
+            setCustomers((prev) =>
+              prev.map((c) =>
+                c.phase === 'ordering' || c.phase === 'paying'
+                  ? { ...c, patienceLeft: Math.min(c.maxPatience, c.patienceLeft + 2.0) }
+                  : c
+              )
+            );
+          }
+          break;
+        }
       }
     },
     [
