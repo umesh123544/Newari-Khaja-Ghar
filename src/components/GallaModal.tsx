@@ -33,6 +33,7 @@ interface GallaModalProps {
   onResetChangeNotes: () => void;
   onAutoFillChange: () => void;
   onCompleteCashTransaction: () => void;
+  onQuickCollect?: () => void;
   onClose: () => void;
 }
 
@@ -48,6 +49,7 @@ export function GallaModal({
   onResetChangeNotes,
   onAutoFillChange,
   onCompleteCashTransaction,
+  onQuickCollect,
   onClose,
 }: GallaModalProps) {
   const [hisabHelpOpen, setHisabHelpOpen] = useState(true);
@@ -274,16 +276,28 @@ export function GallaModal({
                 )}
               </div>
 
-              {/* Bottom Icon Action Buttons */}
-              <div className="flex items-center justify-end gap-1.5 sm:gap-2">
+              {/* Bottom Action Buttons */}
+              <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
                 {changeDue > 0 && (
                   <button
                     onClick={onAutoFillChange}
                     aria-label="Auto fill exact change"
-                    className="px-2.5 py-1 sm:px-3.5 sm:py-1.5 rounded-lg bg-[#4d2b15] hover:bg-[#5e361c] text-amber-300 font-extrabold border border-[#351c0c] shadow cursor-pointer flex items-center gap-1"
+                    title="Auto-fill notes"
+                    className="px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg bg-[#4d2b15] hover:bg-[#5e361c] text-amber-300 font-extrabold border border-[#351c0c] shadow cursor-pointer flex items-center gap-1"
                   >
                     <Zap className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                     <span className="font-mono-tabular text-xs">{changeDue}</span>
+                  </button>
+                )}
+
+                {changeDue > 0 && !exactMatch && onQuickCollect && (
+                  <button
+                    onClick={onQuickCollect}
+                    aria-label="Quick auto-change and collect"
+                    className="px-3 py-1 sm:px-4 sm:py-1.5 rounded-lg bg-[#2f9e44] hover:bg-[#27893a] text-white text-xs sm:text-sm font-extrabold border-2 border-[#fde047] shadow-md cursor-pointer flex items-center gap-1"
+                  >
+                    <Zap className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-amber-300 text-amber-300" />
+                    <span>Quick ✓</span>
                   </button>
                 )}
 
@@ -311,6 +325,7 @@ export function GallaModal({
                   }`}
                 >
                   <Check className="w-4 h-4 sm:w-5 sm:h-5 stroke-[3]" />
+                  {exactMatch && <span className="text-xs sm:text-sm">Collect</span>}
                 </button>
               </div>
             </div>

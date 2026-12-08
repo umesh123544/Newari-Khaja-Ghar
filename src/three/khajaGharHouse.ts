@@ -385,20 +385,58 @@ export function createKhajaGharHouse(
   // ============================================================================
   // Carved stone plinth framing left, right, and rear walls
   [-wallX, wallX].forEach((sx) => {
-    const sidePlinth = new THREE.Mesh(
-      new THREE.BoxGeometry(0.46, 0.24, depth + 0.36),
-      stoneMat
-    );
-    sidePlinth.position.set(sx, 0.08, centerZ);
-    group.add(sidePlinth);
+    const isLeftExit = sx < 0;
+    if (isLeftExit) {
+      // Left-side carved wooden exit doorway (z = 1.15 .. 2.30) so Hero walks out to the street!
+      const sidePlinthFront = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.24, 0.72), stoneMat);
+      sidePlinthFront.position.set(sx, 0.08, frontZ + 0.26);
+      group.add(sidePlinthFront);
 
-    // Full Dachi Appa brick side wall
-    const wall = new THREE.Mesh(
-      new THREE.BoxGeometry(0.32, 3.08, depth + 0.12),
-      sideBrickMat
-    );
-    wall.position.set(sx, 1.54, centerZ);
-    group.add(wall);
+      const sidePlinthRear = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.24, 0.62), stoneMat);
+      sidePlinthRear.position.set(sx, 0.08, backZ - 0.18);
+      group.add(sidePlinthRear);
+
+      const frontPier = new THREE.Mesh(new THREE.BoxGeometry(0.32, 3.08, 0.62), sideBrickMat);
+      frontPier.position.set(sx, 1.54, frontZ + 0.25);
+      group.add(frontPier);
+
+      const rearPier = new THREE.Mesh(new THREE.BoxGeometry(0.32, 3.08, 0.56), sideBrickMat);
+      rearPier.position.set(sx, 1.54, backZ - 0.2);
+      group.add(rearPier);
+
+      const doorHeaderWall = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.96, 1.24), sideBrickMat);
+      doorHeaderWall.position.set(sx, 2.6, 1.74);
+      group.add(doorHeaderWall);
+
+      const doorLintel = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.14, 1.32), carvedWoodMat);
+      doorLintel.position.set(sx, 2.08, 1.74);
+      group.add(doorLintel);
+
+      [1.14, 2.32].forEach((dz) => {
+        const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.36, 2.1, 0.09), carvedWoodMat);
+        jamb.position.set(sx, 1.05, dz);
+        group.add(jamb);
+      });
+
+      const threshold = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.06, 1.26), stoneMat);
+      threshold.position.set(sx, 0.03, 1.73);
+      group.add(threshold);
+    } else {
+      const sidePlinth = new THREE.Mesh(
+        new THREE.BoxGeometry(0.46, 0.24, depth + 0.36),
+        stoneMat
+      );
+      sidePlinth.position.set(sx, 0.08, centerZ);
+      group.add(sidePlinth);
+
+      // Full Dachi Appa brick side wall
+      const wall = new THREE.Mesh(
+        new THREE.BoxGeometry(0.32, 3.08, depth + 0.12),
+        sideBrickMat
+      );
+      wall.position.set(sx, 1.54, centerZ);
+      group.add(wall);
+    }
 
     // Front & rear brick corner pilasters
     [frontZ, backZ].forEach((pz) => {
@@ -407,17 +445,21 @@ export function createKhajaGharHouse(
       group.add(pilaster);
     });
 
-    // Side glowing Ankhijhya windows facing street/side gardens
+    // Side glowing Ankhijhya windows facing street/side gardens (raised above doorway on left)
     const sideSign = Math.sign(sx);
     const sideWin = createAnkhijhyaWindow(
-      0.88,
-      0.92,
+      isLeftExit ? 0.72 : 0.88,
+      isLeftExit ? 0.62 : 0.92,
       glowWinMat,
       carvedWoodMat,
       brassMat,
-      true
+      !isLeftExit
     );
-    sideWin.position.set(sx + sideSign * 0.16, 1.72, centerZ + 0.05);
+    sideWin.position.set(
+      sx + sideSign * 0.16,
+      isLeftExit ? 2.55 : 1.72,
+      centerZ + 0.05
+    );
     sideWin.rotation.y = sideSign > 0 ? Math.PI / 2 : -Math.PI / 2;
     group.add(sideWin);
   });

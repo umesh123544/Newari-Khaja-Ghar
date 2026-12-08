@@ -71,6 +71,13 @@ import {
   type StrayAnimalsUpdateResult,
   type StrayCustomerSnapshot,
 } from './strayAnimals';
+import {
+  StreetSandbox,
+  type PlayMode,
+  type StreetHudSnapshot,
+} from './streetSandbox';
+
+export type { PlayMode, StreetHudSnapshot };
 
 export type ClickAction =
   | { type: 'toggle_flame' }
@@ -80,6 +87,7 @@ export type ClickAction =
   | { type: 'stir_station'; index: number }
   | { type: 'clear_station'; index: number }
   | { type: 'ready_plate'; plateId: string }
+  | { type: 'clear_plate'; plateId: string }
   | { type: 'tray_serve' }
   | { type: 'customer'; customerId: string }
   | { type: 'galla' }
@@ -90,7 +98,8 @@ export type ClickAction =
   | { type: 'bucket' }
   | { type: 'dog' }
   | { type: 'stray_dog' }
-  | { type: 'stray_cat' };
+  | { type: 'stray_cat' }
+  | { type: 'street_vehicle'; vehicleId: string };
 
 export interface ProjectedPoint {
   id: string;
@@ -169,6 +178,10 @@ export class NewariKhaja3DEngine {
   private onAction: (action: ClickAction) => void;
   private onFrameUpdate: (dt: number, projected: Record<string, ProjectedPoint>) => void;
   private onTouchPreview?: (action: ClickAction | null) => void;
+  private onStreetHudUpdate?: (snap: StreetHudSnapshot) => void;
+  private onStreetCashEarned?: (amount: number, reason: string) => void;
+  private streetSandbox: StreetSandbox | null = null;
+  private shopCustomerCoords: { x: number; z: number }[] = [];
 
   // Dynamic Scene Rigs
   private stoveRig!: StoveRig;
@@ -271,12 +284,16 @@ export class NewariKhaja3DEngine {
     container: HTMLElement,
     onAction: (action: ClickAction) => void,
     onFrameUpdate: (dt: number, projected: Record<string, ProjectedPoint>) => void,
-    onTouchPreview?: (action: ClickAction | null) => void
+    onTouchPreview?: (action: ClickAction | null) => void,
+    onStreetHudUpdate?: (snap: StreetHudSnapshot) => void,
+    onStreetCashEarned?: (amount: number, reason: string) => void
   ) {
     this.container = container;
     this.onAction = onAction;
     this.onFrameUpdate = onFrameUpdate;
     this.onTouchPreview = onTouchPreview;
+    this.onStreetHudUpdate = onStreetHudUpdate;
+    this.onStreetCashEarned = onStreetCashEarned;
 
     // Software WebGL guard
     this.isSoftwareGl = (() => {
@@ -309,7 +326,7 @@ export class NewariKhaja3DEngine {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0xd8cfc4);
-    this.scene.fog = new THREE.Fog(0xd8cfc4, 42, 225);
+    this.scene.fog = new THREE.Fog(0xd8cfc4, 58, 265);
 
     // Panoramic Kathmandu Sky & Himalayan Horizon Dome
     const skyTex = makeSkyDomeTexture();
@@ -424,10 +441,11 @@ export class NewariKhaja3DEngine {
       86
     );
 
-    this.controls.enabled = !this.isCssRotatedPortrait();
+    const isStreet = this.streetSandbox?.getMode() === 'street';
+    this.controls.enabled = !isStreet && !this.isCssRotatedPortrait();
     this.camera.fov = fov;
     this.camera.aspect = aspect;
-    if (resetPose) {
+    if (resetPose && !isStreet) {
       this.camera.position.set(0, this.baseCamY, this.baseCamZ);
       this.controls.target.set(0, this.baseLookY, this.baseLookZ);
       this.controls.update();
@@ -436,6 +454,10 @@ export class NewariKhaja3DEngine {
   }
 
   public resetCamera() {
+    if (this.streetSandbox?.getMode() === 'street') {
+      this.streetSandbox.zoomStreetCamera(1);
+      return;
+    }
     this.hasUserMovedCamera = false;
     this.camera.position.set(0, this.baseCamY, this.baseCamZ);
     this.controls.target.set(0, this.baseLookY, this.baseLookZ);
@@ -444,6 +466,10 @@ export class NewariKhaja3DEngine {
   }
 
   public zoomCamera(scale: number) {
+    if (this.streetSandbox?.getMode() === 'street') {
+      this.streetSandbox.zoomStreetCamera(scale);
+      return;
+    }
     const offset = _vec3.copy(this.camera.position).sub(this.controls.target);
     const dist = offset.length();
     if (dist <= 0.0001) return;
@@ -455,6 +481,41 @@ export class NewariKhaja3DEngine {
     offset.multiplyScalar(nextDist / dist);
     this.camera.position.copy(this.controls.target).add(offset);
     this.controls.update();
+  }
+
+  public getPlayMode(): PlayMode {
+    return this.streetSandbox?.getMode() ?? 'shop';
+  }
+
+  public setPlayMode(mode: PlayMode) {
+    if (!this.streetSandbox) return;
+    const actual = this.streetSandbox.setMode(mode);
+    if (actual === 'street') {
+      this.controls.enabled = false;
+    } else {
+      this.controls.enabled = !this.isCssRotatedPortrait();
+      this.resetCamera();
+    }
+  }
+
+  public setStreetInput(moveX: number, moveY: number, sprint: boolean) {
+    this.streetSandbox?.setInput(moveX, moveY, sprint);
+  }
+
+  public triggerStreetPunch() {
+    this.streetSandbox?.triggerPunch();
+  }
+
+  public triggerStreetVehicleAction() {
+    this.streetSandbox?.triggerVehicleAction();
+  }
+
+  public triggerStreetHorn() {
+    this.streetSandbox?.triggerHorn();
+  }
+
+  public getStreetSnapshot(): StreetHudSnapshot | null {
+    return this.streetSandbox ? this.streetSandbox.getSnapshot() : null;
   }
 
   private setupLighting() {
@@ -558,11 +619,11 @@ export class NewariKhaja3DEngine {
     this.scene.add(lowerCounter);
 
     const courtyardGround = new THREE.Mesh(
-      new THREE.PlaneGeometry(38, 28),
+      new THREE.PlaneGeometry(132, 62.5),
       new THREE.MeshStandardMaterial({ color: 0x4b433b, roughness: 0.94 })
     );
     courtyardGround.rotation.x = -Math.PI / 2;
-    courtyardGround.position.set(0, -0.09, 0.2);
+    courtyardGround.position.set(0, -0.095, 17.75);
     this.scene.add(courtyardGround);
 
     const shopFloor = new THREE.Mesh(
@@ -728,13 +789,13 @@ export class NewariKhaja3DEngine {
 
     // 7. Kathmandu Stone-Paved Sidewalks & Wide Valley-Spanning Boulevard Road
     const pavementTex = makeStonePavementTexture(this.maxAniso);
-    pavementTex.repeat.set(14, 1);
+    pavementTex.repeat.set(34, 1);
     this.pavementMat = new THREE.MeshStandardMaterial({
       map: pavementTex,
       roughness: 0.88,
     });
     const nearSidewalk = new THREE.Mesh(
-      new THREE.BoxGeometry(44, 0.1, 2.1),
+      new THREE.BoxGeometry(114, 0.1, 2.1),
       this.pavementMat
     );
     nearSidewalk.position.set(0, -0.05, -0.45);
@@ -761,7 +822,7 @@ export class NewariKhaja3DEngine {
     });
 
     const farSidewalk = new THREE.Mesh(
-      new THREE.BoxGeometry(46, 0.14, 2.2),
+      new THREE.BoxGeometry(114, 0.14, 2.2),
       this.pavementMat
     );
     farSidewalk.position.set(0, 0.04, -9.8);
@@ -866,7 +927,8 @@ export class NewariKhaja3DEngine {
 
     // 9. Iconic Kathmandu Roadside Electric Utility Poles & Sagging Wires
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x57534e, roughness: 0.75, metalness: 0.35 });
-    [-5.2, 5.2].forEach((px) => {
+    const poleXs = [-40.5, -26.5, -5.2, 5.2, 26.5, 40.5];
+    poleXs.forEach((px) => {
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 5.2, 10), poleMat);
       pole.position.set(px, 2.5, -9.1);
       this.scene.add(pole);
@@ -878,14 +940,16 @@ export class NewariKhaja3DEngine {
 
     const wireMat = new THREE.MeshBasicMaterial({ color: 0x18181b });
     [4.6, 4.45].forEach((wy, idx) => {
-      const curve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(-14, wy, -9.1 + idx * 0.12),
-        new THREE.Vector3(-5.2, wy, -9.1 + idx * 0.12),
-        new THREE.Vector3(0, wy - 0.38, -9.1 + idx * 0.12),
-        new THREE.Vector3(5.2, wy, -9.1 + idx * 0.12),
-        new THREE.Vector3(14, wy, -9.1 + idx * 0.12),
-      ]);
-      const wire = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.012, 4, false), wireMat);
+      const zWire = -9.1 + idx * 0.12;
+      const pts: THREE.Vector3[] = [];
+      for (let i = 0; i < poleXs.length; i++) {
+        pts.push(new THREE.Vector3(poleXs[i], wy, zWire));
+        if (i < poleXs.length - 1) {
+          pts.push(new THREE.Vector3((poleXs[i] + poleXs[i + 1]) * 0.5, wy - 0.34, zWire));
+        }
+      }
+      const curve = new THREE.CatmullRomCurve3(pts);
+      const wire = new THREE.Mesh(new THREE.TubeGeometry(curve, 48, 0.012, 4, false), wireMat);
       this.scene.add(wire);
     });
 
@@ -1048,24 +1112,28 @@ export class NewariKhaja3DEngine {
     this.registerAnchor('station_2', -1.58, benchY + 0.3, 1.72);
     this.extraStoves.push(extra2);
 
-    // 3. Ingredient Jars / Bowls arranged neatly in 2 spacious rows clear of the Bhadha pad & serving tray
-    const ingPositions: [number, number][] = [
-      [-0.78, 1.56], // chiura (row 1)
-      [-0.43, 1.56], // choila_meat (row 1)
-      [-0.08, 1.56], // mustard_achar (row 1)
-      [-0.78, 1.96], // lentil_batter (row 2)
-      [-0.43, 1.96], // egg (row 2)
-      [-0.08, 1.96], // aalu_tama_mix (row 2)
-      [0.27, 1.96],  // tama_masala (row 2)
-      [0.27, 1.56],  // yomari_dough (row 1, unlocks Lv2)
-      [0.62, 1.56],  // rice_batter (row 1, unlocks Lv3)
-      [0.62, 1.96],  // kataro_curd (row 2, unlocks Lv4)
-      [0.97, 1.56],  // salicha_cup (row 1, unlocks Lv5)
-      [0.97, 1.96],  // aila_pour (row 2, unlocks Lv5)
+    // 3. Ingredient Jars / Bowls arranged neatly in 2 brick-staggered spacious rows clear of stove, board & serving tray
+    const ingPositions: { x: number; z: number; row: 1 | 2 }[] = [
+      { x: -0.92, z: 1.44, row: 1 }, // chiura (row 1)
+      { x: -0.54, z: 1.44, row: 1 }, // choila_meat (row 1)
+      { x: -0.16, z: 1.44, row: 1 }, // mustard_achar (row 1)
+      { x: -0.73, z: 1.84, row: 2 }, // lentil_batter (row 2)
+      { x: -0.35, z: 1.84, row: 2 }, // egg (row 2)
+      { x: 0.03, z: 1.84, row: 2 },  // aalu_tama_mix (row 2)
+      { x: 0.41, z: 1.84, row: 2 },  // tama_masala (row 2)
+      { x: 0.22, z: 1.44, row: 1 },  // yomari_dough (row 1, unlocks Lv2)
+      { x: 0.60, z: 1.44, row: 1 },  // rice_batter (row 1, unlocks Lv3)
+      { x: 0.79, z: 1.84, row: 2 },  // kataro_curd (row 2, unlocks Lv4)
+      { x: 0.98, z: 1.44, row: 1 },  // salicha_cup (row 1, unlocks Lv5)
+      { x: 1.17, z: 1.84, row: 2 },  // aila_pour (row 2, unlocks Lv5)
     ];
 
     INGREDIENTS.forEach((ing, idx) => {
-      const [ix, iz] = ingPositions[idx] ?? [-0.78 + (idx % 6) * 0.35, 1.96];
+      const slot = ingPositions[idx] ?? {
+        x: -0.92 + (idx % 6) * 0.38,
+        z: 1.84,
+        row: 2 as const,
+      };
       const prop = createIngredientProp(
         ing.id,
         ing.nepaliName,
@@ -1073,13 +1141,18 @@ export class NewariKhaja3DEngine {
         ing.bowlColor,
         this.maxAniso
       );
-      prop.position.set(ix, benchY, iz);
+      prop.position.set(slot.x, benchY, slot.z);
       addTouchHitbox(prop, 0.17, 0.2, 0.08);
       this.enableShadows(prop);
       this.scene.add(prop);
       this.ingredientProps.set(ing.id, prop);
       this.registerClickable(prop, { type: 'ingredient', id: ing.id });
-      this.registerAnchor(`ing_${ing.id}`, ix, benchY, iz + 0.11);
+      // Anchor Row 1 labels cleanly above bowls, Row 2 labels cleanly below bowls
+      if (slot.row === 1) {
+        this.registerAnchor(`ing_${ing.id}`, slot.x, benchY + 0.19, slot.z - 0.07);
+      } else {
+        this.registerAnchor(`ing_${ing.id}`, slot.x, benchY + 0.01, slot.z + 0.13);
+      }
     });
 
     // Red Nepal Gas LPG Cylinder on raised alcove stand beside stove + orange LPG supply hose
@@ -1111,15 +1184,15 @@ export class NewariKhaja3DEngine {
 
     // 4. Right-Center Ready Serving Plate / Tray
     this.trayGroup = createServingTray(this.maxAniso);
-    this.trayGroup.position.set(1.68, benchY, 1.82);
-    const trayHitbox = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.14, 0.52), hitMat);
+    this.trayGroup.position.set(1.82, benchY, 1.76);
+    const trayHitbox = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.14, 0.50), hitMat);
     trayHitbox.position.y = 0.06;
     this.trayGroup.add(trayHitbox);
     this.enableShadows(this.trayGroup);
     this.scene.add(this.trayGroup);
     this.registerClickable(this.trayGroup, { type: 'tray_serve' });
-    this.registerAnchor('tray', 1.68, benchY + 0.14, 1.52);
-    this.registerAnchor('tray_plate', 1.68, benchY + 0.08, 1.82);
+    this.registerAnchor('tray', 1.82, benchY + 0.16, 1.46);
+    this.registerAnchor('tray_plate', 1.82, benchY + 0.08, 1.76);
 
     // 5. Right Side: Wooden Galla, Red Khata Book, Vintage Radio, Dustbin, Washing Bucket (neatly spaced)
     this.gallaRig = createGallaBox();
@@ -1322,6 +1395,30 @@ export class NewariKhaja3DEngine {
         z: spec.z,
         speed: spec.speed,
         stridePhase: spec.phase,
+      });
+    }
+
+    // Initialize Vice-City Protagonist & Street Sandbox (vehicle hijack, driving, brawling)
+    this.streetSandbox = new StreetSandbox(
+      this.scene,
+      this.trafficPool,
+      this.pedestrianPool,
+      this.maxAniso,
+      this.isSoftwareGl,
+      {
+        onCashEarned: (amount, reason) => {
+          this.onStreetCashEarned?.(amount, reason);
+        },
+        onHudUpdate: (snap) => {
+          this.onStreetHudUpdate?.(snap);
+        },
+      }
+    );
+
+    for (const entry of this.streetSandbox.getVehicleClickEntries()) {
+      this.registerClickable(entry.group, {
+        type: 'street_vehicle',
+        vehicleId: entry.vehicleId,
       });
     }
   }
@@ -1850,7 +1947,13 @@ export class NewariKhaja3DEngine {
         }
       }
 
-      if (this.isCssRotatedPortrait() && activePointers.has(e.pointerId)) {
+      if (this.streetSandbox?.getMode() === 'street' && activePointers.has(e.pointerId)) {
+        if (pointerCoords.size === 1 && prev && dragged) {
+          const dx = this.isCssRotatedPortrait() ? e.clientY - prev.y : e.clientX - prev.x;
+          const dy = this.isCssRotatedPortrait() ? -(e.clientX - prev.x) : e.clientY - prev.y;
+          this.streetSandbox.orbitCamera(-dx * 0.006, dy * 0.005);
+        }
+      } else if (this.isCssRotatedPortrait() && activePointers.has(e.pointerId)) {
         if (pointerCoords.size === 2) {
           const otherEntry = Array.from(pointerCoords.entries()).find(
             ([id]) => id !== e.pointerId
@@ -1901,8 +2004,14 @@ export class NewariKhaja3DEngine {
       ) {
         const action = pickActionAt(e.clientX, e.clientY);
         if (action) {
-          this.onTouchPreview?.(action);
-          this.onAction(action);
+          if (action.type === 'street_vehicle') {
+            if (this.streetSandbox?.getMode() === 'street') {
+              this.streetSandbox.hijackVehicleById(action.vehicleId);
+            }
+          } else {
+            this.onTouchPreview?.(action);
+            this.onAction(action);
+          }
         }
       }
       activePointers.delete(e.pointerId);
@@ -2025,46 +2134,33 @@ export class NewariKhaja3DEngine {
       this.lastTime = now;
       this.elapsed += dt;
 
-      // Update smooth 360° orbit & zoom controls
-      this.controls.update();
-
-      // Animate street traffic, spinning vehicle wheels, subtle road suspension & dog tail
-      for (const v of this.trafficPool) {
-        v.x += v.speed * dt;
-        if (v.speed > 0 && v.x > 34) v.x = -34;
-        if (v.speed < 0 && v.x < -34) v.x = 34;
-        v.group.position.x = v.x;
-        v.group.position.y = Math.abs(Math.sin(v.x * 1.15)) * 0.007;
-
-        const wheels = v.group.userData.wheels as THREE.Object3D[] | undefined;
-        if (wheels) {
-          const forwardDist = Math.abs(v.speed) * dt;
-          for (const wheel of wheels) {
-            const r = (wheel.userData.wheelRadius as number) || 0.22;
-            wheel.rotation.z -= forwardDist / r;
-          }
-        }
+      const inStreetMode = this.streetSandbox?.getMode() === 'street';
+      if (!inStreetMode) {
+        // Update smooth 360° orbit & zoom controls in Shop mode
+        this.controls.update();
       }
+
+      // Update Vice-City Protagonist, traffic vehicles, vehicle hijack/driving & street brawl NPCs
+      if (this.streetSandbox) {
+        let custCount = 0;
+        for (const entry of this.customerRigs.values()) {
+          if (custCount >= this.shopCustomerCoords.length) {
+            this.shopCustomerCoords.push({
+              x: entry.rig.group.position.x,
+              z: entry.rig.group.position.z,
+            });
+          } else {
+            this.shopCustomerCoords[custCount].x = entry.rig.group.position.x;
+            this.shopCustomerCoords[custCount].z = entry.rig.group.position.z;
+          }
+          custCount += 1;
+        }
+        this.streetSandbox.setShopCustomerPositions(this.shopCustomerCoords, custCount);
+        this.streetSandbox.update(dt, this.camera, this.controls.target);
+      }
+
       if (this.dogRig) {
         this.updateDogBehavior(dt);
-      }
-
-      // Animate background sidewalk pedestrians
-      for (let i = 0; i < this.pedestrianPool.length; i++) {
-        const p = this.pedestrianPool[i];
-        p.x += p.speed * dt;
-        if (p.speed > 0 && p.x > 16) p.x = -16;
-        if (p.speed < 0 && p.x < -16) p.x = 16;
-
-        p.stridePhase += Math.abs(p.speed) * dt * 6.2;
-        const swing = Math.sin(p.stridePhase) * 0.52;
-        p.rig.group.position.x = p.x;
-        p.rig.group.position.y = 0.11 + Math.abs(Math.sin(p.stridePhase)) * 0.014;
-        p.rig.leftLeg.rotation.x = swing;
-        p.rig.rightLeg.rotation.x = -swing;
-        p.rig.leftArm.rotation.x = -swing * 0.72;
-        p.rig.rightArm.rotation.x = swing * 0.72;
-        p.rig.head.rotation.y = Math.sin(this.elapsed * 1.1 + i * 1.4) * 0.12;
       }
 
       // Flame pulse, sizzling oil ring, spatula stirring + cooking steam wisps
@@ -2556,8 +2652,8 @@ export class NewariKhaja3DEngine {
     }
     if (this.scene.fog instanceof THREE.Fog) {
       this.scene.fog.color.lerp(_targetFogColor, smooth);
-      const targetNear = this.targetWeather === 'rainy' ? 20 : this.targetWeather === 'cloudy' ? 30 : 42;
-      const targetFar = this.targetWeather === 'rainy' ? 115 : this.targetWeather === 'cloudy' ? 165 : 225;
+      const targetNear = this.targetWeather === 'rainy' ? 24 : this.targetWeather === 'cloudy' ? 38 : 58;
+      const targetFar = this.targetWeather === 'rainy' ? 130 : this.targetWeather === 'cloudy' ? 195 : 265;
       this.scene.fog.near += (targetNear - this.scene.fog.near) * smooth;
       this.scene.fog.far += (targetFar - this.scene.fog.far) * smooth;
     }
@@ -2797,6 +2893,7 @@ export class NewariKhaja3DEngine {
     this.khajaHouse?.dispose();
     this.sideShops?.dispose();
     this.strayAnimals?.dispose();
+    this.streetSandbox?.dispose();
     this.distantLandscape?.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {

@@ -1427,6 +1427,139 @@ class NepaliAudioEngine {
     osc.stop(now + dur + 0.02);
     harm.stop(now + dur + 0.02);
   }
+
+  public playPunchHit(isHeavy = false) {
+    const ctx = this.ensureContext();
+    if (!ctx || this.sfxMuted) return;
+    const now = ctx.currentTime;
+
+    // Punchy body thud
+    const thud = ctx.createOscillator();
+    const thudGain = ctx.createGain();
+    thud.type = 'sine';
+    thud.frequency.setValueAtTime(isHeavy ? 155 : 130, now);
+    thud.frequency.exponentialRampToValueAtTime(42, now + (isHeavy ? 0.14 : 0.1));
+    thudGain.gain.setValueAtTime(isHeavy ? 0.24 : 0.16, now);
+    thudGain.gain.exponentialRampToValueAtTime(0.0001, now + (isHeavy ? 0.16 : 0.12));
+    thud.connect(thudGain);
+    thudGain.connect(ctx.destination);
+    thud.start(now);
+    thud.stop(now + 0.18);
+
+    // Crisp slap transient burst
+    const len = Math.floor(ctx.sampleRate * 0.08);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      d[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.35));
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buf;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(isHeavy ? 1400 : 1850, now);
+    bp.Q.setValueAtTime(1.1, now);
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(isHeavy ? 0.18 : 0.12, now);
+    ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.08);
+    noise.connect(bp);
+    bp.connect(ng);
+    ng.connect(ctx.destination);
+    noise.start(now);
+  }
+
+  public playHijackStart() {
+    const ctx = this.ensureContext();
+    if (!ctx || this.sfxMuted) return;
+    const now = ctx.currentTime;
+
+    // Door / mount clunk + quick engine rev
+    this.triggerMadalBeat(now, 130, 0.14);
+    const osc = ctx.createOscillator();
+    const lp = ctx.createBiquadFilter();
+    const g = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(72, now + 0.06);
+    osc.frequency.exponentialRampToValueAtTime(148, now + 0.26);
+    osc.frequency.exponentialRampToValueAtTime(98, now + 0.42);
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(520, now + 0.06);
+    g.gain.setValueAtTime(0.001, now + 0.06);
+    g.gain.linearRampToValueAtTime(0.09, now + 0.12);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.44);
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now + 0.06);
+    osc.stop(now + 0.46);
+  }
+
+  public playVehicleHorn(kind: 'scooter' | 'motorbike' | 'safa_tempo' | 'sajha_bus') {
+    const ctx = this.ensureContext();
+    if (!ctx || this.sfxMuted) return;
+    const now = ctx.currentTime;
+
+    if (kind === 'sajha_bus') {
+      // Deep dual-tone city bus air horn
+      [233.08, 293.66].forEach((freq) => {
+        const osc = ctx.createOscillator();
+        const lp = ctx.createBiquadFilter();
+        const g = ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(freq, now);
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(1100, now);
+        g.gain.setValueAtTime(0.001, now);
+        g.gain.linearRampToValueAtTime(0.085, now + 0.025);
+        g.gain.setValueAtTime(0.08, now + 0.28);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.38);
+        osc.connect(lp);
+        lp.connect(g);
+        g.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.4);
+      });
+    } else if (kind === 'safa_tempo') {
+      // Cheery Nepali tempo "peep-peep"
+      [0, 0.15].forEach((offset) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(520, now + offset);
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(1500, now + offset);
+        g.gain.setValueAtTime(0.001, now + offset);
+        g.gain.linearRampToValueAtTime(0.05, now + offset + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.11);
+        osc.connect(lp);
+        lp.connect(g);
+        g.connect(ctx.destination);
+        osc.start(now + offset);
+        osc.stop(now + offset + 0.12);
+      });
+    } else {
+      // Crisp scooter/motorbike "beep-beep!"
+      const freq = kind === 'scooter' ? 640 : 490;
+      [0, 0.12].forEach((offset) => {
+        const osc = ctx.createOscillator();
+        const lp = ctx.createBiquadFilter();
+        const g = ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(freq, now + offset);
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(1850, now + offset);
+        g.gain.setValueAtTime(0.001, now + offset);
+        g.gain.linearRampToValueAtTime(0.055, now + offset + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.09);
+        osc.connect(lp);
+        lp.connect(g);
+        g.connect(ctx.destination);
+        osc.start(now + offset);
+        osc.stop(now + offset + 0.1);
+      });
+    }
+  }
 }
 
 export const nepaliAudio = new NepaliAudioEngine();

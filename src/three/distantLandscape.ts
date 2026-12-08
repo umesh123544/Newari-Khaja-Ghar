@@ -45,7 +45,7 @@ export function getValleyTerrainHeight(x: number, z: number): number {
   const distRiver = Math.abs(z - rCenter);
 
   const backRamp = smoothstep(-22.5, -65, z);
-  const sideRamp = smoothstep(16.0, 50, Math.abs(x));
+  const sideRamp = smoothstep(57.0, 92, Math.abs(x));
   const farBackRidge = smoothstep(-51, -112, z);
 
   const undulation =
@@ -101,9 +101,9 @@ export function getValleyTerrainHeight(x: number, z: number): number {
     h = THREE.MathUtils.lerp(h, -0.18, roadCorridorMask);
   }
 
-  // Keep Kathmandu urban core flat below courtyard/road plane (-0.22)
-  const inUrbanX = smoothstep(15.2, 18.5, Math.abs(x));
-  const outUrbanZFront = smoothstep(11.5, 18.0, z);
+  // Keep expanded Kathmandu urban district flat below road/courtyard plane (-0.22)
+  const inUrbanX = smoothstep(56.5, 63.0, Math.abs(x));
+  const outUrbanZFront = smoothstep(45.5, 52.0, z);
   const outUrbanZBack = smoothstep(-13.4, -15.8, z);
   const urbanMask = Math.max(inUrbanX, outUrbanZFront, outUrbanZBack);
   h = THREE.MathUtils.lerp(-0.22, h, urbanMask);
@@ -1219,8 +1219,8 @@ export function buildDistantNepalLandscape(
   const isValidForestSpot = (tx: number, tz: number): boolean => {
     // Keep clear of wide 180m valley boulevard + sidewalks
     if (tz > -11.8 && tz < 0.8) return false;
-    // Keep clear of urban street & courtyard
-    if (Math.abs(tx) < 16.5 && tz > -14.8 && tz < 14.5) return false;
+    // Keep clear of expanded Kathmandu street district
+    if (Math.abs(tx) < 58.0 && tz > -14.8 && tz < 49.0) return false;
     const distR = Math.abs(tz - getRiverCenterZ(tx));
     if (distR < getRiverHalfWidth(tx) + 1.35) return false;
     if (Math.abs(tx) < 2.8 && tz <= -10 && tz >= -23) return false;

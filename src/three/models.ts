@@ -3336,12 +3336,280 @@ function createNepaliTopiMesh(
   const crownMesh = new THREE.Mesh(crownGeo, innerCrownMat);
   topi.add(crownMesh);
 
+  // Subtle interior sweatband rim peeking inside the front brow fold
+  const rimBandGeo = new THREE.CylinderGeometry(1, 1, 0.012, 36, 1, true);
+  const rbPos = rimBandGeo.attributes.position;
+  for (let i = 0; i < rbPos.count; i++) {
+    const ux = rbPos.getX(i);
+    const uz = rbPos.getZ(i);
+    const y = rbPos.getY(i);
+    const edge = shapePoint(ux, uz, 0.06);
+    rbPos.setXYZ(i, edge.x * 0.985, -height / 2 + 0.008 + y, edge.z * 0.985);
+  }
+  rimBandGeo.computeVertexNormals();
+  const rimBand = new THREE.Mesh(
+    rimBandGeo,
+    new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.9, side: THREE.DoubleSide })
+  );
+  topi.add(rimBand);
+
   return topi;
 }
 
 // ============================================================================
-// 4. REALISTIC BEVELED KATHMANDU VEHICLES & STREET DOG
+// 4. REALISTIC BEVELED KATHMANDU VEHICLES, HELMETS & STREET DOG
 // ============================================================================
+
+function createDetailedHelmetMesh(
+  opts: {
+    style: 'full_face' | 'open_face';
+    shellHex: string;
+    accentHex: string;
+    visorOpen?: boolean;
+    scale?: number;
+  },
+  maxAniso = 4
+): THREE.Group {
+  const helmet = new THREE.Group();
+  const s = opts.scale ?? 1;
+  helmet.scale.setScalar(s);
+
+  // Procedural glossy composite helmet graphic (center carbon-fiber spine + twin racing stripes + rear decal)
+  const hCanvas = document.createElement('canvas');
+  hCanvas.width = 256;
+  hCanvas.height = 256;
+  const hctx = hCanvas.getContext('2d')!;
+  hctx.fillStyle = opts.shellHex;
+  hctx.fillRect(0, 0, 256, 256);
+
+  // Subtle metallic flake speckles
+  for (let i = 0; i < 180; i++) {
+    hctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)';
+    hctx.fillRect((i * 73) % 256, (i * 41) % 256, 2, 2);
+  }
+  // Center carbon-fiber racing spine & accent pinstripes (oriented along crown seam)
+  hctx.fillStyle = '#18181b';
+  hctx.fillRect(0, 110, 256, 36);
+  for (let x = 0; x < 256; x += 6) {
+    hctx.fillStyle = 'rgba(255,255,255,0.08)';
+    hctx.fillRect(x, 112 + (x % 12 === 0 ? 0 : 16), 3, 14);
+  }
+  hctx.fillStyle = opts.accentHex;
+  hctx.fillRect(0, 102, 256, 6);
+  hctx.fillRect(0, 148, 256, 6);
+  hctx.fillStyle = '#e2e8f0';
+  hctx.fillRect(0, 99, 256, 2);
+  hctx.fillRect(0, 155, 256, 2);
+
+  // Reflective rear safety strip
+  hctx.fillStyle = '#facc15';
+  hctx.fillRect(108, 198, 40, 10);
+
+  const shellTex = new THREE.CanvasTexture(hCanvas);
+  shellTex.colorSpace = THREE.SRGBColorSpace;
+  shellTex.anisotropy = maxAniso;
+
+  const shellMat = new THREE.MeshPhysicalMaterial({
+    map: shellTex,
+    roughness: 0.14,
+    metalness: 0.16,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.08,
+  });
+  const linerMat = new THREE.MeshStandardMaterial({
+    color: 0x18181b,
+    roughness: 0.92,
+    side: THREE.BackSide,
+  });
+  const paddingMat = new THREE.MeshStandardMaterial({ color: 0x27272a, roughness: 0.88 });
+  const rubberMat = new THREE.MeshStandardMaterial({ color: 0x09090b, roughness: 0.72 });
+  const carbonMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.36,
+    metalness: 0.48,
+  });
+  const alloyMat = new THREE.MeshStandardMaterial({
+    color: 0xd4d4d8,
+    roughness: 0.2,
+    metalness: 0.92,
+  });
+  const accentMat = new THREE.MeshStandardMaterial({
+    color: opts.accentHex,
+    roughness: 0.28,
+    metalness: 0.25,
+  });
+  const visorMat = new THREE.MeshPhysicalMaterial({
+    color: 0x0f172a,
+    roughness: 0.04,
+    metalness: 0.22,
+    clearcoat: 1.0,
+    transparent: true,
+    opacity: 0.38,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+
+  // 1. Outer Composite Dome Shell & Inner Padded EPS Liner (opening faces +Z cleanly)
+  const outerShell = new THREE.Mesh(
+    new THREE.SphereGeometry(0.158, 28, 20, Math.PI * 0.5 + 0.74, Math.PI * 2 - 1.48, 0, Math.PI * 0.65),
+    shellMat
+  );
+  outerShell.scale.set(0.98, 1.04, 1.05);
+  outerShell.position.set(0, 0.015, -0.008);
+  outerShell.rotation.x = -0.1;
+  helmet.add(outerShell);
+
+  const innerLiner = new THREE.Mesh(
+    new THREE.SphereGeometry(0.148, 22, 16, Math.PI * 0.5 + 0.74, Math.PI * 2 - 1.48, 0, Math.PI * 0.65),
+    linerMat
+  );
+  innerLiner.scale.set(0.98, 1.04, 1.05);
+  innerLiner.position.set(0, 0.015, -0.008);
+  innerLiner.rotation.x = -0.1;
+  helmet.add(innerLiner);
+
+  // Plush contoured cheek pads & lower neck roll cushion
+  [-1, 1].forEach((side) => {
+    const cheekPad = new THREE.Mesh(new THREE.CapsuleGeometry(0.022, 0.055, 6, 8), paddingMat);
+    cheekPad.scale.set(0.65, 1, 1.25);
+    cheekPad.position.set(side * 0.126, -0.048, 0.036);
+    cheekPad.rotation.set(0.28, 0, side * 0.12);
+    helmet.add(cheekPad);
+  });
+
+  const neckRoll = new THREE.Mesh(
+    new THREE.TorusGeometry(0.132, 0.015, 8, 22, Math.PI * 1.38),
+    rubberMat
+  );
+  neckRoll.rotation.x = Math.PI / 2;
+  neckRoll.rotation.z = Math.PI * 0.81;
+  neckRoll.position.set(0, -0.068, -0.016);
+  helmet.add(neckRoll);
+
+  // 2. Forehead Dual Intake Vents + Accent Sliders
+  [-0.044, 0.044].forEach((vx) => {
+    const scoop = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.016, 0.054), carbonMat);
+    scoop.position.set(vx, 0.15, 0.062);
+    scoop.rotation.x = 0.42;
+    helmet.add(scoop);
+
+    const grill = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.01, 0.01), rubberMat);
+    grill.position.set(vx, 0.145, 0.088);
+    grill.rotation.x = 0.42;
+    helmet.add(grill);
+
+    const slider = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.008, 0.018), accentMat);
+    slider.position.set(vx, 0.16, 0.054);
+    slider.rotation.x = 0.42;
+    helmet.add(slider);
+  });
+
+  // 3. Sculpted Rear Aerodynamic Spoiler Wing + Exhaust Diffusers
+  const spoiler = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.022, 0.072), carbonMat);
+  spoiler.position.set(0, 0.092, -0.16);
+  spoiler.rotation.x = 0.48;
+  helmet.add(spoiler);
+
+  [-0.056, 0.056].forEach((sx) => {
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.032, 0.082), accentMat);
+    fin.position.set(sx, 0.088, -0.158);
+    fin.rotation.x = 0.48;
+    helmet.add(fin);
+
+    const exhaust = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.016, 0.014), rubberMat);
+    exhaust.position.set(sx * 0.85, -0.012, -0.162);
+    helmet.add(exhaust);
+  });
+
+  // 4. Side Visor Ratchet Pivot Plates + Titanium Hex Bolts
+  [-0.152, 0.152].forEach((px) => {
+    const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.026, 0.01, 14), carbonMat);
+    plate.rotation.z = Math.PI / 2;
+    plate.position.set(px, 0.02, 0.012);
+    helmet.add(plate);
+
+    const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.013, 6), alloyMat);
+    bolt.rotation.z = Math.PI / 2;
+    bolt.position.set(px, 0.02, 0.012);
+    helmet.add(bolt);
+  });
+
+  // 5. Articulated Curved Polycarbonate Visor + Top Weather Seal + Thumb Lift Tab
+  const visorPivot = new THREE.Group();
+  visorPivot.position.set(0, 0.02, 0.012);
+  visorPivot.rotation.x = opts.visorOpen !== false ? -0.44 : 0.04;
+  helmet.add(visorPivot);
+
+  const visorShield = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.16, 0.156, 0.092, 24, 1, true, -0.82, 1.64),
+    visorMat
+  );
+  visorShield.position.set(0, -0.005, -0.004);
+  visorPivot.add(visorShield);
+
+  const visorTopSeal = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.162, 0.162, 0.012, 22, 1, true, -0.8, 1.6),
+    rubberMat
+  );
+  visorTopSeal.position.set(0, 0.041, -0.004);
+  visorPivot.add(visorTopSeal);
+
+  const liftTab = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.01, 0.016), rubberMat);
+  liftTab.position.set(-0.072, -0.048, 0.136);
+  visorPivot.add(liftTab);
+
+  // 6. Full-Face Chin Bar & Mesh Intake OR Open-Face Peak & Quick-Release Chin Strap
+  if (opts.style === 'full_face') {
+    const chinCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.138, -0.036, 0.015),
+      new THREE.Vector3(-0.11, -0.068, 0.128),
+      new THREE.Vector3(0, -0.074, 0.162),
+      new THREE.Vector3(0.11, -0.068, 0.128),
+      new THREE.Vector3(0.138, -0.036, 0.015),
+    ]);
+    const chinBar = new THREE.Mesh(new THREE.TubeGeometry(chinCurve, 20, 0.026, 8, false), shellMat);
+    helmet.add(chinBar);
+
+    const chinTrim = new THREE.Mesh(new THREE.TubeGeometry(chinCurve, 20, 0.027, 8, false), rubberMat);
+    chinTrim.scale.set(0.99, 0.45, 0.99);
+    chinTrim.position.y = -0.016;
+    helmet.add(chinTrim);
+
+    const chinVent = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.026, 0.018), carbonMat);
+    chinVent.position.set(0, -0.068, 0.168);
+    chinVent.rotation.x = 0.25;
+    helmet.add(chinVent);
+
+    const chinMesh = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.014, 0.01), alloyMat);
+    chinMesh.position.set(0, -0.068, 0.176);
+    chinMesh.rotation.x = 0.25;
+    helmet.add(chinMesh);
+  } else {
+    // Open-Face urban scooter peak brim + chin strap & red buckle
+    const peakBrim = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.158, 0.164, 0.014, 20, 1, false, -0.68, 1.36),
+      carbonMat
+    );
+    peakBrim.position.set(0, 0.112, 0.044);
+    peakBrim.rotation.x = -0.26;
+    helmet.add(peakBrim);
+
+    const chinStrap = new THREE.Mesh(
+      new THREE.TorusGeometry(0.098, 0.0085, 6, 16, Math.PI * 0.96),
+      rubberMat
+    );
+    chinStrap.rotation.z = Math.PI * 0.02;
+    chinStrap.rotation.y = Math.PI / 2;
+    chinStrap.position.set(0, -0.056, 0.012);
+    helmet.add(chinStrap);
+
+    const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.016, 0.016), accentMat);
+    buckle.position.set(0.032, -0.146, 0.025);
+    helmet.add(buckle);
+  }
+
+  return helmet;
+}
 
 export function createVehicleMesh(
   kind: 'scooter' | 'sajha_bus' | 'safa_tempo' | 'motorbike',
@@ -3817,6 +4085,12 @@ export function createVehicleMesh(
     g.add(makeWheel(-0.36, 0.17, 0, 0.17, 0.11, false));
     g.add(makeWheel(0.44, 0.17, 0, 0.17, 0.11, true));
 
+    const npcRiderGroup = new THREE.Group();
+    g.add(npcRiderGroup);
+    g.userData.npcRiderGroup = npcRiderGroup;
+    g.userData.vehicleKind = kind;
+    g.userData.driverSeat = { x: -0.14, y: 0.65, z: 0, pose: 'bike' };
+
     // Realistic Scooter Rider with visible textured Nepali face under raised open-face helmet
     const sJeansMat = new THREE.MeshStandardMaterial({
       map: makeGarmentTexture('#1e3a8a', 'denim', maxAniso),
@@ -3836,54 +4110,54 @@ export function createVehicleMesh(
     sPelvis.rotation.x = Math.PI / 2;
     sPelvis.scale.set(0.95, 1, 0.75);
     sPelvis.position.set(-0.14, 0.65, 0);
-    g.add(sPelvis);
+    npcRiderGroup.add(sPelvis);
 
     [-1, 1].forEach((side) => {
       const zSign = side;
       const hipPt = new THREE.Vector3(-0.12, 0.65, zSign * 0.11);
       const kneePt = new THREE.Vector3(0.14, 0.57, zSign * 0.13);
       const anklePt = new THREE.Vector3(0.14, 0.28, zSign * 0.12);
-      addLimbSegment(g, hipPt, kneePt, 0.062, sJeansMat);
-      addLimbSegment(g, kneePt, anklePt, 0.052, sJeansMat);
+      addLimbSegment(npcRiderGroup, hipPt, kneePt, 0.062, sJeansMat);
+      addLimbSegment(npcRiderGroup, kneePt, anklePt, 0.052, sJeansMat);
 
       const boot = new THREE.Mesh(new THREE.CapsuleGeometry(0.044, 0.09, 6, 8), gloveMat);
       boot.rotation.z = Math.PI / 2;
       boot.position.set(0.17, 0.26, zSign * 0.12);
-      g.add(boot);
+      npcRiderGroup.add(boot);
 
       // Articulated Left & Right Arms gripping handlebars + curled gloved fingers
       const shoulderPt = new THREE.Vector3(-0.08, 1.06, zSign * 0.17);
       const elbowPt = new THREE.Vector3(0.11, 0.91, zSign * 0.24);
       const wristPt = new THREE.Vector3(0.34, 0.87, zSign * 0.24);
-      addLimbSegment(g, shoulderPt, elbowPt, 0.045, sJacketMat);
-      addLimbSegment(g, elbowPt, wristPt, 0.038, sJacketMat);
+      addLimbSegment(npcRiderGroup, shoulderPt, elbowPt, 0.045, sJacketMat);
+      addLimbSegment(npcRiderGroup, elbowPt, wristPt, 0.038, sJacketMat);
 
       const glove = new THREE.Mesh(new THREE.CapsuleGeometry(0.028, 0.042, 6, 8), gloveMat);
       glove.rotation.x = Math.PI / 2;
       glove.position.copy(wristPt);
-      g.add(glove);
+      npcRiderGroup.add(glove);
     });
 
     const riderTorso = new THREE.Mesh(new THREE.CapsuleGeometry(0.132, 0.3, 8, 12), sJacketMat);
     riderTorso.position.set(-0.1, 0.92, 0);
     riderTorso.rotation.z = -0.14;
-    g.add(riderTorso);
+    npcRiderGroup.add(riderTorso);
 
     // Jacket front zipper + warm Nepali neck scarf + waist belt
     const sZipper = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.32, 0.014), rotorMat);
     sZipper.position.set(0.032, 0.92, 0);
     sZipper.rotation.z = -0.14;
-    g.add(sZipper);
+    npcRiderGroup.add(sZipper);
 
     const sBelt = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.015, 8, 16), gloveMat);
     sBelt.rotation.x = Math.PI / 2;
     sBelt.position.set(-0.12, 0.76, 0);
-    g.add(sBelt);
+    npcRiderGroup.add(sBelt);
 
     const rScarf = new THREE.Mesh(new THREE.TorusGeometry(0.078, 0.022, 8, 16), sScarfMat);
     rScarf.rotation.x = Math.PI / 2;
     rScarf.position.set(-0.055, 1.135, 0);
-    g.add(rScarf);
+    npcRiderGroup.add(rScarf);
 
     // Real Textured Nepali Rider Head facing +X with open-face helmet + raised smoked clear visor
     const sRiderHead = makeRealisticHead('#dca782', {
@@ -3892,58 +4166,21 @@ export function createVehicleMesh(
       hairHex: 0x18181b,
     });
     sRiderHead.position.set(-0.04, 1.29, 0);
-    g.add(sRiderHead);
+    npcRiderGroup.add(sRiderHead);
 
-    const helmetShellMat = new THREE.MeshPhysicalMaterial({
-      color: 0xf8fafc,
-      roughness: 0.14,
-      clearcoat: 0.98,
-    });
-    const helmetStripeMat = new THREE.MeshStandardMaterial({ color: 0xbe123c, roughness: 0.25 });
-
-    // Open-face helmet shell exposing front face cleanly
-    const helmetShell = new THREE.Mesh(
-      new THREE.SphereGeometry(0.145, 20, 14, Math.PI * 0.28, Math.PI * 1.44, 0, Math.PI * 0.62),
-      helmetShellMat
+    const scooterHelmet = createDetailedHelmetMesh(
+      {
+        style: 'open_face',
+        shellHex: '#f8fafc',
+        accentHex: '#be123c',
+        visorOpen: true,
+        scale: 1.0,
+      },
+      maxAniso
     );
-    helmetShell.position.set(-0.048, 1.305, 0);
-    helmetShell.rotation.z = 0.12;
-    g.add(helmetShell);
-
-    const helmetPeak = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.145, 0.145, 0.014, 16, 1, false, -0.65, 1.3),
-      helmetStripeMat
-    );
-    helmetPeak.rotation.y = Math.PI / 2;
-    helmetPeak.position.set(0.01, 1.385, 0);
-    helmetPeak.rotation.z = 0.25;
-    g.add(helmetPeak);
-
-    // Helmet chin strap + glossy side ear pads + half-raised clear-tinted visor
-    const chinStrap = new THREE.Mesh(
-      new THREE.TorusGeometry(0.095, 0.008, 6, 14, Math.PI * 0.95),
-      gloveMat
-    );
-    chinStrap.rotation.y = Math.PI / 2;
-    chinStrap.rotation.z = -Math.PI * 0.95;
-    chinStrap.position.set(-0.025, 1.24, 0);
-    g.add(chinStrap);
-
-    const visor = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.148, 0.148, 0.082, 18, 1, true, -0.78, 1.56),
-      visorGlassMat
-    );
-    visor.rotation.y = Math.PI / 2;
-    visor.position.set(-0.022, 1.335, 0);
-    visor.rotation.z = -0.34;
-    g.add(visor);
-
-    [-0.144, 0.144].forEach((pz) => {
-      const pivotBolt = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.012, 8), rotorMat);
-      pivotBolt.rotation.x = Math.PI / 2;
-      pivotBolt.position.set(-0.04, 1.305, pz);
-      g.add(pivotBolt);
-    });
+    scooterHelmet.position.set(-0.042, 1.29, 0);
+    scooterHelmet.rotation.y = Math.PI / 2;
+    npcRiderGroup.add(scooterHelmet);
 
     const ponytail = new THREE.Mesh(
       new THREE.CapsuleGeometry(0.034, 0.16, 6, 8),
@@ -3951,7 +4188,7 @@ export function createVehicleMesh(
     );
     ponytail.position.set(-0.205, 1.18, 0);
     ponytail.rotation.z = -0.55;
-    g.add(ponytail);
+    npcRiderGroup.add(ponytail);
 
     return g;
   }
@@ -4250,6 +4487,12 @@ export function createVehicleMesh(
     g.add(makeWheel(-0.48, 0.22, 0, 0.22, 0.11, true));
     g.add(makeWheel(0.54, 0.22, 0, 0.22, 0.1, true));
 
+    const npcRiderGroup = new THREE.Group();
+    g.add(npcRiderGroup);
+    g.userData.npcRiderGroup = npcRiderGroup;
+    g.userData.vehicleKind = kind;
+    g.userData.driverSeat = { x: -0.22, y: 0.65, z: 0, pose: 'bike' };
+
     // 10. Realistic Articulated Motorbike Rider (Visible Real Face under Flip-Up Visor Helmet)
     const riderPantsMat = new THREE.MeshStandardMaterial({
       map: makeGarmentTexture('#0f172a', 'denim', maxAniso),
@@ -4265,63 +4508,63 @@ export function createVehicleMesh(
     rPelvis.rotation.x = Math.PI / 2;
     rPelvis.scale.set(0.95, 1, 0.78);
     rPelvis.position.set(-0.22, 0.65, 0);
-    g.add(rPelvis);
+    npcRiderGroup.add(rPelvis);
 
     [-1, 1].forEach((side) => {
       const zSign = side;
       const hipPt = new THREE.Vector3(-0.2, 0.65, zSign * 0.12);
       const kneePt = new THREE.Vector3(0.05, 0.57, zSign * 0.18);
       const anklePt = new THREE.Vector3(-0.08, 0.31, zSign * 0.17);
-      addLimbSegment(g, hipPt, kneePt, 0.062, riderPantsMat);
-      addLimbSegment(g, kneePt, anklePt, 0.05, riderPantsMat);
+      addLimbSegment(npcRiderGroup, hipPt, kneePt, 0.062, riderPantsMat);
+      addLimbSegment(npcRiderGroup, kneePt, anklePt, 0.05, riderPantsMat);
 
       const kneePad = new THREE.Mesh(new THREE.SphereGeometry(0.052, 8, 8), bootMat);
       kneePad.position.copy(kneePt);
-      g.add(kneePad);
+      npcRiderGroup.add(kneePad);
 
       const boot = new THREE.Mesh(new THREE.CapsuleGeometry(0.044, 0.1, 6, 8), bootMat);
       boot.rotation.z = Math.PI / 2;
       boot.position.set(-0.05, 0.285, zSign * 0.17);
-      g.add(boot);
+      npcRiderGroup.add(boot);
 
       // Articulated Arms gripping handlebars + gloved hands
       const shoulderPt = new THREE.Vector3(-0.08, 1.03, zSign * 0.18);
       const elbowPt = new THREE.Vector3(0.13, 0.88, zSign * 0.25);
       const wristPt = new THREE.Vector3(0.33, 0.78, zSign * 0.24);
-      addLimbSegment(g, shoulderPt, elbowPt, 0.048, riderJacketMat);
-      addLimbSegment(g, elbowPt, wristPt, 0.04, riderJacketMat);
+      addLimbSegment(npcRiderGroup, shoulderPt, elbowPt, 0.048, riderJacketMat);
+      addLimbSegment(npcRiderGroup, elbowPt, wristPt, 0.04, riderJacketMat);
 
       const shoulderArmor = new THREE.Mesh(new THREE.SphereGeometry(0.058, 8, 8), bootMat);
       shoulderArmor.position.copy(shoulderPt);
-      g.add(shoulderArmor);
+      npcRiderGroup.add(shoulderArmor);
 
       const glove = new THREE.Mesh(new THREE.CapsuleGeometry(0.029, 0.044, 6, 8), bootMat);
       glove.rotation.x = Math.PI / 2;
       glove.position.copy(wristPt);
-      g.add(glove);
+      npcRiderGroup.add(glove);
     });
 
     const riderTorso = new THREE.Mesh(new THREE.CapsuleGeometry(0.135, 0.32, 8, 12), riderJacketMat);
     riderTorso.position.set(-0.14, 0.89, 0);
     riderTorso.rotation.z = -0.34;
-    g.add(riderTorso);
+    npcRiderGroup.add(riderTorso);
 
     // Jacket collar + zipper + belt
     const rZipper = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.32, 0.014), rotorMat);
     rZipper.position.set(-0.015, 0.9, 0);
     rZipper.rotation.z = -0.34;
-    g.add(rZipper);
+    npcRiderGroup.add(rZipper);
 
     const rBelt = new THREE.Mesh(new THREE.TorusGeometry(0.132, 0.015, 8, 16), bootMat);
     rBelt.rotation.x = Math.PI / 2;
     rBelt.rotation.y = -0.34;
     rBelt.position.set(-0.19, 0.74, 0);
-    g.add(rBelt);
+    npcRiderGroup.add(rBelt);
 
     const rCollar = new THREE.Mesh(new THREE.TorusGeometry(0.076, 0.018, 8, 14), bootMat);
     rCollar.rotation.x = Math.PI / 2;
     rCollar.position.set(-0.04, 1.11, 0);
-    g.add(rCollar);
+    npcRiderGroup.add(rCollar);
 
     // Real Nepali Rider Face inside Flip-Up Helmet with raised clear-smoked visor
     const mRiderHead = makeRealisticHead('#d4946b', {
@@ -4330,34 +4573,21 @@ export function createVehicleMesh(
       hairHex: 0x18181b,
     });
     mRiderHead.position.set(0.01, 1.255, 0);
-    g.add(mRiderHead);
+    npcRiderGroup.add(mRiderHead);
 
-    const raceHelmetMat = new THREE.MeshPhysicalMaterial({
-      color: 0xdc2626,
-      roughness: 0.14,
-      clearcoat: 0.98,
-    });
-    const helmetShell = new THREE.Mesh(
-      new THREE.SphereGeometry(0.145, 20, 14, Math.PI * 0.28, Math.PI * 1.44, 0, Math.PI * 0.64),
-      raceHelmetMat
+    const bikeHelmet = createDetailedHelmetMesh(
+      {
+        style: 'full_face',
+        shellHex: '#dc2626',
+        accentHex: '#facc15',
+        visorOpen: true,
+        scale: 1.0,
+      },
+      maxAniso
     );
-    helmetShell.position.set(0.002, 1.27, 0);
-    helmetShell.rotation.z = 0.08;
-    g.add(helmetShell);
-
-    const bVisor = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.149, 0.149, 0.082, 18, 1, true, -0.78, 1.56),
-      visorGlassMat
-    );
-    bVisor.rotation.y = Math.PI / 2;
-    bVisor.position.set(0.028, 1.305, 0);
-    bVisor.rotation.z = -0.38;
-    g.add(bVisor);
-
-    const aeroFin = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.032, 0.05), bootMat);
-    aeroFin.position.set(-0.11, 1.38, 0);
-    aeroFin.rotation.z = 0.25;
-    g.add(aeroFin);
+    bikeHelmet.position.set(0.006, 1.255, 0);
+    bikeHelmet.rotation.y = Math.PI / 2;
+    npcRiderGroup.add(bikeHelmet);
 
     // 11. Authentic Nepali Pillion Passenger seated behind rider holding grab rail / shoulder
     const pJacketMat = new THREE.MeshStandardMaterial({
@@ -4372,33 +4602,33 @@ export function createVehicleMesh(
     pPelvis.rotation.x = Math.PI / 2;
     pPelvis.scale.set(0.92, 1, 0.76);
     pPelvis.position.set(-0.47, 0.7, 0);
-    g.add(pPelvis);
+    npcRiderGroup.add(pPelvis);
 
     [-1, 1].forEach((side) => {
       const zSign = side;
       const pHip = new THREE.Vector3(-0.46, 0.7, zSign * 0.11);
       const pKnee = new THREE.Vector3(-0.27, 0.59, zSign * 0.185);
       const pAnkle = new THREE.Vector3(-0.42, 0.35, zSign * 0.175);
-      addLimbSegment(g, pHip, pKnee, 0.058, pPantsMat);
-      addLimbSegment(g, pKnee, pAnkle, 0.048, pPantsMat);
+      addLimbSegment(npcRiderGroup, pHip, pKnee, 0.058, pPantsMat);
+      addLimbSegment(npcRiderGroup, pKnee, pAnkle, 0.048, pPantsMat);
 
       const pBoot = new THREE.Mesh(new THREE.CapsuleGeometry(0.04, 0.09, 6, 8), bootMat);
       pBoot.rotation.z = Math.PI / 2;
       pBoot.position.set(-0.4, 0.33, zSign * 0.175);
-      g.add(pBoot);
+      npcRiderGroup.add(pBoot);
 
       // Pillion arms holding onto rider's waist / jacket
       const pShoulder = new THREE.Vector3(-0.44, 1.07, zSign * 0.16);
       const pElbow = new THREE.Vector3(-0.34, 0.92, zSign * 0.2);
       const pHand = new THREE.Vector3(-0.22, 0.82, zSign * 0.14);
-      addLimbSegment(g, pShoulder, pElbow, 0.044, pJacketMat);
-      addLimbSegment(g, pElbow, pHand, 0.036, pJacketMat);
+      addLimbSegment(npcRiderGroup, pShoulder, pElbow, 0.044, pJacketMat);
+      addLimbSegment(npcRiderGroup, pElbow, pHand, 0.036, pJacketMat);
     });
 
     const pTorso = new THREE.Mesh(new THREE.CapsuleGeometry(0.125, 0.28, 8, 10), pJacketMat);
     pTorso.position.set(-0.46, 0.94, 0);
     pTorso.rotation.z = -0.15;
-    g.add(pTorso);
+    npcRiderGroup.add(pTorso);
 
     const pBackpack = new THREE.Mesh(
       new THREE.BoxGeometry(0.1, 0.25, 0.2),
@@ -4406,24 +4636,25 @@ export function createVehicleMesh(
     );
     pBackpack.position.set(-0.59, 0.96, 0);
     pBackpack.rotation.z = -0.15;
-    g.add(pBackpack);
+    npcRiderGroup.add(pBackpack);
 
     const pHead = makeRealisticHead('#e0b38d', { mood: 'happy', hairHex: 0x18181b, scale: 0.95 });
     pHead.position.set(-0.42, 1.29, 0);
-    g.add(pHead);
+    npcRiderGroup.add(pHead);
 
-    const pHelmetMat = new THREE.MeshPhysicalMaterial({
-      color: 0xfacc15,
-      roughness: 0.18,
-      clearcoat: 0.9,
-    });
-    const pHelmet = new THREE.Mesh(
-      new THREE.SphereGeometry(0.138, 16, 12, Math.PI * 0.28, Math.PI * 1.44, 0, Math.PI * 0.62),
-      pHelmetMat
+    const pHelmet = createDetailedHelmetMesh(
+      {
+        style: 'open_face',
+        shellHex: '#eab308',
+        accentHex: '#0f172a',
+        visorOpen: true,
+        scale: 0.95,
+      },
+      maxAniso
     );
-    pHelmet.position.set(-0.428, 1.305, 0);
-    pHelmet.rotation.z = 0.1;
-    g.add(pHelmet);
+    pHelmet.position.set(-0.422, 1.29, 0);
+    pHelmet.rotation.y = Math.PI / 2;
+    npcRiderGroup.add(pHelmet);
 
     return g;
   }
@@ -4494,6 +4725,12 @@ export function createVehicleMesh(
       });
     });
 
+    const npcRiderGroup = new THREE.Group();
+    g.add(npcRiderGroup);
+    g.userData.npcRiderGroup = npcRiderGroup;
+    g.userData.vehicleKind = kind;
+    g.userData.driverSeat = { x: 0.32, y: 0.82, z: 0.04, pose: 'tempo' };
+
     // Realistic Safa Tempo Driver with real face, Dhaka topi & hands on tiller bar
     const tDriverJacket = new THREE.MeshStandardMaterial({
       map: makeGarmentTexture('#0f766e', 'formal', maxAniso),
@@ -4501,7 +4738,7 @@ export function createVehicleMesh(
     });
     const tDriverTorso = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.22, 6, 8), tDriverJacket);
     tDriverTorso.position.set(0.32, 0.95, 0.04);
-    g.add(tDriverTorso);
+    npcRiderGroup.add(tDriverTorso);
 
     const tDriverHead = makeRealisticHead('#c9865c', {
       mustache: true,
@@ -4510,13 +4747,13 @@ export function createVehicleMesh(
       scale: 0.86,
     });
     tDriverHead.position.set(0.34, 1.17, 0.04);
-    g.add(tDriverHead);
+    npcRiderGroup.add(tDriverHead);
 
     const driverTopi = createNepaliTopiMesh('dhaka', maxAniso);
     driverTopi.scale.setScalar(0.68);
     driverTopi.rotation.y = Math.PI / 2;
     driverTopi.position.set(0.32, 1.26, 0.04);
-    g.add(driverTopi);
+    npcRiderGroup.add(driverTopi);
 
     const tillerStem = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.02, 0.34, 8), darkSteelMat);
     tillerStem.position.set(0.55, 0.94, 0.04);
@@ -4529,7 +4766,7 @@ export function createVehicleMesh(
 
     [-1, 1].forEach((side) => {
       addLimbSegment(
-        g,
+        npcRiderGroup,
         new THREE.Vector3(0.33, 1.06, 0.04 + side * 0.12),
         new THREE.Vector3(0.49, 1.08, 0.04 + side * 0.16),
         0.032,
@@ -4703,6 +4940,12 @@ export function createVehicleMesh(
   glassBand.position.y = 1.39;
   g.add(glassBand);
 
+  const npcRiderGroup = new THREE.Group();
+  g.add(npcRiderGroup);
+  g.userData.npcRiderGroup = npcRiderGroup;
+  g.userData.vehicleKind = kind;
+  g.userData.driverSeat = { x: 1.54, y: 1.15, z: -0.28, pose: 'bus' };
+
   // Uniformed Sajha Bus Driver with realistic face, driver cap & arms gripping steering wheel
   const bDriverJacket = new THREE.MeshStandardMaterial({
     map: makeGarmentTexture('#1e3a8a', 'formal', maxAniso),
@@ -4710,7 +4953,7 @@ export function createVehicleMesh(
   });
   const bDriverTorso = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.24, 6, 8), bDriverJacket);
   bDriverTorso.position.set(1.54, 1.29, -0.28);
-  g.add(bDriverTorso);
+  npcRiderGroup.add(bDriverTorso);
 
   const bDriverHead = makeRealisticHead('#cd8c63', {
     mustache: true,
@@ -4719,17 +4962,17 @@ export function createVehicleMesh(
     scale: 0.85,
   });
   bDriverHead.position.set(1.56, 1.5, -0.28);
-  g.add(bDriverHead);
+  npcRiderGroup.add(bDriverHead);
 
   const driverCap = new THREE.Mesh(
     new THREE.CylinderGeometry(0.105, 0.11, 0.045, 12),
     bDriverJacket
   );
   driverCap.position.set(1.55, 1.59, -0.28);
-  g.add(driverCap);
+  npcRiderGroup.add(driverCap);
   const capBrim = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.014, 0.15), darkSteelMat);
   capBrim.position.set(1.64, 1.568, -0.28);
-  g.add(capBrim);
+  npcRiderGroup.add(capBrim);
 
   const steeringWheel = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.015, 6, 14), darkSteelMat);
   steeringWheel.rotation.y = Math.PI / 2;
@@ -4739,7 +4982,7 @@ export function createVehicleMesh(
 
   [-1, 1].forEach((side) => {
     addLimbSegment(
-      g,
+      npcRiderGroup,
       new THREE.Vector3(1.56, 1.38, -0.28 + side * 0.12),
       new THREE.Vector3(1.73, 1.32, -0.28 + side * 0.1),
       0.032,
@@ -5741,4 +5984,691 @@ export function createBloomingFlowerBed(
   }
 
   return { group, flowerTops };
+}
+
+// ============================================================================
+// 6. VICE-CITY MEETS KATHMANDU MAIN PROTAGONIST HERO RIG
+// ============================================================================
+
+export interface HeroRig {
+  group: THREE.Group;
+  bodyPivot: THREE.Group;
+  torsoPivot: THREE.Group;
+  head: THREE.Group;
+  topi: THREE.Group;
+  helmet: THREE.Group;
+  leftArm: THREE.Group;
+  rightArm: THREE.Group;
+  leftForearm: THREE.Group;
+  rightForearm: THREE.Group;
+  leftLeg: THREE.Group;
+  rightLeg: THREE.Group;
+  anchor: THREE.Object3D;
+}
+
+export function createHeroCharacterMesh(maxAniso = 4): HeroRig {
+  const g = new THREE.Group();
+  g.add(createContactShadow(0.32, 0.25, 0.48));
+
+  const bodyPivot = new THREE.Group();
+  g.add(bodyPivot);
+
+  const skinHex = '#d6986e';
+  const skinBumpTex = makeSkinBumpTexture();
+  const skinMat = new THREE.MeshPhysicalMaterial({
+    color: skinHex,
+    roughness: 0.48,
+    clearcoat: 0.08,
+    clearcoatRoughness: 0.65,
+    bumpMap: skinBumpTex,
+    bumpScale: 0.0024,
+  });
+
+  // 1. Authentic Handloom Cotton Daura-Suruwal Ivory Fabric & Traditional Patuka Sash Texture
+  const dauraTex = makeGarmentTexture('#f6f1e6', 'kurta', maxAniso);
+  const dauraMat = new THREE.MeshStandardMaterial({
+    map: dauraTex,
+    roughness: 0.84,
+  });
+  const dauraSkirtMat = new THREE.MeshStandardMaterial({
+    map: dauraTex,
+    roughness: 0.84,
+    side: THREE.DoubleSide,
+  });
+  const dauraSeamMat = new THREE.MeshStandardMaterial({ color: 0xd6cfc0, roughness: 0.88 });
+
+  const patukaCanvas = document.createElement('canvas');
+  patukaCanvas.width = 256;
+  patukaCanvas.height = 128;
+  const pctx = patukaCanvas.getContext('2d')!;
+  pctx.fillStyle = '#88131d';
+  pctx.fillRect(0, 0, 256, 128);
+  for (let y = 0; y < 128; y += 3) {
+    pctx.fillStyle = y % 6 === 0 ? 'rgba(0,0,0,0.14)' : 'rgba(255,255,255,0.05)';
+    pctx.fillRect(0, y, 256, 1);
+  }
+  pctx.fillStyle = '#eab308';
+  pctx.fillRect(0, 10, 256, 7);
+  pctx.fillRect(0, 111, 256, 7);
+  pctx.fillStyle = '#fef3c7';
+  pctx.fillRect(0, 22, 256, 4);
+  pctx.fillRect(0, 102, 256, 4);
+  pctx.fillStyle = '#15803d';
+  for (let x = 0; x < 256; x += 24) {
+    pctx.fillRect(x + 4, 54, 12, 20);
+    pctx.fillStyle = '#eab308';
+    pctx.fillRect(x + 8, 60, 4, 8);
+    pctx.fillStyle = '#15803d';
+  }
+  const patukaTex = new THREE.CanvasTexture(patukaCanvas);
+  patukaTex.colorSpace = THREE.SRGBColorSpace;
+  patukaTex.wrapS = patukaTex.wrapT = THREE.RepeatWrapping;
+  patukaTex.repeat.set(3, 1);
+  patukaTex.anisotropy = maxAniso;
+
+  const patukaMat = new THREE.MeshStandardMaterial({
+    map: patukaTex,
+    roughness: 0.78,
+  });
+
+  // Charcoal-Black Wool/Velvet Nepali Istakot (Waistcoat) + Palpali Dhaka Trim
+  const istakotMat = new THREE.MeshStandardMaterial({
+    map: makeGarmentTexture('#1f1c1a', 'wool', maxAniso),
+    roughness: 0.78,
+  });
+  const istakotTrimMat = new THREE.MeshStandardMaterial({ color: 0x11100f, roughness: 0.72 });
+  const dhakaTrimMat = new THREE.MeshStandardMaterial({
+    map: makeDhakaTexture(maxAniso, 2, 1),
+    roughness: 0.76,
+  });
+
+  // Polished Black Leather Formal Nepali Jutta (Shoes)
+  const shoeLeatherMat = new THREE.MeshPhysicalMaterial({
+    color: 0x161618,
+    roughness: 0.28,
+    clearcoat: 0.36,
+    clearcoatRoughness: 0.28,
+  });
+  const soleMat = new THREE.MeshStandardMaterial({ color: 0x0b0b0d, roughness: 0.78 });
+  const chromeMat = new THREE.MeshStandardMaterial({
+    color: 0xe4e4e7,
+    roughness: 0.18,
+    metalness: 0.92,
+  });
+  const brassMat = new THREE.MeshStandardMaterial({
+    color: 0xfbbf24,
+    roughness: 0.22,
+    metalness: 0.9,
+  });
+  const watchDialMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.25 });
+
+  // 2. Authentic Tapered Newari Suruwal Trousers (loose thigh -> snug calf -> gathered ankle folds) + Leather Jutta
+  const suruwalProfile = [
+    new THREE.Vector2(0, 0),
+    new THREE.Vector2(0.047, 0.02),
+    new THREE.Vector2(0.052, 0.14),
+    new THREE.Vector2(0.06, 0.26),
+    new THREE.Vector2(0.074, 0.42),
+    new THREE.Vector2(0.088, 0.62),
+    new THREE.Vector2(0, 0.62),
+  ];
+  const suruwalGeo = new THREE.LatheGeometry(suruwalProfile, 18);
+
+  const makeHeroLeg = (xPos: number) => {
+    const legPivot = new THREE.Group();
+    legPivot.position.set(xPos, 0.66, 0);
+
+    const legMesh = new THREE.Mesh(suruwalGeo, dauraMat);
+    legMesh.position.y = -0.62;
+    legPivot.add(legMesh);
+
+    // Crisp vertical Suruwal center crease line
+    const frontCrease = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.46, 0.01), dauraSeamMat);
+    frontCrease.position.set(0, -0.27, 0.064);
+    legPivot.add(frontCrease);
+
+    // Traditional Suruwal gathered ankle fabric folds (churidar/mori pleats)
+    [-0.515, -0.544, -0.572].forEach((fy, idx) => {
+      const fold = new THREE.Mesh(
+        new THREE.TorusGeometry(0.051 - idx * 0.0015, 0.0075, 7, 16),
+        dauraMat
+      );
+      fold.rotation.x = Math.PI / 2 + (idx % 2 === 0 ? 0.06 : -0.05);
+      fold.position.y = fy;
+      legPivot.add(fold);
+    });
+
+    // Polished Black Leather Nepali Formal Jutta (heeled outsole + sculpted vamp + monk strap buckle)
+    const outsole = new THREE.Mesh(new THREE.BoxGeometry(0.106, 0.014, 0.222), soleMat);
+    outsole.position.set(0, -0.654, 0.036);
+    legPivot.add(outsole);
+
+    const heel = new THREE.Mesh(new THREE.BoxGeometry(0.102, 0.016, 0.072), soleMat);
+    heel.position.set(0, -0.642, -0.032);
+    legPivot.add(heel);
+
+    const shoeBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.045, 0.102, 8, 12), shoeLeatherMat);
+    shoeBody.rotation.x = Math.PI / 2;
+    shoeBody.position.set(0, -0.622, 0.034);
+    legPivot.add(shoeBody);
+
+    const toeCap = new THREE.Mesh(new THREE.SphereGeometry(0.041, 12, 10), shoeLeatherMat);
+    toeCap.scale.set(1.02, 0.66, 1.24);
+    toeCap.position.set(0, -0.626, 0.112);
+    legPivot.add(toeCap);
+
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.048, 0.0085, 8, 14), shoeLeatherMat);
+    collar.rotation.x = Math.PI / 2;
+    collar.position.set(0, -0.594, 0.002);
+    legPivot.add(collar);
+
+    const monkStrap = new THREE.Mesh(new THREE.BoxGeometry(0.094, 0.016, 0.024), shoeLeatherMat);
+    monkStrap.position.set(0, -0.598, 0.044);
+    monkStrap.rotation.x = 0.26;
+    legPivot.add(monkStrap);
+
+    const shoeBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.012, 0.018), brassMat);
+    shoeBuckle.position.set(xPos < 0 ? -0.046 : 0.046, -0.598, 0.044);
+    legPivot.add(shoeBuckle);
+
+    return legPivot;
+  };
+
+  const leftLeg = makeHeroLeg(-0.105);
+  const rightLeg = makeHeroLeg(0.105);
+  bodyPivot.add(leftLeg, rightLeg);
+
+  // Suruwal Hip Pelvis (neatly covered by the flared Daura skirt)
+  const hip = new THREE.Mesh(new THREE.CylinderGeometry(0.174, 0.17, 0.125, 16), dauraMat);
+  hip.scale.set(1.06, 1, 0.68);
+  hip.position.y = 0.67;
+  bodyPivot.add(hip);
+
+  // 3. Sculpted Newari Daura Tunic + Cross-Over Flap (Tuna Ties) + Patuka Sash + Charcoal Istakot Waistcoat
+  const torsoPivot = new THREE.Group();
+  torsoPivot.position.set(0, 0.68, 0);
+  bodyPivot.add(torsoPivot);
+
+  const torsoProfile = [
+    new THREE.Vector2(0, 0),
+    new THREE.Vector2(0.172, 0.02),
+    new THREE.Vector2(0.168, 0.18),
+    new THREE.Vector2(0.198, 0.44),
+    new THREE.Vector2(0.176, 0.53),
+    new THREE.Vector2(0.074, 0.56),
+    new THREE.Vector2(0, 0.56),
+  ];
+  const dauraTorso = new THREE.Mesh(new THREE.LatheGeometry(torsoProfile, 20), dauraMat);
+  dauraTorso.scale.set(1.09, 1, 0.69);
+  torsoPivot.add(dauraTorso);
+
+  // Flared Traditional Daura Skirt (Kalti/Fariya) emerging below Patuka & Istakot
+  const dauraSkirt = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.18, 0.236, 0.27, 24, 1, true),
+    dauraSkirtMat
+  );
+  dauraSkirt.scale.set(1.09, 1, 0.72);
+  dauraSkirt.position.y = -0.055;
+  torsoPivot.add(dauraSkirt);
+
+  // Subtle woven Dhaka hem trim along the bottom edge of the Daura skirt
+  const skirtBorder = new THREE.Mesh(new THREE.TorusGeometry(0.232, 0.0085, 8, 28), dhakaTrimMat);
+  skirtBorder.rotation.x = Math.PI / 2;
+  skirtBorder.scale.set(1.09, 0.72, 1);
+  skirtBorder.position.y = -0.186;
+  torsoPivot.add(skirtBorder);
+
+  // Traditional Double-Breasted Cross-Over Daura Chest Overlap (Phariya) + Ashtamangal Tie Strings (Tuna)
+  const crossFlap = new THREE.Mesh(new THREE.BoxGeometry(0.128, 0.31, 0.015), dauraMat);
+  crossFlap.position.set(0.008, 0.37, 0.126);
+  crossFlap.rotation.z = -0.16;
+  torsoPivot.add(crossFlap);
+
+  const flapEdge = new THREE.Mesh(new THREE.BoxGeometry(0.009, 0.29, 0.016), dauraSeamMat);
+  flapEdge.position.set(-0.052, 0.37, 0.127);
+  flapEdge.rotation.z = -0.16;
+  torsoPivot.add(flapEdge);
+
+  // Two visible tied Daura cloth knots (Tuna) at upper-left & upper-right chest overlap
+  [
+    { x: -0.042, y: 0.34, z: 0.134, rot: 0.32 },
+    { x: 0.046, y: 0.445, z: 0.129, rot: -0.28 },
+  ].forEach((t) => {
+    const knot = new THREE.Mesh(new THREE.SphereGeometry(0.0085, 8, 8), dauraMat);
+    knot.position.set(t.x, t.y, t.z);
+    torsoPivot.add(knot);
+    [-1, 1].forEach((s) => {
+      const ribbon = new THREE.Mesh(new THREE.CylinderGeometry(0.0042, 0.003, 0.044, 6), dauraMat);
+      ribbon.position.set(t.x + s * 0.01, t.y - 0.018, t.z + 0.002);
+      ribbon.rotation.z = t.rot + s * 0.26;
+      torsoPivot.add(ribbon);
+    });
+  });
+
+  // Standing Daura Mandarin Band Collar + Subtle Dhaka Inner Edge Piping
+  const dauraCollar = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.08, 0.086, 0.042, 20, 1, true),
+    dauraSkirtMat
+  );
+  dauraCollar.position.set(0, 0.546, 0.004);
+  torsoPivot.add(dauraCollar);
+
+  const collarRim = new THREE.Mesh(new THREE.TorusGeometry(0.081, 0.0055, 6, 20), dhakaTrimMat);
+  collarRim.rotation.x = Math.PI / 2;
+  collarRim.position.set(0, 0.566, 0.004);
+  torsoPivot.add(collarRim);
+
+  // Traditional Newari Patuka Waist Sash + Folded Side Drape
+  const patukaWrap = new THREE.Mesh(
+    new THREE.TorusGeometry(0.175, 0.022, 10, 26),
+    patukaMat
+  );
+  patukaWrap.rotation.x = Math.PI / 2;
+  patukaWrap.scale.set(1.13, 0.74, 1.38);
+  patukaWrap.position.y = 0.036;
+  torsoPivot.add(patukaWrap);
+
+  const patukaTail = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.145, 0.018), patukaMat);
+  patukaTail.position.set(-0.178, -0.028, 0.046);
+  patukaTail.rotation.set(0.08, -0.45, 0.14);
+  torsoPivot.add(patukaTail);
+
+  // Tailored Nepali Istakot (Charcoal-Black Wool/Velvet Waistcoat over Daura)
+  const istakotBack = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.2, 0.186, 0.45, 18, 1, false, Math.PI * 0.3, Math.PI * 1.4),
+    istakotMat
+  );
+  istakotBack.scale.set(1.11, 1, 0.72);
+  istakotBack.position.y = 0.285;
+  torsoPivot.add(istakotBack);
+
+  [-1, 1].forEach((side) => {
+    const shoulderStrap = new THREE.Mesh(new THREE.BoxGeometry(0.104, 0.048, 0.165), istakotMat);
+    shoulderStrap.position.set(side * 0.134, 0.496, 0);
+    shoulderStrap.rotation.z = side * -0.18;
+    torsoPivot.add(shoulderStrap);
+
+    const panelShape = new THREE.Shape();
+    if (side > 0) {
+      panelShape.moveTo(0, 0);
+      panelShape.lineTo(0.122, 0);
+      panelShape.lineTo(0.146, 0.44);
+      panelShape.lineTo(0.046, 0.47);
+      panelShape.lineTo(0.008, 0.22);
+      panelShape.lineTo(0, 0);
+    } else {
+      panelShape.moveTo(0, 0);
+      panelShape.lineTo(-0.008, 0.22);
+      panelShape.lineTo(-0.046, 0.47);
+      panelShape.lineTo(-0.146, 0.44);
+      panelShape.lineTo(-0.122, 0);
+      panelShape.lineTo(0, 0);
+    }
+
+    const panelGeo = new THREE.ExtrudeGeometry(panelShape, {
+      depth: 0.03,
+      bevelEnabled: true,
+      bevelThickness: 0.008,
+      bevelSize: 0.006,
+      bevelSegments: 2,
+    });
+    const panel = new THREE.Mesh(panelGeo, istakotMat);
+    panel.position.set(side * 0.012, 0.052, 0.104);
+    panel.rotation.y = side * -0.24;
+    torsoPivot.add(panel);
+
+    const vLapel = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.23, 0.016), istakotTrimMat);
+    vLapel.position.set(side * 0.05, 0.4, 0.127);
+    vLapel.rotation.set(-0.18, side * 0.18, side * 0.28);
+    torsoPivot.add(vLapel);
+
+    // Waist welt pockets on Istakot
+    const waistWelt = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.016, 0.014), istakotTrimMat);
+    waistWelt.position.set(side * 0.106, 0.15, 0.135);
+    waistWelt.rotation.y = side * 0.22;
+    torsoPivot.add(waistWelt);
+  });
+
+  // Sculpted Brass Istakot Buttons down buttoned lower-center placket
+  [0.095, 0.165, 0.235, 0.305].forEach((by) => {
+    const btn = new THREE.Mesh(new THREE.CylinderGeometry(0.0085, 0.0085, 0.009, 10), brassMat);
+    btn.rotation.x = Math.PI / 2;
+    btn.position.set(0.014, by, 0.144);
+    torsoPivot.add(btn);
+  });
+
+  // Left Chest Welt Pocket + Folded Palpali Dhaka Pocket Square
+  const breastWelt = new THREE.Mesh(new THREE.BoxGeometry(0.066, 0.015, 0.014), istakotTrimMat);
+  breastWelt.position.set(-0.096, 0.365, 0.13);
+  breastWelt.rotation.y = -0.22;
+  torsoPivot.add(breastWelt);
+
+  const dhakaPocketSquare = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.044, 4), dhakaTrimMat);
+  dhakaPocketSquare.position.set(-0.096, 0.386, 0.132);
+  dhakaPocketSquare.rotation.set(0.1, -0.22, 0.18);
+  torsoPivot.add(dhakaPocketSquare);
+
+  const istakotCollar = new THREE.Mesh(
+    new THREE.TorusGeometry(0.092, 0.015, 8, 16, Math.PI * 1.2),
+    istakotMat
+  );
+  istakotCollar.rotation.x = Math.PI / 2;
+  istakotCollar.rotation.z = -Math.PI * 0.1;
+  istakotCollar.position.set(0, 0.526, -0.012);
+  torsoPivot.add(istakotCollar);
+
+  // 4. Full-Length Tailored Ivory Daura Sleeves + Stitched Cuffs + Chronograph Watch + 5-Finger Hands
+  const makeHeroArm = (xPos: number, isLeft: boolean) => {
+    const armPivot = new THREE.Group();
+    armPivot.position.set(xPos, 0.455, 0);
+    torsoPivot.add(armPivot);
+
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.052, 12, 10), dauraMat);
+    cap.scale.set(0.95, 1.05, 0.9);
+    armPivot.add(cap);
+
+    const upperSleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.17, 8, 12), dauraMat);
+    upperSleeve.position.y = -0.115;
+    armPivot.add(upperSleeve);
+
+    const forearmPivot = new THREE.Group();
+    forearmPivot.position.set(0, -0.22, 0);
+    armPivot.add(forearmPivot);
+
+    const elbowCap = new THREE.Mesh(new THREE.SphereGeometry(0.043, 10, 8), dauraMat);
+    forearmPivot.add(elbowCap);
+
+    const lowerSleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.041, 0.16, 8, 12), dauraMat);
+    lowerSleeve.position.y = -0.102;
+    forearmPivot.add(lowerSleeve);
+
+    // Tailored Daura wrist cuff band + cuff button
+    const wristCuff = new THREE.Mesh(new THREE.TorusGeometry(0.039, 0.008, 8, 14), dauraMat);
+    wristCuff.rotation.x = Math.PI / 2;
+    wristCuff.position.y = -0.186;
+    forearmPivot.add(wristCuff);
+
+    const cuffButton = new THREE.Mesh(new THREE.SphereGeometry(0.0045, 6, 6), brassMat);
+    cuffButton.position.set(isLeft ? -0.042 : 0.042, -0.184, 0.01);
+    forearmPivot.add(cuffButton);
+
+    const wristSkin = new THREE.Mesh(new THREE.CylinderGeometry(0.031, 0.029, 0.03, 10), skinMat);
+    wristSkin.position.y = -0.205;
+    forearmPivot.add(wristSkin);
+
+    if (isLeft) {
+      const strap = new THREE.Mesh(new THREE.TorusGeometry(0.033, 0.0055, 6, 14), brassMat);
+      strap.rotation.x = Math.PI / 2;
+      strap.position.y = -0.198;
+      forearmPivot.add(strap);
+      const watchCase = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.009, 14), brassMat);
+      watchCase.rotation.z = Math.PI / 2;
+      watchCase.position.set(-0.034, -0.198, 0.006);
+      forearmPivot.add(watchCase);
+      const watchFace = new THREE.Mesh(new THREE.CircleGeometry(0.011, 12), watchDialMat);
+      watchFace.rotation.y = -Math.PI / 2;
+      watchFace.position.set(-0.039, -0.198, 0.006);
+      forearmPivot.add(watchFace);
+    }
+
+    const handGroup = new THREE.Group();
+    handGroup.position.set(0, -0.23, 0.008);
+
+    const palm = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.044, 0.044), skinMat);
+    palm.scale.set(0.84, 1, 0.94);
+    handGroup.add(palm);
+
+    [-0.012, -0.004, 0.004, 0.012].forEach((fz, idx) => {
+      const finger = new THREE.Mesh(
+        new THREE.CapsuleGeometry(0.0052, 0.022 - Math.abs(idx - 1.5) * 0.003, 4, 6),
+        skinMat
+      );
+      finger.position.set(0, -0.029, fz);
+      finger.rotation.x = 0.16;
+      handGroup.add(finger);
+    });
+
+    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.0075, 0.019, 4, 6), skinMat);
+    thumb.position.set(isLeft ? 0.014 : -0.014, -0.011, 0.022);
+    thumb.rotation.set(0.38, 0, isLeft ? -0.34 : 0.34);
+    handGroup.add(thumb);
+
+    forearmPivot.add(handGroup);
+    return { armPivot, forearmPivot };
+  };
+
+  const leftArmRig = makeHeroArm(-0.212, true);
+  const rightArmRig = makeHeroArm(0.212, false);
+
+  // 5. Anatomical Neck & High-Detail 3D Nepali Face + Under-Topi Hair + Palpali Dhaka Topi + Auto Helmet
+  const neckProfile = [
+    new THREE.Vector2(0, 0),
+    new THREE.Vector2(0.082, 0),
+    new THREE.Vector2(0.06, 0.028),
+    new THREE.Vector2(0.052, 0.095),
+    new THREE.Vector2(0.05, 0.115),
+    new THREE.Vector2(0, 0.115),
+  ];
+  const neck = new THREE.Mesh(new THREE.LatheGeometry(neckProfile, 16), skinMat);
+  neck.position.y = 0.522;
+  torsoPivot.add(neck);
+
+  const adamsApple = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 8), skinMat);
+  adamsApple.scale.set(0.85, 0.85, 1.1);
+  adamsApple.position.set(0, 0.59, 0.048);
+  torsoPivot.add(adamsApple);
+
+  const head = new THREE.Group();
+  head.position.y = 0.72;
+  torsoPivot.add(head);
+
+  const faceTex = makeFaceTexture(
+    skinHex,
+    {
+      browHex: '#18181b',
+      stubble: true,
+      mood: 'calm',
+    },
+    maxAniso
+  );
+  const skullMat = new THREE.MeshPhysicalMaterial({
+    map: faceTex,
+    roughness: 0.48,
+    clearcoat: 0.08,
+    clearcoatRoughness: 0.65,
+    bumpMap: skinBumpTex,
+    bumpScale: 0.0024,
+  });
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.142, 32, 24), skullMat);
+  skull.rotation.y = -Math.PI / 2;
+  skull.scale.set(0.98, 1.07, 0.93);
+  head.add(skull);
+
+  const jawContour = new THREE.Mesh(new THREE.SphereGeometry(0.068, 18, 14), skinMat);
+  jawContour.scale.set(0.95, 0.72, 0.94);
+  jawContour.position.set(0, -0.094, 0.048);
+  head.add(jawContour);
+
+  const browRidge = new THREE.Mesh(new THREE.CapsuleGeometry(0.012, 0.086, 6, 10), skinMat);
+  browRidge.rotation.z = Math.PI / 2;
+  browRidge.scale.set(0.8, 1, 0.65);
+  browRidge.position.set(0, 0.036, 0.118);
+  head.add(browRidge);
+
+  const hairMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.84 });
+  const lipMat = new THREE.MeshStandardMaterial({ color: 0xb06a5c, roughness: 0.65 });
+
+  // 3D Sculpted Eyebrows, Eyelid Creases, Cheekbones & Natural Lips
+  [-1, 1].forEach((side) => {
+    const browArch = new THREE.Mesh(new THREE.CapsuleGeometry(0.005, 0.034, 4, 8), hairMat);
+    browArch.rotation.z = Math.PI / 2 + side * -0.12;
+    browArch.position.set(side * 0.042, 0.036, 0.128);
+    head.add(browArch);
+
+    const eyelid = new THREE.Mesh(new THREE.CapsuleGeometry(0.004, 0.022, 4, 6), skinMat);
+    eyelid.rotation.z = Math.PI / 2;
+    eyelid.position.set(side * 0.042, 0.021, 0.126);
+    head.add(eyelid);
+
+    const cheekBone = new THREE.Mesh(new THREE.SphereGeometry(0.034, 12, 10), skinMat);
+    cheekBone.scale.set(1.05, 0.78, 0.68);
+    cheekBone.position.set(side * 0.056, -0.022, 0.102);
+    cheekBone.rotation.y = side * 0.36;
+    head.add(cheekBone);
+  });
+
+  const upperLip = new THREE.Mesh(new THREE.CapsuleGeometry(0.0055, 0.028, 4, 8), lipMat);
+  upperLip.rotation.z = Math.PI / 2;
+  upperLip.position.set(0, -0.053, 0.127);
+  head.add(upperLip);
+
+  const lowerLip = new THREE.Mesh(new THREE.CapsuleGeometry(0.0055, 0.022, 4, 8), lipMat);
+  lowerLip.rotation.z = Math.PI / 2;
+  lowerLip.position.set(0, -0.062, 0.124);
+  head.add(lowerLip);
+
+  const noseBridge = new THREE.Mesh(new THREE.CapsuleGeometry(0.0105, 0.034, 6, 10), skinMat);
+  noseBridge.position.set(0, -0.001, 0.132);
+  noseBridge.rotation.x = -0.25;
+  head.add(noseBridge);
+
+  const noseTip = new THREE.Mesh(new THREE.SphereGeometry(0.0145, 12, 10), skinMat);
+  noseTip.scale.set(1.04, 0.84, 0.92);
+  noseTip.position.set(0, -0.021, 0.142);
+  head.add(noseTip);
+
+  const earConchaMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(skinHex).multiplyScalar(0.72),
+    roughness: 0.72,
+  });
+
+  [-1, 1].forEach((side) => {
+    const nostrilWing = new THREE.Mesh(new THREE.SphereGeometry(0.0095, 8, 8), skinMat);
+    nostrilWing.scale.set(0.95, 0.85, 1.05);
+    nostrilWing.position.set(side * 0.0125, -0.024, 0.136);
+    head.add(nostrilWing);
+
+    const earOuter = new THREE.Mesh(new THREE.SphereGeometry(0.026, 12, 10), skinMat);
+    earOuter.scale.set(0.36, 1.06, 0.68);
+    earOuter.position.set(side * 0.132, -0.004, -0.006);
+    earOuter.rotation.y = side * -0.18;
+    head.add(earOuter);
+
+    const earInner = new THREE.Mesh(new THREE.TorusGeometry(0.0135, 0.0042, 6, 12), skinMat);
+    earInner.scale.set(0.68, 1.1, 0.5);
+    earInner.rotation.y = Math.PI / 2;
+    earInner.position.set(side * 0.137, -0.003, -0.006);
+    head.add(earInner);
+
+    const earBowl = new THREE.Mesh(new THREE.SphereGeometry(0.011, 8, 8), earConchaMat);
+    earBowl.scale.set(0.3, 0.9, 0.65);
+    earBowl.position.set(side * 0.136, -0.005, -0.005);
+    head.add(earBowl);
+
+    const earLobe = new THREE.Mesh(new THREE.SphereGeometry(0.0095, 8, 8), skinMat);
+    earLobe.scale.set(0.55, 1.0, 0.8);
+    earLobe.position.set(side * 0.132, -0.026, -0.004);
+    head.add(earLobe);
+  });
+
+  // Low-profile neatly trimmed hair fitted cleanly beneath the Dhaka Topi (zero clipping!)
+  const hairTop = new THREE.Mesh(
+    new THREE.SphereGeometry(0.136, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.42),
+    hairMat
+  );
+  hairTop.position.set(0, 0.026, -0.025);
+  hairTop.rotation.x = -0.36;
+  head.add(hairTop);
+
+  // Subtle low forehead hair lock peeking cleanly beneath the front Dhaka Topi rim
+  const browHairLock = new THREE.Mesh(new THREE.CapsuleGeometry(0.014, 0.072, 6, 10), hairMat);
+  browHairLock.rotation.z = Math.PI / 2;
+  browHairLock.scale.set(0.65, 1, 0.72);
+  browHairLock.position.set(0.006, 0.072, 0.104);
+  browHairLock.rotation.y = 0.14;
+  head.add(browHairLock);
+
+  const napeHair = new THREE.Mesh(new THREE.CapsuleGeometry(0.088, 0.06, 8, 12), hairMat);
+  napeHair.scale.set(1.12, 1, 0.65);
+  napeHair.position.set(0, -0.045, -0.095);
+  napeHair.rotation.x = 0.25;
+  head.add(napeHair);
+
+  [-1, 1].forEach((side) => {
+    const temple = new THREE.Mesh(new THREE.CapsuleGeometry(0.014, 0.056, 6, 8), hairMat);
+    temple.scale.set(0.6, 1, 1.35);
+    temple.position.set(side * 0.128, 0.022, 0.022);
+    temple.rotation.x = 0.18;
+    head.add(temple);
+  });
+
+  // Tailored Palpali Dhaka Topi worn proudly at classic jaunty tilt
+  const topi = createNepaliTopiMesh('dhaka', maxAniso);
+  topi.scale.set(1.03, 1.05, 1.03);
+  topi.position.set(0, 0.104, -0.013);
+  topi.rotation.set(-0.19, 0, 0.07);
+  head.add(topi);
+
+  // Ultra-Slim Gold-Rimmed Aviators with Sheer Light Tint (eyes & brows clearly visible!)
+  const aviLensMat = new THREE.MeshPhysicalMaterial({
+    color: 0x0f172a,
+    transparent: true,
+    opacity: 0.2,
+    roughness: 0.06,
+    clearcoat: 1.0,
+    depthWrite: false,
+  });
+  [-0.042, 0.042].forEach((gx) => {
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.026, 0.0024, 8, 18), brassMat);
+    rim.scale.set(1.08, 0.85, 1);
+    rim.position.set(gx, 0.014, 0.141);
+    head.add(rim);
+
+    const lens = new THREE.Mesh(new THREE.CircleGeometry(0.0245, 16), aviLensMat);
+    lens.scale.set(1.06, 0.83, 1);
+    lens.position.set(gx, 0.014, 0.14);
+    head.add(lens);
+
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.004, 0.115), chromeMat);
+    arm.position.set(gx > 0 ? 0.07 : -0.07, 0.018, 0.084);
+    arm.rotation.y = gx > 0 ? 0.42 : -0.42;
+    head.add(arm);
+  });
+  const aviBridge = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.003, 0.004), brassMat);
+  aviBridge.position.set(0, 0.019, 0.142);
+  head.add(aviBridge);
+
+  // Realistic Full-Face Hero Riding Helmet (shown automatically on motorbikes & scooters while Dhaka Topi hides!)
+  const helmet = createDetailedHelmetMesh(
+    {
+      style: 'full_face',
+      shellHex: '#18181b',
+      accentHex: '#b91c1c',
+      visorOpen: true,
+      scale: 1.02,
+    },
+    maxAniso
+  );
+  helmet.visible = false;
+  head.add(helmet);
+
+  const anchor = new THREE.Object3D();
+  anchor.position.set(0, 1.73, 0);
+  g.add(anchor);
+
+  return {
+    group: g,
+    bodyPivot,
+    torsoPivot,
+    head,
+    topi,
+    helmet,
+    leftArm: leftArmRig.armPivot,
+    rightArm: rightArmRig.armPivot,
+    leftForearm: leftArmRig.forearmPivot,
+    rightForearm: rightArmRig.forearmPivot,
+    leftLeg,
+    rightLeg,
+    anchor,
+  };
 }

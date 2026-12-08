@@ -56,11 +56,12 @@ import { nepaliAudio } from './audio/nepaliAudio';
 import { TitleScreen } from './components/TitleScreen';
 import {
   Khaja3DViewport,
+  type ActionToast3D,
   type ActiveCustomer3D,
   type PrepStation3D,
   type ReadyPlate3D,
 } from './components/Khaja3DViewport';
-import type { ClickAction } from './three/NewariKhaja3DEngine';
+import type { ClickAction, PlayMode } from './three/NewariKhaja3DEngine';
 import type { RupeeDenomination } from './components/NepaliNote';
 import { BazaarShopModal } from './components/BazaarShopModal';
 import { DaySummaryModal, PauseModal } from './components/GameModals';
@@ -190,6 +191,7 @@ function makeInitialStations(count: number): PrepStation3D[] {
     cookProgress: 0,
     cookDuration: 2,
     ready: false,
+    stirred: false,
   }));
 }
 
@@ -219,6 +221,7 @@ export default function App() {
 
   const [gameState, setGameState] = useState<GameState>('TITLE_MENU');
   const [bazaarOpen, setBazaarOpen] = useState(false);
+  const [playMode, setPlayMode] = useState<PlayMode>('shop');
 
   // Career state
   const [money, setMoney] = useState<number>(initialSave?.money ?? INITIAL_SAVE.money);
@@ -316,6 +319,7 @@ export default function App() {
     xpMultiplier?: number;
     reason?: string | null;
   } | null>(null);
+  const [actionToast, setActionToast] = useState<ActionToast3D | null>(null);
 
   const prevLevelRef = useRef<number>(bonuses.tier.level);
   const radioNewsBusyRef = useRef(false);
@@ -332,6 +336,7 @@ export default function App() {
   const stateRef = useRef({
     gameState,
     bazaarOpen,
+    playMode,
     flameOn,
     panOnStove,
     customers,
@@ -355,6 +360,7 @@ export default function App() {
   stateRef.current = {
     gameState,
     bazaarOpen,
+    playMode,
     flameOn,
     panOnStove,
     customers,
@@ -640,6 +646,17 @@ export default function App() {
     setSettings(next);
   }, []);
 
+  const triggerActionToast = useCallback(
+    (text: string, tone: ActionToast3D['tone'] = 'gold') => {
+      const id = Date.now() + Math.random();
+      setActionToast({ id, text, tone });
+      window.setTimeout(() => {
+        setActionToast((curr) => (curr?.id === id ? null : curr));
+      }, 1700);
+    },
+    []
+  );
+
   const commitDailyStreakVisit = useCallback(() => {
     const { nextState } = recordDailyVisit(
       stateRef.current.streakState,
@@ -677,7 +694,7 @@ export default function App() {
     setMissionDishServedCount(0);
     setMissionClaimed(false);
     weatherTimerRef.current = WEATHER_PHASE_SEC;
-    setPanOnStove(false);
+    setPanOnStove(true);
     setCustomers([]);
     setReadyTray([]);
     setStations(makeInitialStations(burnerCount));
@@ -685,7 +702,9 @@ export default function App() {
     setActivePayingCustomerId(null);
     setChangeGivenNotes([]);
     setGallaCounts({ ...INITIAL_GALLA_COUNTS });
-    spawnTimerRef.current = 1.0;
+    setPlayMode('shop');
+    stateRef.current.playMode = 'shop';
+    spawnTimerRef.current = 0.8;
     waveRemainingRef.current = 0;
     warnedCustomerIdsRef.current.clear();
     prevCustomerPhaseRef.current.clear();
@@ -814,10 +833,12 @@ export default function App() {
     }
 
     const payment = generateCustomerPayment(billAmount, archetype.paymentStyle);
+    const easyPatienceBoost = currDay <= 3 ? 1.28 : 1.15;
     const patienceMax =
       (archetype.patienceSec + (orderCount - 1) * 7) *
       currBonuses.patienceMultiplier *
-      weatherDef.patienceMultiplier;
+      weatherDef.patienceMultiplier *
+      easyPatienceBoost;
 
     const fromLeft = Math.random() < 0.5;
     const newCustomer: ActiveCustomer3D = {
@@ -861,6 +882,7 @@ export default function App() {
     const newPlates: ReadyPlate3D[] = toMove.map((s) => ({
       id: `plate_${uidCounterRef.current++}`,
       dishId: s.targetDishId!,
+      perfectChef: Boolean(s.stirred),
     }));
 
     setStations((prev) =>
@@ -873,6 +895,7 @@ export default function App() {
               cooking: false,
               cookProgress: 0,
               ready: false,
+              stirred: false,
             }
           : s
       )
@@ -965,11 +988,17 @@ export default function App() {
 
       if (gs !== 'PLAYING' || bOpen) return;
 
-      // 1. Day clock & active combo countdown (pauses while Galla cash drawer is open)
-      const nextTimeLeft = Math.max(0, timeLeft - dt);
-      setDayTimeLeft(nextTimeLeft);
+      const pauseShopTimers =
+        Boolean(stateRef.current.activePayingCustomerId) ||
+        stateRef.current.playMode === 'street';
 
-      if (!stateRef.current.activePayingCustomerId && stateRef.current.comboTimeLeft > 0) {
+      // 1. Day clock & active combo countdown (paused while Galla drawer is open or roaming street!)
+      const nextTimeLeft = pauseShopTimers ? timeLeft : Math.max(0, timeLeft - dt);
+      if (!pauseShopTimers) {
+        setDayTimeLeft(nextTimeLeft);
+      }
+
+      if (!pauseShopTimers && stateRef.current.comboTimeLeft > 0) {
         const nextComboTime = Math.max(0, stateRef.current.comboTimeLeft - dt);
         setComboTimeLeft(nextComboTime);
         if (nextComboTime <= 0) {
@@ -978,7 +1007,7 @@ export default function App() {
       }
 
       // 1b. Dynamic weather cycle (Sunny -> Cloudy -> Rainy -> Sunny every ~30s)
-      if (nextTimeLeft > 12) {
+      if (!pauseShopTimers && nextTimeLeft > 12) {
         weatherTimerRef.current -= dt;
         if (weatherTimerRef.current <= 0) {
           weatherTimerRef.current = WEATHER_PHASE_SEC;
@@ -996,13 +1025,10 @@ export default function App() {
       }
 
       // 2. Strict level-based wave customer spawning:
-      // Lv 1: 1 customer -> waits until served & paid -> next 1
-      // Lv 2: 2 customers -> waits until all 2 served & paid -> next 2
-      // Lv 3..10: 3..10 customers per wave -> waits until full wave finishes -> next wave
       const activeOccupyingCount = currCustomers.filter((c) => c.phase !== 'walking_out').length;
       if (nextTimeLeft <= 6) {
         waveRemainingRef.current = 0;
-      } else if (waveRemainingRef.current === 0 && activeOccupyingCount === 0) {
+      } else if (!pauseShopTimers && waveRemainingRef.current === 0 && activeOccupyingCount === 0) {
         if (nextTimeLeft > 12) {
           spawnTimerRef.current -= dt;
           if (spawnTimerRef.current <= 0) {
@@ -1012,7 +1038,7 @@ export default function App() {
         }
       }
 
-      if (nextTimeLeft > 6 && waveRemainingRef.current > 0) {
+      if (!pauseShopTimers && nextTimeLeft > 6 && waveRemainingRef.current > 0) {
         if (activeOccupyingCount < currBonuses.maxCustomers) {
           spawnTimerRef.current -= dt;
           if (spawnTimerRef.current <= 0) {
@@ -1027,14 +1053,15 @@ export default function App() {
         }
       }
 
-      // 3. Advance cooking stations (requires stove flame ON for heated dishes!)
+      // 3. Advance cooking stations (Fever combo cooks 25% faster!)
+      const feverCookBoost = stateRef.current.comboBoost.active ? 1.25 : 1;
       setStations((prevStations) => {
         let changed = false;
         const next = prevStations.map((st) => {
           if (!st.cooking || st.ready || !st.targetDishId) return st;
           if (!isFlameOn) return st; // Heat dishes only cook when gas flame is ON!
           changed = true;
-          const prog = st.cookProgress + dt / st.cookDuration;
+          const prog = st.cookProgress + (dt * feverCookBoost) / st.cookDuration;
           if (prog >= 1) {
             return { ...st, cooking: false, cookProgress: 1, ready: true };
           }
@@ -1044,13 +1071,13 @@ export default function App() {
         return changed ? next : prevStations;
       });
 
-      // 4. Advance walking & waiting customers
+      // 4. Advance walking & waiting customers (patience drains pause while counting cash in Galla!)
       setCustomers((prev) => {
         if (prev.length === 0) return prev;
         const nextList: ActiveCustomer3D[] = [];
         for (const c of prev) {
           if (c.phase === 'walking_in') {
-            const nextApproach = Math.min(1, c.approach + dt * 0.65);
+            const nextApproach = Math.min(1, c.approach + dt * 0.72);
             if (nextApproach >= 1) {
               nextList.push({
                 ...c,
@@ -1072,9 +1099,7 @@ export default function App() {
                 ? true
                 : currBonuses.maxCustomers === 2
                   ? c.slotIndex === 0
-                  : currBonuses.maxCustomers === 3
-                    ? c.slotIndex <= 1
-                    : c.slotIndex <= 1;
+                  : c.slotIndex <= 1;
             const exitDir = isLeftSide ? -0.38 : 0.38;
             const nextWalkX = c.walkX + exitDir * dt;
             if (nextWalkX > -1.35 && nextWalkX < 1.35) {
@@ -1086,7 +1111,7 @@ export default function App() {
               });
             }
           } else {
-            const nextPatience = c.patienceLeft - dt;
+            const nextPatience = pauseShopTimers ? c.patienceLeft : c.patienceLeft - dt;
             if (nextPatience <= 0) {
               const startWalkX =
                 currBonuses.maxCustomers === 1
@@ -1211,6 +1236,7 @@ export default function App() {
                 cooking: false,
                 cookProgress: 0,
                 ready: false,
+                stirred: false,
               }
             : s
         )
@@ -1382,6 +1408,7 @@ export default function App() {
                     cookProgress: 0,
                     cookDuration: duration,
                     ready: false,
+                    stirred: false,
                   }
                 : s
             )
@@ -1402,6 +1429,7 @@ export default function App() {
                     cooking: false,
                     cookProgress: 0,
                     ready: false,
+                    stirred: false,
                   }
                 : s
             )
@@ -1463,6 +1491,7 @@ export default function App() {
 
     const nextTray = [...currTray];
     let servedCount = 0;
+    let chefBonusRs = 0;
     let favServedCount = 0;
     let targetDishServedCount = 0;
     const archetype = getCustomerArchetype(target.archetypeId);
@@ -1471,8 +1500,12 @@ export default function App() {
       if (order.served) return order;
       const idx = nextTray.findIndex((p) => p.dishId === order.dishId);
       if (idx !== -1) {
+        const matchedPlate = nextTray[idx];
         nextTray.splice(idx, 1);
         servedCount++;
+        if (matchedPlate?.perfectChef) {
+          chefBonusRs += 15;
+        }
         if (archetype.favorites.includes(order.dishId)) {
           favServedCount++;
         }
@@ -1505,7 +1538,15 @@ export default function App() {
     if (targetDishServedCount > 0) {
       setMissionDishServedCount((n) => n + targetDishServedCount);
     }
-    const baseServeXp = Math.round(servedCount * 20 * stateRef.current.comboBoost.xpMultiplier);
+    if (chefBonusRs > 0) {
+      setMoney((m) => m + chefBonusRs);
+      setDaySales((s) => s + chefBonusRs);
+      setDayTips((t) => t + chefBonusRs);
+      triggerActionToast(`⭐ Chef Touch! +Rs ${chefBonusRs} Tip`, 'gold');
+    }
+    const baseServeXp = Math.round(
+      (servedCount * 20 + (chefBonusRs > 0 ? 10 : 0)) * stateRef.current.comboBoost.xpMultiplier
+    );
     const serveXp = Math.round(baseServeXp * stateRef.current.streakReward.xpMultiplier);
     const serveStreakXp = Math.max(0, serveXp - baseServeXp);
     setXp((prev) => prev + serveXp);
@@ -1548,7 +1589,7 @@ export default function App() {
         )
       );
     }
-  }, []);
+  }, [triggerActionToast]);
 
   const handleQuickServePlate = useCallback((plateId: string) => {
     const currTray = stateRef.current.readyTray;
@@ -1577,7 +1618,16 @@ export default function App() {
     if (stateRef.current.dailyMissionTargetDishId === plate.dishId) {
       setMissionDishServedCount((n) => n + 1);
     }
-    const baseServeXp = Math.round(20 * stateRef.current.comboBoost.xpMultiplier);
+    const chefBonusRs = plate.perfectChef ? 15 : 0;
+    if (chefBonusRs > 0) {
+      setMoney((m) => m + chefBonusRs);
+      setDaySales((s) => s + chefBonusRs);
+      setDayTips((t) => t + chefBonusRs);
+      triggerActionToast('⭐ Chef Touch! +Rs 15 Tip', 'gold');
+    }
+    const baseServeXp = Math.round(
+      (20 + (chefBonusRs > 0 ? 10 : 0)) * stateRef.current.comboBoost.xpMultiplier
+    );
     const serveXp = Math.round(baseServeXp * stateRef.current.streakReward.xpMultiplier);
     const serveStreakXp = Math.max(0, serveXp - baseServeXp);
     setXp((prev) => prev + serveXp);
@@ -1629,7 +1679,7 @@ export default function App() {
         )
       );
     }
-  }, []);
+  }, [triggerActionToast]);
 
   // Unified 3D raycast & projected label click dispatcher
   const handle3DAction = useCallback(
@@ -1669,7 +1719,11 @@ export default function App() {
           if (st?.ready && st.targetDishId && currTray.length < currBonuses.trayCapacity) {
             setReadyTray((prev) => [
               ...prev,
-              { id: `plate_${uidCounterRef.current++}`, dishId: st.targetDishId! },
+              {
+                id: `plate_${uidCounterRef.current++}`,
+                dishId: st.targetDishId!,
+                perfectChef: Boolean(st.stirred),
+              },
             ]);
             setStations((prev) =>
               prev.map((s) =>
@@ -1681,6 +1735,7 @@ export default function App() {
                       cooking: false,
                       cookProgress: 0,
                       ready: false,
+                      stirred: false,
                     }
                   : s
               )
@@ -1692,14 +1747,17 @@ export default function App() {
               setFlameOn(true);
             }
             nepaliAudio.playSizzle();
+            if (!st.stirred) {
+              triggerActionToast('⭐ Chef Stir! +28% Speed & Bonus', 'amber');
+            }
             setStations((prev) =>
               prev.map((s) => {
                 if (s.slotIndex !== action.index || !s.cooking || s.ready) return s;
-                const boosted = s.cookProgress + 0.22;
+                const boosted = s.cookProgress + 0.28;
                 if (boosted >= 1) {
-                  return { ...s, cooking: false, cookProgress: 1, ready: true };
+                  return { ...s, cooking: false, cookProgress: 1, ready: true, stirred: true };
                 }
-                return { ...s, cookProgress: boosted };
+                return { ...s, cookProgress: boosted, stirred: true };
               })
             );
           } else {
@@ -1715,14 +1773,17 @@ export default function App() {
               setFlameOn(true);
             }
             nepaliAudio.playSizzle();
+            if (!st.stirred) {
+              triggerActionToast('⭐ Chef Stir! +28% Speed & Bonus', 'amber');
+            }
             setStations((prev) =>
               prev.map((s) => {
                 if (s.slotIndex !== action.index || !s.cooking || s.ready) return s;
-                const boosted = s.cookProgress + 0.22;
+                const boosted = s.cookProgress + 0.28;
                 if (boosted >= 1) {
-                  return { ...s, cooking: false, cookProgress: 1, ready: true };
+                  return { ...s, cooking: false, cookProgress: 1, ready: true, stirred: true };
                 }
-                return { ...s, cookProgress: boosted };
+                return { ...s, cookProgress: boosted, stirred: true };
               })
             );
           }
@@ -1739,6 +1800,7 @@ export default function App() {
                     cooking: false,
                     cookProgress: 0,
                     ready: false,
+                    stirred: false,
                   }
                 : s
             )
@@ -1747,6 +1809,11 @@ export default function App() {
           break;
         case 'ready_plate':
           handleQuickServePlate(action.plateId);
+          break;
+        case 'clear_plate':
+          setReadyTray((prev) => prev.filter((p) => p.id !== action.plateId));
+          nepaliAudio.playIngredientDrop();
+          triggerActionToast('🗑️ Plate cleared', 'amber');
           break;
         case 'tray_serve': {
           const matchingPlate = currTray.find((p) =>
@@ -1830,6 +1897,7 @@ export default function App() {
                   : c
               )
             );
+            triggerActionToast('🐾 Happy Pet! +2s Customer Patience', 'green');
           }
           break;
         }
@@ -1845,137 +1913,193 @@ export default function App() {
       musicEnabled,
       triggerRadioNews,
       turnRadioOff,
+      triggerActionToast,
     ]
   );
 
   // Complete Galla cash collection & send happy customer walking down the road!
+  const completeCashTransactionWithNotes = useCallback(
+    (target: ActiveCustomer3D, givenNotes: RupeeDenomination[]) => {
+      const changeDue = Math.max(0, target.paidTotal - target.billAmount);
+      const changeGiven = givenNotes.reduce((a, b) => a + b, 0);
+      if (changeDue > 0 && changeGiven !== changeDue) return;
+
+      const isChain = stateRef.current.comboTimeLeft > 0;
+      const nextCombo = isChain ? stateRef.current.comboCount + 1 : 1;
+      const nextComboBoost = getComboBoost(nextCombo, true);
+      setComboCount(nextCombo);
+      setComboTimeLeft(COMBO_WINDOW_SEC);
+      setBestComboToday((b) => Math.max(b, nextCombo));
+      if (nextCombo >= 2) {
+        setReputation((r) => Math.min(5, r + 1));
+      }
+
+      const patienceRatio = target.patienceLeft / target.maxPatience;
+      if (patienceRatio >= 0.5) {
+        setMissionFastServedCount((n) => n + 1);
+      }
+      const tipResult = calculateCustomerTip(
+        target.archetypeId,
+        target.billAmount,
+        target.orders,
+        patienceRatio,
+        bonuses.tipMultiplier * nextComboBoost.tipBonusMultiplier
+      );
+      const tip = tipResult.tip;
+      const baseEarned = target.billAmount + tip;
+      const activeStreak = stateRef.current.streakReward;
+      const streakRevenueBonus =
+        activeStreak.revenueMultiplier > 1
+          ? Math.max(1, Math.round(baseEarned * (activeStreak.revenueMultiplier - 1)))
+          : 0;
+      const netEarned = baseEarned + streakRevenueBonus;
+      const baseXp = Math.round((35 + tipResult.xpBonus) * nextComboBoost.xpMultiplier);
+      const gainedXp = Math.round(baseXp * activeStreak.xpMultiplier);
+      const streakXpBonus = Math.max(0, gainedXp - baseXp);
+
+      setMoney((m) => m + netEarned);
+      setDaySales((s) => s + netEarned);
+      setDayTips((t) => t + tip);
+      if (streakRevenueBonus > 0) {
+        setDayStreakBonusRs((s) => s + streakRevenueBonus);
+      }
+      if (streakXpBonus > 0) {
+        setDayStreakBonusXp((x) => x + streakXpBonus);
+      }
+      setCustomersServedToday((n) => n + 1);
+      setTotalServed((n) => n + 1);
+      setXp((prev) => prev + gainedXp);
+      setGallaCounts((prev) => {
+        const next = { ...prev };
+        for (const note of target.paidNotes) {
+          next[note] = (next[note] ?? 0) + 1;
+        }
+        for (const note of givenNotes) {
+          next[note] = Math.max(0, (next[note] ?? 0) - 1);
+        }
+        return next;
+      });
+      const popupId = Date.now();
+      setEarnPopup({
+        id: popupId,
+        amount: netEarned,
+        tip,
+        streakBonusRs: streakRevenueBonus,
+        streakDays: activeStreak.streakCount,
+        combo: nextCombo >= 2 ? nextCombo : 0,
+        xpMultiplier: nextComboBoost.xpMultiplier,
+        reason: tipResult.reasonNepali,
+      });
+      window.setTimeout(() => {
+        setEarnPopup((curr) => (curr?.id === popupId ? null : curr));
+      }, 2600);
+      if (nextCombo >= 3) {
+        nepaliAudio.playShopUpgrade();
+        triggerActionToast(`🔥 ${nextCombo}× Combo Fever! Faster Cook!`, 'green');
+      } else if (nextCombo === 2) {
+        nepaliAudio.playDishReady();
+      }
+
+      warnedCustomerIdsRef.current.delete(target.instanceId);
+      setCustomers((prev) =>
+        prev.map((c) =>
+          c.instanceId === target.instanceId
+            ? {
+                ...c,
+                phase: 'walking_out',
+                walkX:
+                  bonuses.maxCustomers === 1
+                    ? 0
+                    : bonuses.maxCustomers === 2
+                      ? c.slotIndex === 0
+                        ? -0.18
+                        : 0.18
+                      : bonuses.maxCustomers === 3
+                        ? c.slotIndex === 0
+                          ? -0.28
+                          : c.slotIndex === 1
+                            ? 0
+                            : 0.28
+                        : c.slotIndex === 0
+                          ? -0.33
+                          : c.slotIndex === 1
+                            ? -0.11
+                            : c.slotIndex === 2
+                              ? 0.11
+                              : 0.33,
+                approach: 1,
+              }
+            : c
+        )
+      );
+
+      setActivePayingCustomerId(null);
+      setChangeGivenNotes([]);
+      nepaliAudio.playCashRegister();
+      nepaliAudio.speakNepali(
+        target.name,
+        'धन्यवाद साहुजी! फेरि आउँछु!',
+        'Dhanyabad Sahuji! Feri aauchhu!'
+      );
+    },
+    [bonuses, triggerActionToast]
+  );
+
   const handleCompleteCashTransaction = useCallback(() => {
     const payingList = customers.filter((c) => c.phase === 'paying');
     const target =
       payingList.find((c) => c.instanceId === activePayingCustomerId) ?? payingList[0];
     if (!target) return;
+    completeCashTransactionWithNotes(target, changeGivenNotes);
+  }, [customers, activePayingCustomerId, changeGivenNotes, completeCashTransactionWithNotes]);
 
-    const changeDue = Math.max(0, target.paidTotal - target.billAmount);
-    const changeGiven = changeGivenNotes.reduce((a, b) => a + b, 0);
-    if (changeDue > 0 && changeGiven !== changeDue) return;
+  const computeAutoChangeNotes = useCallback(
+    (target: ActiveCustomer3D): RupeeDenomination[] => {
+      const changeDue = Math.max(0, target.paidTotal - target.billAmount);
+      if (changeDue === 0) return [];
+      const tempCounts = { ...gallaCounts };
+      const picked: RupeeDenomination[] = [];
+      let rem = changeDue;
 
-    const isChain = stateRef.current.comboTimeLeft > 0;
-    const nextCombo = isChain ? stateRef.current.comboCount + 1 : 1;
-    const nextComboBoost = getComboBoost(nextCombo, true);
-    setComboCount(nextCombo);
-    setComboTimeLeft(COMBO_WINDOW_SEC);
-    setBestComboToday((b) => Math.max(b, nextCombo));
-    if (nextCombo >= 2) {
-      setReputation((r) => Math.min(5, r + 1));
-    }
-
-    const patienceRatio = target.patienceLeft / target.maxPatience;
-    if (patienceRatio >= 0.5) {
-      setMissionFastServedCount((n) => n + 1);
-    }
-    const tipResult = calculateCustomerTip(
-      target.archetypeId,
-      target.billAmount,
-      target.orders,
-      patienceRatio,
-      bonuses.tipMultiplier * nextComboBoost.tipBonusMultiplier
-    );
-    const tip = tipResult.tip;
-    const baseEarned = target.billAmount + tip;
-    const activeStreak = stateRef.current.streakReward;
-    const streakRevenueBonus =
-      activeStreak.revenueMultiplier > 1
-        ? Math.max(1, Math.round(baseEarned * (activeStreak.revenueMultiplier - 1)))
-        : 0;
-    const netEarned = baseEarned + streakRevenueBonus;
-    const baseXp = Math.round((35 + tipResult.xpBonus) * nextComboBoost.xpMultiplier);
-    const gainedXp = Math.round(baseXp * activeStreak.xpMultiplier);
-    const streakXpBonus = Math.max(0, gainedXp - baseXp);
-
-    setMoney((m) => m + netEarned);
-    setDaySales((s) => s + netEarned);
-    setDayTips((t) => t + tip);
-    if (streakRevenueBonus > 0) {
-      setDayStreakBonusRs((s) => s + streakRevenueBonus);
-    }
-    if (streakXpBonus > 0) {
-      setDayStreakBonusXp((x) => x + streakXpBonus);
-    }
-    setCustomersServedToday((n) => n + 1);
-    setTotalServed((n) => n + 1);
-    setXp((prev) => prev + gainedXp);
-    setGallaCounts((prev) => {
-      const next = { ...prev };
-      for (const note of target.paidNotes) {
-        next[note] = (next[note] ?? 0) + 1;
+      for (const d of GALLA_DENOMINATIONS) {
+        while (rem >= d && (tempCounts[d] ?? 0) > 0) {
+          picked.push(d);
+          tempCounts[d] -= 1;
+          rem -= d;
+        }
       }
-      for (const note of changeGivenNotes) {
-        next[note] = Math.max(0, (next[note] ?? 0) - 1);
+
+      if (rem > 0) {
+        const topUp: Partial<Record<RupeeDenomination, number>> = {};
+        for (const d of GALLA_DENOMINATIONS) {
+          while (rem >= d) {
+            picked.push(d);
+            topUp[d] = (topUp[d] ?? 0) + 1;
+            rem -= d;
+          }
+        }
+        setGallaCounts((prev) => {
+          const next = { ...prev };
+          for (const [k, v] of Object.entries(topUp)) {
+            const denom = Number(k) as RupeeDenomination;
+            next[denom] = (next[denom] ?? 0) + (v ?? 0);
+          }
+          return next;
+        });
       }
-      return next;
-    });
-    const popupId = Date.now();
-    setEarnPopup({
-      id: popupId,
-      amount: netEarned,
-      tip,
-      streakBonusRs: streakRevenueBonus,
-      streakDays: activeStreak.streakCount,
-      combo: nextCombo >= 2 ? nextCombo : 0,
-      xpMultiplier: nextComboBoost.xpMultiplier,
-      reason: tipResult.reasonNepali,
-    });
-    window.setTimeout(() => {
-      setEarnPopup((curr) => (curr?.id === popupId ? null : curr));
-    }, 2600);
-    if (nextCombo >= 3) {
-      nepaliAudio.playShopUpgrade();
-    } else if (nextCombo === 2) {
-      nepaliAudio.playDishReady();
-    }
+      return picked;
+    },
+    [gallaCounts]
+  );
 
-    warnedCustomerIdsRef.current.delete(target.instanceId);
-    setCustomers((prev) =>
-      prev.map((c) =>
-        c.instanceId === target.instanceId
-          ? {
-              ...c,
-              phase: 'walking_out',
-              walkX:
-                bonuses.maxCustomers === 1
-                  ? 0
-                  : bonuses.maxCustomers === 2
-                    ? c.slotIndex === 0
-                      ? -0.18
-                      : 0.18
-                    : bonuses.maxCustomers === 3
-                      ? c.slotIndex === 0
-                        ? -0.28
-                        : c.slotIndex === 1
-                          ? 0
-                          : 0.28
-                      : c.slotIndex === 0
-                        ? -0.33
-                        : c.slotIndex === 1
-                          ? -0.11
-                          : c.slotIndex === 2
-                            ? 0.11
-                            : 0.33,
-              approach: 1,
-            }
-          : c
-      )
-    );
-
-    setActivePayingCustomerId(null);
-    setChangeGivenNotes([]);
-    nepaliAudio.playCashRegister();
-    nepaliAudio.speakNepali(
-      target.name,
-      'धन्यवाद साहुजी! फेरि आउँछु!',
-      'Dhanyabad Sahuji! Feri aauchhu!'
-    );
-  }, [customers, activePayingCustomerId, changeGivenNotes, bonuses]);
+  const handleQuickCollectCash = useCallback(() => {
+    const payingList = customers.filter((c) => c.phase === 'paying');
+    const target =
+      payingList.find((c) => c.instanceId === activePayingCustomerId) ?? payingList[0];
+    if (!target) return;
+    const picked = computeAutoChangeNotes(target);
+    completeCashTransactionWithNotes(target, picked);
+  }, [customers, activePayingCustomerId, computeAutoChangeNotes, completeCashTransactionWithNotes]);
 
   const handleAutoFillChange = useCallback(() => {
     const payingList = customers.filter((c) => c.phase === 'paying');
@@ -1983,52 +2107,10 @@ export default function App() {
       payingList.find((c) => c.instanceId === activePayingCustomerId) ?? payingList[0];
     if (!target) return;
 
-    const changeDue = Math.max(0, target.paidTotal - target.billAmount);
-    if (changeDue === 0) {
-      setChangeGivenNotes([]);
-      return;
-    }
-
-    const tempCounts = { ...gallaCounts };
-    const picked: RupeeDenomination[] = [];
-    let rem = changeDue;
-
-    for (const d of GALLA_DENOMINATIONS) {
-      while (rem >= d && (tempCounts[d] ?? 0) > 0) {
-        picked.push(d);
-        tempCounts[d] -= 1;
-        rem -= d;
-      }
-    }
-
-    // If Galla ran out of small notes, exchange/top-up small notes from neighbor shop
-    if (rem > 0) {
-      const topUp: Partial<Record<RupeeDenomination, number>> = {};
-      for (const d of GALLA_DENOMINATIONS) {
-        while (rem >= d) {
-          picked.push(d);
-          topUp[d] = (topUp[d] ?? 0) + 1;
-          rem -= d;
-        }
-      }
-      setGallaCounts((prev) => {
-        const next = { ...prev };
-        for (const [k, v] of Object.entries(topUp)) {
-          const denom = Number(k) as RupeeDenomination;
-          next[denom] = (next[denom] ?? 0) + (v ?? 0);
-        }
-        return next;
-      });
-      nepaliAudio.speakNepali(
-        'Kaji Dai',
-        'छिमेकी पसलबाट खुद्रा साटेर मिल्यो!',
-        'Chhimeki pasal bata khudra satera milyo!'
-      );
-    }
-
+    const picked = computeAutoChangeNotes(target);
     nepaliAudio.playIngredientDrop();
     setChangeGivenNotes(picked);
-  }, [customers, activePayingCustomerId, gallaCounts]);
+  }, [customers, activePayingCustomerId, computeAutoChangeNotes]);
 
   // Bazaar Purchases
   const handleBuyDish = useCallback(
@@ -2117,7 +2199,32 @@ export default function App() {
     startNewCareer();
   }, [resetSavedData, startNewCareer]);
 
-  // Keyboard shortcuts (F flame, B shop, M mute, Esc pause)
+  const handlePlayModeChange = useCallback((mode: PlayMode) => {
+    setPlayMode(mode);
+    stateRef.current.playMode = mode;
+  }, []);
+
+  const handleStreetCashEarned = useCallback(
+    (amount: number, reason: string) => {
+      if (amount <= 0) return;
+      setMoney((m) => m + amount);
+      setXp((prev) => prev + 15);
+      const popupId = Date.now() + Math.random();
+      setEarnPopup({
+        id: popupId,
+        amount,
+        tip: 0,
+        reason,
+      });
+      window.setTimeout(() => {
+        setEarnPopup((curr) => (curr?.id === popupId ? null : curr));
+      }, 2200);
+      triggerActionToast(`${reason} +Rs ${amount}`, 'gold');
+    },
+    [triggerActionToast]
+  );
+
+  // Keyboard shortcuts (F flame in shop, B shop, M mute, Esc pause)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (gameState === 'TITLE_MENU') return;
@@ -2130,7 +2237,7 @@ export default function App() {
       }
 
       if (e.key === 'f' || e.key === 'F') {
-        if (gameState === 'PLAYING' && !bazaarOpen) {
+        if (gameState === 'PLAYING' && !bazaarOpen && stateRef.current.playMode !== 'street') {
           setFlameOn((f) => {
             const next = !f;
             if (next) nepaliAudio.playSizzle();
@@ -2240,6 +2347,8 @@ export default function App() {
         gallaCounts={gallaCounts}
         changeGivenNotes={changeGivenNotes}
         showGuideArrow={settings.showGuideArrow}
+        feverActive={comboBoost.active}
+        actionToast={actionToast}
         onTick={handleTick}
         on3DAction={handle3DAction}
         onStartDishOnStation={handleStartDishOnStation}
@@ -2257,7 +2366,10 @@ export default function App() {
         }}
         onAutoFillChange={handleAutoFillChange}
         onCompleteCashTransaction={handleCompleteCashTransaction}
+        onQuickCollectCash={handleQuickCollectCash}
         onCloseGallaDrawer={() => setActivePayingCustomerId(null)}
+        onStreetCashEarned={handleStreetCashEarned}
+        onPlayModeChange={handlePlayModeChange}
       />
 
       {/* COMPACT ICON & NUMBER ONLY TOP HUD BAR */}
@@ -2406,7 +2518,7 @@ export default function App() {
       )}
 
       {/* BACK-TO-BACK COMBO COUNTER PILL (Icon + multiplier + bar only) */}
-      {comboTimeLeft > 0 && comboCount >= 1 && (
+      {playMode === 'shop' && comboTimeLeft > 0 && comboCount >= 1 && (
         <div className="pointer-events-none fixed top-11 right-2 lg:top-14 lg:right-3 z-20">
           <div
             className={`px-2.5 py-1 rounded-xl border shadow-lg transition-all ${
