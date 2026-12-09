@@ -176,12 +176,25 @@ export class NewariKhaja3DEngine {
 
   // Callbacks
   private onAction: (action: ClickAction) => void;
-  private onFrameUpdate: (dt: number, projected: Record<string, ProjectedPoint>) => void;
+  private onFrameUpdate: (dt: number, projected: Record<string, ProjectedPoint> | null) => void;
   private onTouchPreview?: (action: ClickAction | null) => void;
   private onStreetHudUpdate?: (snap: StreetHudSnapshot) => void;
   private onStreetCashEarned?: (amount: number, reason: string) => void;
+  private onLoadProgress?: (progress: number, label: string, ready: boolean) => void;
   private streetSandbox: StreetSandbox | null = null;
   private shopCustomerCoords: { x: number; z: number }[] = [];
+
+  // Async phased build, shader warmup & projection throttle state
+  private sceneBuilt = false;
+  private pendingSync: EngineSceneSync | null = null;
+  private pendingPlayMode: PlayMode | null = null;
+  private sunLightTarget = new THREE.Object3D();
+  private lastShadowFocusX = Number.NaN;
+  private lastShadowFocusZ = Number.NaN;
+  private lastShadowMode: PlayMode | null = null;
+  private projEmitAccum = 0.05;
+  private projectedCache: Record<string, ProjectedPoint> = {};
+  private lastProjKeysLen = -1;
 
   // Dynamic Scene Rigs
   private stoveRig!: StoveRig;
@@ -283,10 +296,11 @@ export class NewariKhaja3DEngine {
   constructor(
     container: HTMLElement,
     onAction: (action: ClickAction) => void,
-    onFrameUpdate: (dt: number, projected: Record<string, ProjectedPoint>) => void,
+    onFrameUpdate: (dt: number, projected: Record<string, ProjectedPoint> | null) => void,
     onTouchPreview?: (action: ClickAction | null) => void,
     onStreetHudUpdate?: (snap: StreetHudSnapshot) => void,
-    onStreetCashEarned?: (amount: number, reason: string) => void
+    onStreetCashEarned?: (amount: number, reason: string) => void,
+    onLoadProgress?: (progress: number, label: string, ready: boolean) => void
   ) {
     this.container = container;
     this.onAction = onAction;
@@ -294,6 +308,7 @@ export class NewariKhaja3DEngine {
     this.onTouchPreview = onTouchPreview;
     this.onStreetHudUpdate = onStreetHudUpdate;
     this.onStreetCashEarned = onStreetCashEarned;
+    this.onLoadProgress = onLoadProgress;
 
     // Software WebGL guard
     this.isSoftwareGl = (() => {
@@ -314,10 +329,10 @@ export class NewariKhaja3DEngine {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2)
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5)
     );
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.setSize(container.clientWidth, container.clientHeight);
     this.renderer.domElement.style.touchAction = 'none';
     this.maxAniso = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
@@ -326,7 +341,7 @@ export class NewariKhaja3DEngine {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0xd8cfc4);
-    this.scene.fog = new THREE.Fog(0xd8cfc4, 58, 265);
+    this.scene.fog = new THREE.Fog(0xd8cfc4, 92, 410);
 
     // Panoramic Kathmandu Sky & Himalayan Horizon Dome
     const skyTex = makeSkyDomeTexture();
@@ -337,7 +352,7 @@ export class NewariKhaja3DEngine {
       fog: false,
     });
     const skyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(240, 32, 18),
+      new THREE.SphereGeometry(385, 32, 18),
       this.skyDomeMat
     );
     skyDome.rotation.y = Math.PI / 2;
@@ -356,7 +371,7 @@ export class NewariKhaja3DEngine {
       54,
       Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
       0.1,
-      360
+      460
     );
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = !this.isSoftwareGl;
@@ -376,22 +391,163 @@ export class NewariKhaja3DEngine {
     this.controls.maxPolarAngle = Math.PI * 0.485;
 
     this.applyResponsiveCamera(container.clientWidth, container.clientHeight, true);
-
     this.setupLighting();
+    this.bindEvents();
+    void this.initSceneAsync();
+  }
+
+  private yieldFrame(): Promise<void> {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (!done) {
+          done = true;
+          resolve();
+        }
+      };
+      requestAnimationFrame(finish);
+      window.setTimeout(finish, 40);
+    });
+  }
+
+  private async initSceneAsync() {
+    this.onLoadProgress?.(14, 'काठमाडौँ आकाश र प्रकाश तयार हुँदैछ...', false);
+    await this.yieldFrame();
+    if (this.disposed) return;
+
     this.buildShopAndStreet();
-    this.distantLandscape = buildDistantNepalLandscape(this.maxAniso, this.isSoftwareGl);
-    this.scene.add(this.distantLandscape.group);
     this.buildWorkbenchProps();
     this.buildDecorGroups();
+    this.onLoadProgress?.(42, 'नेवारी खाजा घर र पसल बन्दैछ...', false);
+    await this.yieldFrame();
+    if (this.disposed) return;
+
+    this.distantLandscape = buildDistantNepalLandscape(this.maxAniso, this.isSoftwareGl);
+    this.scene.add(this.distantLandscape.group);
+    this.onLoadProgress?.(66, 'हिमाल, नदी र पहाडी बाटो बन्दैछ...', false);
+    await this.yieldFrame();
+    if (this.disposed) return;
+
     this.buildStreetTraffic();
     this.buildWeatherSystem();
+    this.onLoadProgress?.(84, 'सडक, पुल, जंगल र गाडीहरू लोड हुँदैछन्...', false);
+    await this.yieldFrame();
+    if (this.disposed) return;
 
-    if (!this.isSoftwareGl) {
-      this.renderer.compile(this.scene, this.camera);
+    this.sceneBuilt = true;
+    if (this.pendingSync) {
+      const pending = this.pendingSync;
+      this.pendingSync = null;
+      this.syncState(pending);
     }
 
-    this.bindEvents();
+    this.onLoadProgress?.(93, 'GPU शेडर र ग्राफिक्स स्मूथ हुँदैछ...', false);
+    await this.yieldFrame();
+    if (this.disposed) return;
+
+    await this.warmUpGraphics();
+    if (this.disposed) return;
+
+    if (this.pendingPlayMode) {
+      const mode = this.pendingPlayMode;
+      this.pendingPlayMode = null;
+      this.setPlayMode(mode);
+    }
+
+    this.onLoadProgress?.(100, 'तयार भयो!', true);
     this.startLoop();
+  }
+
+  private async warmUpGraphics() {
+    const prevDecorVis: Partial<Record<DecorId, boolean>> = {};
+    (Object.keys(this.decorGroups) as DecorId[]).forEach((id) => {
+      const g = this.decorGroups[id];
+      if (g) {
+        prevDecorVis[id] = g.visible;
+        g.visible = true;
+      }
+    });
+
+    this.rainMesh.visible = true;
+    this.rainMat.opacity = 0.25;
+    this.splashMesh.visible = true;
+    this.splashMat.opacity = 0.25;
+    if (this.farRainGroup && this.farRainMat) {
+      this.farRainGroup.visible = true;
+      this.farRainMat.opacity = 0.2;
+    }
+    this.steamPuffs.forEach((p) => {
+      p.visible = true;
+    });
+    this.streetSandbox?.setWarmupVisibility(true);
+
+    const asyncCompiler = (
+      this.renderer as unknown as {
+        compileAsync?: (scene: THREE.Scene, camera: THREE.Camera) => Promise<unknown>;
+      }
+    ).compileAsync;
+    if (!this.isSoftwareGl && typeof asyncCompiler === 'function') {
+      await asyncCompiler.call(this.renderer, this.scene, this.camera).catch(() => {});
+    } else {
+      this.renderer.compile(this.scene, this.camera);
+    }
+    if (this.disposed) return;
+
+    if (!this.isSoftwareGl) {
+      const savedPos = this.camera.position.clone();
+      const savedQuat = this.camera.quaternion.clone();
+
+      // Warm-render shop view, North Bagmati/Dandakanda hills & bridges, and South jungle bridge
+      this.renderer.render(this.scene, this.camera);
+
+      this.camera.position.set(0, 7.2, -16);
+      this.camera.lookAt(0, 2.2, -72);
+      this.camera.updateMatrixWorld();
+      this.renderer.render(this.scene, this.camera);
+
+      this.camera.position.set(4, 6.8, 30);
+      this.camera.lookAt(0, 1.5, 82);
+      this.camera.updateMatrixWorld();
+      this.renderer.render(this.scene, this.camera);
+
+      this.camera.position.set(118, 9.5, 18);
+      this.camera.lookAt(143, 1.5, 18);
+      this.camera.updateMatrixWorld();
+      this.renderer.render(this.scene, this.camera);
+
+      this.camera.position.copy(savedPos);
+      this.camera.quaternion.copy(savedQuat);
+      this.controls.update();
+      await this.yieldFrame();
+    }
+
+    this.rainMesh.visible = false;
+    this.rainMat.opacity = 0;
+    this.splashMesh.visible = false;
+    this.splashMat.opacity = 0;
+    if (this.farRainGroup && this.farRainMat) {
+      this.farRainGroup.visible = false;
+      this.farRainMat.opacity = 0;
+    }
+    this.steamPuffs.forEach((p) => {
+      p.visible = false;
+    });
+    this.streetSandbox?.setWarmupVisibility(false);
+
+    if (this.latestSync) {
+      this.lastDecorKey = '';
+      (Object.keys(this.decorGroups) as DecorId[]).forEach((id) => {
+        const g = this.decorGroups[id];
+        if (g) g.visible = this.latestSync!.ownedDecor.includes(id);
+      });
+    } else {
+      (Object.keys(this.decorGroups) as DecorId[]).forEach((id) => {
+        const g = this.decorGroups[id];
+        if (g) g.visible = Boolean(prevDecorVis[id]);
+      });
+    }
+
+    this.elapsed = 0;
   }
 
   private hasUserMovedCamera = false;
@@ -488,14 +644,20 @@ export class NewariKhaja3DEngine {
   }
 
   public setPlayMode(mode: PlayMode) {
-    if (!this.streetSandbox) return;
+    if (!this.sceneBuilt || !this.streetSandbox) {
+      this.pendingPlayMode = mode;
+      return;
+    }
     const actual = this.streetSandbox.setMode(mode);
     if (actual === 'street') {
       this.controls.enabled = false;
     } else {
       this.controls.enabled = !this.isCssRotatedPortrait();
       this.resetCamera();
+      this.projEmitAccum = 1;
+      this.lastProjKeysLen = -1;
     }
+    this.updateShadowFocus(actual === 'street');
   }
 
   public setStreetInput(moveX: number, moveY: number, sprint: boolean) {
@@ -518,17 +680,24 @@ export class NewariKhaja3DEngine {
     return this.streetSandbox ? this.streetSandbox.getSnapshot() : null;
   }
 
+  public resetStreetSandbox() {
+    this.streetSandbox?.resetForNewGame();
+  }
+
   private setupLighting() {
     // Cool sky / warm wood ground bounce fill
     this.hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x573b29, 0.85);
     this.scene.add(this.hemiLight);
 
-    // Warm Kathmandu afternoon sun key light with crisp soft shadows
+    // Warm Kathmandu afternoon sun key light with crisp shadows
     this.sunLight = new THREE.DirectionalLight(0xffedd5, 1.85);
     this.sunLight.position.set(4.5, 8.2, 3.8);
+    this.sunLightTarget.position.set(0, 0, 0);
+    this.scene.add(this.sunLightTarget);
+    this.sunLight.target = this.sunLightTarget;
     this.sunLight.castShadow = !this.isSoftwareGl;
     if (this.sunLight.castShadow) {
-      this.sunLight.shadow.mapSize.set(2048, 2048);
+      this.sunLight.shadow.mapSize.set(1024, 1024);
       this.sunLight.shadow.camera.left = -9.5;
       this.sunLight.shadow.camera.right = 9.5;
       this.sunLight.shadow.camera.top = 9.5;
@@ -548,6 +717,43 @@ export class NewariKhaja3DEngine {
     this.shopFillLight = new THREE.PointLight(0xffb454, 1.9, 6.5);
     this.shopFillLight.position.set(0, 2.32, 1.18);
     this.scene.add(this.shopFillLight);
+  }
+
+  private updateShadowFocus(inStreetMode: boolean) {
+    if (!this.sunLight.castShadow) return;
+    const mode: PlayMode = inStreetMode ? 'street' : 'shop';
+    let tx = 0;
+    let ty = 0;
+    let tz = 0;
+    if (inStreetMode && this.streetSandbox) {
+      const focus = this.streetSandbox.getFocusCoords();
+      tx = Math.round(focus.x / 2) * 2;
+      ty = Math.round(focus.y / 2) * 2;
+      tz = Math.round(focus.z / 2) * 2;
+    }
+    const modeChanged = mode !== this.lastShadowMode;
+    if (
+      !modeChanged &&
+      tx === this.lastShadowFocusX &&
+      tz === this.lastShadowFocusZ &&
+      Math.abs(ty - this.sunLightTarget.position.y) < 1.5
+    ) {
+      return;
+    }
+    this.lastShadowFocusX = tx;
+    this.lastShadowFocusZ = tz;
+    this.sunLightTarget.position.set(tx, ty, tz);
+    this.sunLight.position.set(tx + 4.5, ty + (inStreetMode ? 11.5 : 8.2), tz + 3.8);
+    if (modeChanged) {
+      this.lastShadowMode = mode;
+      const extent = inStreetMode ? 16 : 9.5;
+      this.sunLight.shadow.camera.left = -extent;
+      this.sunLight.shadow.camera.right = extent;
+      this.sunLight.shadow.camera.top = extent;
+      this.sunLight.shadow.camera.bottom = -extent;
+      this.sunLight.shadow.camera.far = inStreetMode ? 44 : 38;
+      this.sunLight.shadow.camera.updateProjectionMatrix();
+    }
   }
 
   private enableShadows(obj: THREE.Object3D) {
@@ -803,10 +1009,10 @@ export class NewariKhaja3DEngine {
     this.scene.add(nearSidewalk);
 
     const roadTex = makeRoadTexture(this.maxAniso);
-    roadTex.repeat.set(22, 1);
+    roadTex.repeat.set(14, 1);
     this.roadMat = new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.9, metalness: 0.08 });
     const road = new THREE.Mesh(
-      new THREE.PlaneGeometry(180, 7.2),
+      new THREE.PlaneGeometry(112, 7.2),
       this.roadMat
     );
     road.rotation.x = -Math.PI / 2;
@@ -816,7 +1022,7 @@ export class NewariKhaja3DEngine {
 
     const curbMat = new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.88 });
     [-1.48, -8.72].forEach((cz) => {
-      const curb = new THREE.Mesh(new THREE.BoxGeometry(180, 0.06, 0.18), curbMat);
+      const curb = new THREE.Mesh(new THREE.BoxGeometry(112, 0.06, 0.18), curbMat);
       curb.position.set(0, 0.0, cz);
       this.scene.add(curb);
     });
@@ -1366,6 +1572,12 @@ export class NewariKhaja3DEngine {
     this.scene.add(motorbike);
     this.trafficPool.push({ group: motorbike, x: 5.5, z: -7.55, speed: -2.75 });
 
+    const khajaCar = createVehicleMesh('car', this.maxAniso);
+    khajaCar.position.set(-28.5, 0, -3.45);
+    this.enableShadows(khajaCar);
+    this.scene.add(khajaCar);
+    this.trafficPool.push({ group: khajaCar, x: -28.5, z: -3.45, speed: 3.45 });
+
     // Background sidewalk pedestrians strolling past the opposite shops
     const walkerSpecs: {
       archetype: CustomerArchetypeId;
@@ -1433,6 +1645,10 @@ export class NewariKhaja3DEngine {
     this.latestSync = data;
     if (data.weather) {
       this.targetWeather = data.weather;
+    }
+    if (!this.sceneBuilt) {
+      this.pendingSync = data;
+      return;
     }
 
     if (this.radioDialMat) {
@@ -2041,9 +2257,13 @@ export class NewariKhaja3DEngine {
       if (this.disposed) return;
       const w = Math.max(1, this.container.clientWidth);
       const h = Math.max(1, this.container.clientHeight);
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      this.renderer.setPixelRatio(
+        this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5)
+      );
       this.applyResponsiveCamera(w, h, !this.hasUserMovedCamera);
       this.renderer.setSize(w, h, true);
+      this.projEmitAccum = 1;
+      this.lastProjKeysLen = -1;
     };
 
     const handleControlStart = () => {
@@ -2073,7 +2293,9 @@ export class NewariKhaja3DEngine {
     };
 
     const handleContextRestored = () => {
-      this.startLoop();
+      if (this.sceneBuilt && !this.disposed) {
+        this.startLoop();
+      }
     };
 
     canvas.addEventListener('pointerdown', handlePointerDown);
@@ -2347,105 +2569,115 @@ export class NewariKhaja3DEngine {
           Math.cos(this.elapsed * 1.15 + item.phase * 1.3) * item.amp * 0.65 * windBoost;
       }
 
+      this.updateShadowFocus(inStreetMode);
       this.renderer.render(this.scene, this.camera);
 
-      // Project 3D anchors to screen coordinates for crisp DOM labels & speech bubbles
-      const w = this.container.clientWidth;
-      const h = this.container.clientHeight;
-      const projected: Record<string, ProjectedPoint> = {};
+      // In Street mode, skip all shop DOM anchor projections completely so React does zero projection churn
+      if (inStreetMode) {
+        this.projEmitAccum = 0.05;
+        this.onFrameUpdate(dt, null);
+      } else {
+        this.projEmitAccum += dt;
+        if (this.projEmitAccum >= 0.04) {
+          this.projEmitAccum = 0;
+          const w = this.container.clientWidth;
+          const h = this.container.clientHeight;
+          let projDirty = false;
+          let count = 0;
 
-      const isProjectedVisible = () =>
-        _vec3.z >= -1 &&
-        _vec3.z < 1 &&
-        Math.abs(_vec3.x) <= 1.25 &&
-        Math.abs(_vec3.y) <= 1.25;
+          const isProjectedVisible = () =>
+            _vec3.z >= -1 &&
+            _vec3.z < 1 &&
+            Math.abs(_vec3.x) <= 1.25 &&
+            Math.abs(_vec3.y) <= 1.25;
 
-      for (const [id, obj] of this.labelAnchors.entries()) {
-        obj.getWorldPosition(_vec3);
-        _vec3.project(this.camera);
-        projected[id] = {
-          id,
-          x: ((_vec3.x + 1) / 2) * w,
-          y: (-(_vec3.y - 1) / 2) * h,
-          visible: isProjectedVisible(),
-        };
+          const recordAnchor = (id: string, px: number, py: number, vis: boolean) => {
+            count += 1;
+            const prev = this.projectedCache[id];
+            if (
+              !prev ||
+              prev.visible !== vis ||
+              (vis && (Math.abs(prev.x - px) >= 0.75 || Math.abs(prev.y - py) >= 0.75))
+            ) {
+              projDirty = true;
+              this.projectedCache[id] = { id, x: px, y: py, visible: vis };
+            }
+          };
+
+          for (const [id, obj] of this.labelAnchors.entries()) {
+            obj.getWorldPosition(_vec3);
+            _vec3.project(this.camera);
+            recordAnchor(id, ((_vec3.x + 1) / 2) * w, (-(_vec3.y - 1) / 2) * h, isProjectedVisible());
+          }
+
+          for (const [custId, entry] of this.customerRigs.entries()) {
+            entry.rig.anchor.getWorldPosition(_vec3);
+            _vec3.project(this.camera);
+            recordAnchor(
+              `cust_${custId}`,
+              ((_vec3.x + 1) / 2) * w,
+              (-(_vec3.y - 1) / 2) * h,
+              isProjectedVisible()
+            );
+
+            entry.counterAnchor.getWorldPosition(_vec3);
+            _vec3.project(this.camera);
+            recordAnchor(
+              `cust_counter_${custId}`,
+              ((_vec3.x + 1) / 2) * w,
+              (-(_vec3.y - 1) / 2) * h,
+              isProjectedVisible()
+            );
+
+            entry.cashAnchor.getWorldPosition(_vec3);
+            _vec3.project(this.camera);
+            recordAnchor(
+              `cust_cash_${custId}`,
+              ((_vec3.x + 1) / 2) * w,
+              (-(_vec3.y - 1) / 2) * h,
+              isProjectedVisible()
+            );
+          }
+
+          if (this.dogRig) {
+            this.dogRig.anchor.getWorldPosition(_vec3);
+            _vec3.project(this.camera);
+            recordAnchor(
+              'dog_bark',
+              ((_vec3.x + 1) / 2) * w,
+              (-(_vec3.y - 1) / 2) * h,
+              this.dogState.barkTimer > 0 && isProjectedVisible()
+            );
+          }
+
+          if (this.strayAnimals) {
+            this.strayAnimals.dogAnchor.getWorldPosition(_vec3);
+            _vec3.project(this.camera);
+            const dogVis = Boolean(this.lastStrayUpdate?.dogBubbleActive) && isProjectedVisible();
+            const dogX = ((_vec3.x + 1) / 2) * w;
+            const dogY = (-(_vec3.y - 1) / 2) * h;
+            recordAnchor('stray_dog_paw', dogX, dogY, dogVis && this.lastStrayUpdate?.dogBubbleKind === 'paw');
+            recordAnchor('stray_dog_heart', dogX, dogY, dogVis && this.lastStrayUpdate?.dogBubbleKind === 'heart');
+
+            this.strayAnimals.catAnchor.getWorldPosition(_vec3);
+            _vec3.project(this.camera);
+            const catVis = Boolean(this.lastStrayUpdate?.catBubbleActive) && isProjectedVisible();
+            const catX = ((_vec3.x + 1) / 2) * w;
+            const catY = (-(_vec3.y - 1) / 2) * h;
+            recordAnchor('stray_cat_cat', catX, catY, catVis && this.lastStrayUpdate?.catBubbleKind === 'cat');
+            recordAnchor('stray_cat_heart', catX, catY, catVis && this.lastStrayUpdate?.catBubbleKind === 'heart');
+          }
+
+          if (count !== this.lastProjKeysLen) {
+            this.lastProjKeysLen = count;
+            projDirty = true;
+          }
+
+          this.onFrameUpdate(dt, projDirty ? { ...this.projectedCache } : null);
+        } else {
+          this.onFrameUpdate(dt, null);
+        }
       }
-
-      for (const [custId, entry] of this.customerRigs.entries()) {
-        entry.rig.anchor.getWorldPosition(_vec3);
-        _vec3.project(this.camera);
-        projected[`cust_${custId}`] = {
-          id: `cust_${custId}`,
-          x: ((_vec3.x + 1) / 2) * w,
-          y: (-(_vec3.y - 1) / 2) * h,
-          visible: isProjectedVisible(),
-        };
-
-        entry.counterAnchor.getWorldPosition(_vec3);
-        _vec3.project(this.camera);
-        projected[`cust_counter_${custId}`] = {
-          id: `cust_counter_${custId}`,
-          x: ((_vec3.x + 1) / 2) * w,
-          y: (-(_vec3.y - 1) / 2) * h,
-          visible: isProjectedVisible(),
-        };
-
-        entry.cashAnchor.getWorldPosition(_vec3);
-        _vec3.project(this.camera);
-        projected[`cust_cash_${custId}`] = {
-          id: `cust_cash_${custId}`,
-          x: ((_vec3.x + 1) / 2) * w,
-          y: (-(_vec3.y - 1) / 2) * h,
-          visible: isProjectedVisible(),
-        };
-      }
-
-      if (this.dogRig) {
-        this.dogRig.anchor.getWorldPosition(_vec3);
-        _vec3.project(this.camera);
-        projected['dog_bark'] = {
-          id: 'dog_bark',
-          x: ((_vec3.x + 1) / 2) * w,
-          y: (-(_vec3.y - 1) / 2) * h,
-          visible: this.dogState.barkTimer > 0 && isProjectedVisible(),
-        };
-      }
-
-      if (this.strayAnimals) {
-        this.strayAnimals.dogAnchor.getWorldPosition(_vec3);
-        _vec3.project(this.camera);
-        const dogVis = Boolean(this.lastStrayUpdate?.dogBubbleActive) && isProjectedVisible();
-        projected['stray_dog_paw'] = {
-          id: 'stray_dog_paw',
-          x: ((_vec3.x + 1) / 2) * w,
-          y: (-(_vec3.y - 1) / 2) * h,
-          visible: dogVis && this.lastStrayUpdate?.dogBubbleKind === 'paw',
-        };
-        projected['stray_dog_heart'] = {
-          id: 'stray_dog_heart',
-          x: ((_vec3.x + 1) / 2) * w,
-          y: (-(_vec3.y - 1) / 2) * h,
-          visible: dogVis && this.lastStrayUpdate?.dogBubbleKind === 'heart',
-        };
-
-        this.strayAnimals.catAnchor.getWorldPosition(_vec3);
-        _vec3.project(this.camera);
-        const catVis = Boolean(this.lastStrayUpdate?.catBubbleActive) && isProjectedVisible();
-        projected['stray_cat_cat'] = {
-          id: 'stray_cat_cat',
-          x: ((_vec3.x + 1) / 2) * w,
-          y: (-(_vec3.y - 1) / 2) * h,
-          visible: catVis && this.lastStrayUpdate?.catBubbleKind === 'cat',
-        };
-        projected['stray_cat_heart'] = {
-          id: 'stray_cat_heart',
-          x: ((_vec3.x + 1) / 2) * w,
-          y: (-(_vec3.y - 1) / 2) * h,
-          visible: catVis && this.lastStrayUpdate?.catBubbleKind === 'heart',
-        };
-      }
-
-      this.onFrameUpdate(dt, projected);
 
       if (this.isSoftwareGl) {
         this.afterDraw(tick);

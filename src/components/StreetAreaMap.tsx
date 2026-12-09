@@ -1,9 +1,14 @@
 import { Compass, Map as MapIcon, Maximize2, X } from 'lucide-react';
 import {
+  AREA_BRIDGES,
   AREA_BUILDINGS,
   AREA_LANDMARKS,
   AREA_ROADS,
   STREET_WORLD_BOUNDS,
+  getGodawariStreamCenterX,
+  getGodawariStreamHalfWidth,
+  getRiverCenterZ,
+  getRiverHalfWidth,
 } from '../three/streetAreaConfig';
 import type { StreetHudSnapshot, VehicleKind } from '../three/streetSandbox';
 
@@ -17,57 +22,139 @@ const VEHICLE_COLOR: Record<VehicleKind, string> = {
   motorbike: '#38bdf8',
   scooter: '#f59e0b',
   safa_tempo: '#2dd4bf',
+  car: '#f43f5e',
   sajha_bus: '#22c55e',
+  plane: '#e0f2fe',
 };
+
+function buildBagmatiSvgPath(): string {
+  const topPts: string[] = [];
+  const botPts: string[] = [];
+  for (let x = -90; x <= 162; x += 6) {
+    const cz = getRiverCenterZ(x);
+    const hw = getRiverHalfWidth(x);
+    topPts.push(`${x.toFixed(1)} ${(cz - hw).toFixed(2)}`);
+    botPts.unshift(`${x.toFixed(1)} ${(cz + hw).toFixed(2)}`);
+  }
+  return `M ${topPts[0]} L ${topPts.slice(1).join(' L ')} L ${botPts.join(' L ')} Z`;
+}
+
+function buildGodawariStreamSvgPath(): string {
+  const leftPts: string[] = [];
+  const rightPts: string[] = [];
+  for (let z = 45; z <= 68; z += 2) {
+    const cx = getGodawariStreamCenterX(z);
+    const hw = getGodawariStreamHalfWidth(z);
+    leftPts.push(`${(cx - hw).toFixed(2)} ${z.toFixed(1)}`);
+    rightPts.unshift(`${(cx + hw).toFixed(2)} ${z.toFixed(1)}`);
+  }
+  return `M ${leftPts[0]} L ${leftPts.slice(1).join(' L ')} L ${rightPts.join(' L ')} Z`;
+}
+
+const BAGMATI_RIVER_PATH = buildBagmatiSvgPath();
+const GODAWARI_STREAM_PATH = buildGodawariStreamSvgPath();
 
 function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean) {
   const { heroX, heroZ, heroRotY, vehicles, npcs } = hud.radar;
   const heroDeg = 180 - (heroRotY * 180) / Math.PI;
+  const worldW = STREET_WORLD_BOUNDS.maxX - STREET_WORLD_BOUNDS.minX;
+  const worldH = STREET_WORLD_BOUNDS.maxZ - STREET_WORLD_BOUNDS.minZ;
 
   return (
     <>
-      {/* Valley District Base */}
-      <rect x={-70} y={-40} width={140} height={100} fill="#141923" />
+      {/* Outer Valley Backdrop */}
+      <rect x={-110} y={-70} width={295} height={160} fill="#0e141f" />
 
-      {/* Urban District Playable Boundary */}
+      {/* Expanded Valley Playable Boundary */}
       <rect
         x={STREET_WORLD_BOUNDS.minX}
         y={STREET_WORLD_BOUNDS.minZ}
-        width={STREET_WORLD_BOUNDS.maxX - STREET_WORLD_BOUNDS.minX}
-        height={STREET_WORLD_BOUNDS.maxZ - STREET_WORLD_BOUNDS.minZ}
+        width={worldW}
+        height={worldH}
         fill="#1b2230"
         stroke="#334155"
-        strokeWidth={0.45}
+        strokeWidth={0.55}
       />
 
-      {/* Bagmati River North Corridor */}
+      {/* Dandakanda North Hills & Ridge Terraces */}
+      <rect x={-90} y={-52} width={252} height={31} fill="#18232c" />
       <path
-        d="M -68 -18.5 Q -32 -21.5 0 -18.2 T 68 -18.5 L 68 -14.8 Q 34 -17.5 0 -14.8 T -68 -15.0 Z"
+        d="M -88 -34 Q -42 -40 0 -35 T 156 -34"
+        fill="none"
+        stroke="#334155"
+        strokeWidth={0.45}
+        strokeDasharray="2.5 2.0"
+      />
+      <path
+        d="M -88 -47 Q -40 -51 0 -47 T 156 -47"
+        fill="none"
+        stroke="#475569"
+        strokeWidth={0.4}
+        strokeDasharray="2.2 1.8"
+      />
+
+      {/* Outer Jungle Belts (West Nagarjun, East Gokarna, South Phulchoki) */}
+      <rect x={-90} y={-52} width={35} height={120} fill="#12271e" fillOpacity={0.92} />
+      <rect x={55} y={-52} width={37} height={120} fill="#12271e" fillOpacity={0.92} />
+      <rect x={-90} y={44} width={252} height={24} fill="#12271e" fillOpacity={0.92} />
+
+      {/* Tribhuvan International Airport Plateau, Apron, Runway 02/20 & Buildings */}
+      <rect x={92} y={-11.5} width={70} height={59.5} fill="#1e293b" stroke="#334155" strokeWidth={0.4} />
+      <rect x={112} y={-9.5} width={26} height={55} fill="#475569" />
+      <rect x={135} y={-7.1} width={7.5} height={6.2} fill="#475569" />
+      <rect x={135} y={36.9} width={7.5} height={6.2} fill="#475569" />
+      <rect x={139} y={-10} width={12} height={56} fill="#0f172a" stroke="#94a3b8" strokeWidth={0.35} />
+      <line
+        x1={145}
+        y1={-7.5}
+        x2={145}
+        y2={43.5}
+        stroke="#f8fafc"
+        strokeWidth={0.45}
+        strokeDasharray="2.4 1.8"
+      />
+      <rect x={102.9} y={3.2} width={8.2} height={21.6} rx={0.4} fill="#0284c7" stroke="#e2e8f0" strokeWidth={0.3} />
+      <circle cx={109} cy={-3.8} r={2.1} fill="#10b981" stroke="#f8fafc" strokeWidth={0.35} />
+      <rect x={108} y={31.2} width={11} height={10.6} rx={0.4} fill="#64748b" stroke="#cbd5e1" strokeWidth={0.3} />
+      <circle cx={123.5} cy={31} r={2.8} fill="none" stroke="#facc15" strokeWidth={0.45} />
+
+      {/* Flowing Rivers (North Bagmati + South Godawari Forest Khola) */}
+      <path
+        d={BAGMATI_RIVER_PATH}
         fill="#0c4a6e"
         stroke="#38bdf8"
-        strokeWidth={0.25}
+        strokeWidth={0.32}
       />
-      <rect x={-2.2} y={-20.5} width={4.6} height={6.2} fill="#78350f" stroke="#d97706" strokeWidth={0.25} />
+      <path
+        d={GODAWARI_STREAM_PATH}
+        fill="#0c4a6e"
+        stroke="#38bdf8"
+        strokeWidth={0.3}
+      />
 
-      {/* City Roads & Centerlines */}
-      {AREA_ROADS.map((r) =>
-        r.axis === 'x' ? (
+      {/* Roads: City Streets, Hill Ridge Highway & Jungle Gravel Trails */}
+      {AREA_ROADS.map((r) => {
+        const roadFill =
+          r.surface === 'jungle' ? '#4a3a2b' : r.surface === 'hill' ? '#3f4b5e' : '#334155';
+        const dashColor =
+          r.surface === 'jungle' ? '#d97706' : r.surface === 'hill' ? '#cbd5e1' : '#eab308';
+        return r.axis === 'x' ? (
           <g key={r.id}>
             <rect
               x={r.start}
               y={r.centerCoord - r.width / 2}
               width={r.end - r.start}
               height={r.width}
-              fill="#334155"
+              fill={roadFill}
             />
             <line
               x1={r.start}
               y1={r.centerCoord}
               x2={r.end}
               y2={r.centerCoord}
-              stroke="#eab308"
-              strokeWidth={0.28}
-              strokeDasharray="1.8 1.5"
+              stroke={dashColor}
+              strokeWidth={0.32}
+              strokeDasharray="2.0 1.6"
             />
           </g>
         ) : (
@@ -77,25 +164,47 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
               y={r.start}
               width={r.width}
               height={r.end - r.start}
-              fill="#334155"
+              fill={roadFill}
             />
             <line
               x1={r.centerCoord}
               y1={r.start}
               x2={r.centerCoord}
               y2={r.end}
-              stroke="#eab308"
-              strokeWidth={0.26}
-              strokeDasharray="1.6 1.4"
+              stroke={dashColor}
+              strokeWidth={0.3}
+              strokeDasharray="1.8 1.5"
             />
           </g>
-        )
-      )}
+        );
+      })}
+
+      {/* Bridges (Swayambhu Pul, Boudha Pul, Stone Footbridge, Godawari Timber Pul) */}
+      {AREA_BRIDGES.map((b) => {
+        const w = b.axis === 'z' ? b.width : b.length;
+        const h = b.axis === 'z' ? b.length : b.width;
+        const deckFill = b.style === 'concrete' ? '#64748b' : '#78350f';
+        const railStroke = b.style === 'concrete' ? '#e2e8f0' : '#f59e0b';
+        return (
+          <g key={b.id}>
+            <rect
+              x={b.centerX - w / 2}
+              y={b.centerZ - h / 2}
+              width={w}
+              height={h}
+              rx={0.35}
+              fill={deckFill}
+              stroke={railStroke}
+              strokeWidth={0.42}
+            />
+          </g>
+        );
+      })}
 
       {/* Khaja Ghar & Flanking Heritage Shops */}
-      <rect x={-2.8} y={0.35} width={5.6} height={2.35} rx={0.3} fill="#d97706" stroke="#fef08a" strokeWidth={0.3} />
-      <rect x={-15.0} y={0.4} width={9.4} height={2.8} rx={0.2} fill="#7c2d12" stroke="#b45309" strokeWidth={0.2} />
-      <rect x={5.6} y={0.4} width={9.4} height={2.8} rx={0.2} fill="#7c2d12" stroke="#b45309" strokeWidth={0.2} />
+      <rect x={-2.8} y={0.35} width={5.6} height={2.35} rx={0.3} fill="#d97706" stroke="#fef08a" strokeWidth={0.32} />
+      <rect x={-15.0} y={0.4} width={9.4} height={2.8} rx={0.2} fill="#7c2d12" stroke="#b45309" strokeWidth={0.22} />
+      <rect x={5.6} y={0.4} width={9.4} height={2.8} rx={0.2} fill="#7c2d12" stroke="#b45309" strokeWidth={0.22} />
 
       {/* North Opposite Shops */}
       {[-8.9, -3.9, 4.1, 9.1].map((bx) => (
@@ -108,11 +217,11 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
           rx={0.2}
           fill="#64331d"
           stroke="#9a3412"
-          strokeWidth={0.18}
+          strokeWidth={0.2}
         />
       ))}
 
-      {/* 17 District Buildings */}
+      {/* District Buildings */}
       {AREA_BUILDINGS.map((b) => (
         <g key={b.id}>
           <rect
@@ -120,23 +229,23 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
             y={b.z - b.d / 2}
             width={b.w}
             height={b.d}
-            rx={0.25}
+            rx={0.28}
             fill={b.brickHex}
             stroke="#cbd5e1"
             strokeOpacity={0.35}
-            strokeWidth={0.2}
+            strokeWidth={0.22}
           />
           {detailedLabels && (
             <text
               x={b.x}
-              y={b.z + (b.z > 20 ? 3.5 : b.z < -8 ? -2.2 : 0.6)}
+              y={b.z + (b.z > 20 ? 3.8 : b.z < -8 ? -2.4 : 0.7)}
               textAnchor="middle"
               fill="#f8fafc"
-              fontSize={1.85}
+              fontSize={2.15}
               fontWeight={700}
               paintOrder="stroke"
               stroke="#090d16"
-              strokeWidth={0.45}
+              strokeWidth={0.5}
             >
               {b.name}
             </text>
@@ -150,15 +259,15 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
           r.axis === 'x' ? (
             <text
               key={`lbl_${r.id}`}
-              x={-11}
-              y={r.centerCoord + 0.65}
+              x={r.id === 'dandakanda_ridge' ? -24 : r.id === 'phulchoki_jungle' ? -26 : -11}
+              y={r.centerCoord + 0.75}
               textAnchor="middle"
-              fill="#fde047"
-              fontSize={1.75}
+              fill={r.surface === 'jungle' ? '#86efac' : r.surface === 'hill' ? '#e2e8f0' : '#fde047'}
+              fontSize={2.2}
               fontWeight={800}
               paintOrder="stroke"
               stroke="#0f172a"
-              strokeWidth={0.5}
+              strokeWidth={0.6}
             >
               {r.name}
             </text>
@@ -166,15 +275,17 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
             <text
               key={`lbl_${r.id}`}
               x={r.centerCoord}
-              y={8}
+              y={r.id === 'nagarjun_jungle' || r.id === 'gokarna_jungle' ? -6 : 9}
               textAnchor="middle"
-              fill="#93c5fd"
-              fontSize={1.65}
+              fill={r.surface === 'jungle' ? '#86efac' : '#93c5fd'}
+              fontSize={2.15}
               fontWeight={800}
-              transform={`rotate(-90 ${r.centerCoord} 8)`}
+              transform={`rotate(-90 ${r.centerCoord} ${
+                r.id === 'nagarjun_jungle' || r.id === 'gokarna_jungle' ? -6 : 9
+              })`}
               paintOrder="stroke"
               stroke="#0f172a"
-              strokeWidth={0.5}
+              strokeWidth={0.6}
             >
               {r.name}
             </text>
@@ -184,26 +295,34 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
       {/* Landmarks */}
       {AREA_LANDMARKS.map((lm) => (
         <g key={lm.id}>
-          <circle cx={lm.x} cy={lm.z} r={detailedLabels ? 1.6 : 1.5} fill={lm.color} fillOpacity={0.28} stroke={lm.color} strokeWidth={0.35} />
+          <circle
+            cx={lm.x}
+            cy={lm.z}
+            r={detailedLabels ? 2.15 : 1.6}
+            fill={lm.color}
+            fillOpacity={0.3}
+            stroke={lm.color}
+            strokeWidth={0.42}
+          />
           <text
             x={lm.x}
-            y={lm.z + 0.7}
+            y={lm.z + 0.85}
             textAnchor="middle"
-            fontSize={detailedLabels ? 2.4 : 2.7}
+            fontSize={detailedLabels ? 2.9 : 2.7}
           >
             {lm.icon}
           </text>
           {detailedLabels && (
             <text
               x={lm.x}
-              y={lm.z - 2.1}
+              y={lm.z - 2.6}
               textAnchor="middle"
               fill={lm.color}
-              fontSize={1.95}
+              fontSize={2.4}
               fontWeight={800}
               paintOrder="stroke"
               stroke="#090d16"
-              strokeWidth={0.45}
+              strokeWidth={0.55}
             >
               {lm.label}
             </text>
@@ -217,35 +336,56 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
           key={`npc_${idx}`}
           cx={n.x}
           cy={n.z}
-          r={n.angry ? 0.95 : 0.62}
+          r={n.angry ? 1.05 : 0.72}
           fill={n.angry ? '#f43f5e' : '#fcd34d'}
           stroke="#090d16"
-          strokeWidth={0.25}
+          strokeWidth={0.28}
         />
       ))}
 
       {/* Vehicles */}
       {vehicles.map((v, idx) => (
         <g key={`veh_${idx}`}>
-          {v.kind === 'sajha_bus' ? (
+          {v.kind === 'plane' ? (
+            <g transform={`translate(${v.x} ${v.z})`}>
+              <polygon
+                points="0,-2.5 0.55,-0.45 2.75,0.4 2.75,1.1 0.55,0.8 0.45,2.05 1.2,2.6 1.2,3.0 0,2.7 -1.2,3.0 -1.2,2.6 -0.45,2.05 -0.55,0.8 -2.75,1.1 -2.75,0.4 -0.55,-0.45"
+                fill={VEHICLE_COLOR.plane}
+                stroke={v.isPlayer ? '#38bdf8' : '#0f172a'}
+                strokeWidth={0.35}
+                strokeLinejoin="round"
+              />
+            </g>
+          ) : v.kind === 'sajha_bus' ? (
             <rect
-              x={v.x - 1.35}
-              y={v.z - 0.75}
-              width={2.7}
-              height={1.5}
+              x={v.x - 1.5}
+              y={v.z - 0.85}
+              width={3.0}
+              height={1.7}
               rx={0.35}
               fill={VEHICLE_COLOR[v.kind]}
               stroke={v.isPlayer ? '#ffffff' : '#090d16'}
-              strokeWidth={0.35}
+              strokeWidth={0.4}
+            />
+          ) : v.kind === 'car' ? (
+            <rect
+              x={v.x - 1.15}
+              y={v.z - 0.65}
+              width={2.3}
+              height={1.3}
+              rx={0.4}
+              fill={VEHICLE_COLOR[v.kind]}
+              stroke={v.isPlayer ? '#ffffff' : '#090d16'}
+              strokeWidth={0.38}
             />
           ) : (
             <circle
               cx={v.x}
               cy={v.z}
-              r={v.kind === 'safa_tempo' ? 0.95 : 0.78}
+              r={v.kind === 'safa_tempo' ? 1.05 : 0.86}
               fill={VEHICLE_COLOR[v.kind]}
               stroke={v.isPlayer ? '#ffffff' : '#090d16'}
-              strokeWidth={0.3}
+              strokeWidth={0.34}
             />
           )}
         </g>
@@ -253,12 +393,12 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
 
       {/* Hero Position & Heading Chevron */}
       <g transform={`translate(${heroX} ${heroZ}) rotate(${heroDeg})`}>
-        <circle r={2.3} fill="#ec4899" fillOpacity={0.24} />
+        <circle r={2.6} fill="#ec4899" fillOpacity={0.26} />
         <polygon
-          points="0,-2.0 -1.35,1.45 0,0.65 1.35,1.45"
+          points="0,-2.35 -1.55,1.65 0,0.75 1.55,1.65"
           fill="#f472b6"
           stroke="#ffffff"
-          strokeWidth={0.42}
+          strokeWidth={0.46}
           strokeLinejoin="round"
         />
       </g>
@@ -268,33 +408,32 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
 
 export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
   const { heroX, heroZ } = hud.radar;
-  const radarSize = 54;
+  const radarSize = 58;
   const viewBoxMinX = heroX - radarSize / 2;
   const viewBoxMinZ = heroZ - radarSize / 2;
 
   return (
     <>
-      {/* TOP-LEFT VICE CITY RADAR MINIMAP */}
-      <div className="pointer-events-auto fixed top-12 sm:top-14 left-2 sm:left-3 z-20 flex flex-col items-start gap-1">
+      {/* TOP-LEFT VICE CITY RADAR MINIMAP (Compact on mobile, standard on desktop) */}
+      <div className="pointer-events-auto fixed top-10 sm:top-14 left-[max(0.45rem,env(safe-area-inset-left))] sm:left-3 z-20 flex flex-col items-start gap-1">
         <button
           type="button"
           onClick={onToggleOpen}
-          title="Open Full Kathmandu Area Map (M)"
+          title="Open Full Kathmandu Valley Area Map"
           aria-label="Open area map"
-          className="group relative rounded-xl bg-[#090d16]/95 border-2 border-cyan-400/80 shadow-[0_0_20px_rgba(34,211,238,0.28)] overflow-hidden cursor-pointer flex flex-col"
+          className="group relative rounded-lg sm:rounded-xl bg-[#090d16]/95 border border-cyan-400/80 sm:border-2 shadow-[0_0_16px_rgba(34,211,238,0.26)] overflow-hidden cursor-pointer flex flex-col min-w-[44px] min-h-[44px]"
         >
-          <div className="w-full px-2 py-0.5 bg-[#0f172a] border-b border-cyan-500/40 flex items-center justify-between gap-2 text-[10px] font-extrabold text-cyan-200">
-            <span className="flex items-center gap-1 truncate max-w-[95px] sm:max-w-[118px]">
-              <Compass className="w-3 h-3 text-pink-400 shrink-0" />
+          <div className="w-full px-1.5 py-0.5 sm:px-2 bg-[#0f172a] border-b border-cyan-500/40 flex items-center justify-between gap-1 sm:gap-2 text-[8px] sm:text-[10px] font-extrabold text-cyan-200">
+            <span className="flex items-center gap-0.5 sm:gap-1 truncate max-w-[46px] sm:max-w-[116px]">
+              <Compass className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-pink-400 shrink-0" />
               <span className="truncate">{hud.streetName}</span>
             </span>
-            <span className="px-1 rounded bg-cyan-500/20 text-cyan-200 border border-cyan-400/40 flex items-center gap-0.5 text-[9px] shrink-0">
-              <Maximize2 className="w-2.5 h-2.5" />
-              <span>M</span>
+            <span className="p-0.5 sm:px-1 rounded bg-cyan-500/20 text-cyan-200 border border-cyan-400/40 flex items-center shrink-0">
+              <Maximize2 className="w-2 h-2 sm:w-2.5 sm:h-2.5" />
             </span>
           </div>
 
-          <div className="relative w-[124px] h-[112px] sm:w-[148px] sm:h-[130px]">
+          <div className="relative w-[72px] h-[60px] sm:w-[144px] sm:h-[124px]">
             <svg
               viewBox={`${viewBoxMinX} ${viewBoxMinZ} ${radarSize} ${radarSize}`}
               className="w-full h-full block"
@@ -302,21 +441,21 @@ export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
             >
               {renderWorldSvgContents(hud, false)}
             </svg>
-            <div className="pointer-events-none absolute top-1 left-1/2 -translate-x-1/2 px-1 rounded bg-[#090d16]/80 text-[8px] font-extrabold text-cyan-300 leading-tight">
+            <div className="pointer-events-none absolute top-0.5 left-1/2 -translate-x-1/2 px-0.5 sm:px-1 rounded bg-[#090d16]/80 text-[7px] sm:text-[8px] font-extrabold text-cyan-300 leading-tight">
               N
             </div>
           </div>
         </button>
       </div>
 
-      {/* EXPANDABLE FULL KATHMANDU DISTRICT MAP MODAL */}
+      {/* EXPANDABLE FULL KATHMANDU VALLEY MAP MODAL (Hills, Jungle & Bridges) */}
       {open && (
         <div
           className="pointer-events-auto fixed inset-0 z-40 bg-[#050811]/88 flex items-center justify-center p-2 sm:p-4"
           onClick={onToggleOpen}
         >
           <div
-            className="w-full max-w-4xl rounded-2xl bg-[#0b1120] border-2 border-cyan-400/80 shadow-[0_0_40px_rgba(34,211,238,0.25)] overflow-hidden flex flex-col max-h-[92dvh]"
+            className="w-full max-w-5xl rounded-2xl bg-[#0b1120] border-2 border-cyan-400/80 shadow-[0_0_40px_rgba(34,211,238,0.25)] overflow-hidden flex flex-col max-h-[92dvh]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-4 py-2.5 bg-[#0f172a] border-b border-cyan-500/40 flex items-center justify-between gap-3">
@@ -324,7 +463,7 @@ export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
                 <MapIcon className="w-4 h-4 text-pink-400 shrink-0" />
                 <div>
                   <h2 className="text-sm sm:text-base font-extrabold leading-tight">
-                    Kathmandu District Map · काठमाडौँ टोल नक्सा
+                    Kathmandu Valley Map · शहर, डाँडाकाँडा, जंगल र पुल नक्सा
                   </h2>
                   <p className="text-[11px] text-cyan-300/85 font-semibold">
                     Current Location: <span className="text-amber-300">{hud.streetName}</span>
@@ -339,13 +478,13 @@ export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
                 className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-100 border border-cyan-500/40 text-xs font-extrabold flex items-center gap-1 cursor-pointer"
               >
                 <X className="w-4 h-4" />
-                <span>Close (M)</span>
+                <span>Close</span>
               </button>
             </div>
 
-            <div className="relative flex-1 min-h-[260px] bg-[#141923] p-2 sm:p-3 overflow-hidden flex items-center justify-center">
+            <div className="relative flex-1 min-h-[260px] bg-[#0e141f] p-2 sm:p-3 overflow-hidden flex items-center justify-center">
               <svg
-                viewBox="-60 -32 120 80"
+                viewBox="-92 -55 256 128"
                 className="w-full h-full max-h-[68dvh] rounded-xl border border-slate-700"
               >
                 {renderWorldSvgContents(hud, true)}
@@ -357,6 +496,14 @@ export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
                 <span className="flex items-center gap-1">
                   <span className="inline-block w-2.5 h-2.5 rounded-full bg-pink-400 border border-white" />
                   Hero (You)
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="inline-block w-3 h-2 rounded-sm bg-sky-100 border border-sky-400" />
+                  Plane
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="inline-block w-3 h-2 rounded-sm bg-rose-500" />
+                  Car
                 </span>
                 <span className="flex items-center gap-1">
                   <span className="inline-block w-2.5 h-2.5 rounded-full bg-sky-400" />
@@ -375,12 +522,12 @@ export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
                   Sajha Bus
                 </span>
                 <span className="flex items-center gap-1">
-                  <span className="inline-block w-2 h-2 rounded-full bg-rose-500" />
+                  <span className="inline-block w-2 h-2 rounded-full bg-rose-400" />
                   Angry Local
                 </span>
               </div>
               <span className="text-cyan-300/90 text-[10px]">
-                🏪 Khaja Ghar · 🌉 Bagmati · 🛕 Mandir · ☸️ Patan Chowk · 🚌 Depot
+                🏪 Khaja Ghar · 🛫 Tribhuvan Airport · 🌉 Bridges · ⛰️ Hills · 🌲 Jungle
               </span>
             </div>
           </div>

@@ -1,9 +1,11 @@
 export const STREET_WORLD_BOUNDS = {
-  minX: -53.5,
-  maxX: 53.5,
-  minZ: -10.2,
-  maxZ: 44.5,
+  minX: -90.0,
+  maxX: 162.0,
+  minZ: -52.0,
+  maxZ: 68.0,
 } as const;
+
+export type RoadSurfaceType = 'city' | 'hill' | 'jungle' | 'bridge';
 
 export interface AreaRoadSegment {
   id: string;
@@ -14,6 +16,20 @@ export interface AreaRoadSegment {
   start: number;
   end: number;
   width: number;
+  surface?: RoadSurfaceType;
+}
+
+export interface AreaBridgeSpec {
+  id: string;
+  name: string;
+  axis: 'x' | 'z';
+  centerX: number;
+  centerZ: number;
+  length: number;
+  width: number;
+  archHeight: number;
+  baseY: number;
+  style: 'concrete' | 'timber' | 'footbridge';
 }
 
 export interface AreaBuildingSpec {
@@ -41,44 +57,155 @@ export interface AreaLandmark {
   color: string;
 }
 
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, v));
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = clamp01((x - edge0) / (edge1 - edge0));
+  return t * t * (3 - 2 * t);
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+// ============================================================================
+// SHARED RIVERS (BAGMATI NORTH RIVER & GODAWARI FOREST STREAM)
+// ============================================================================
+export function getRiverCenterZ(x: number): number {
+  return -18.4 + Math.sin(x * 0.082) * 2.25 + Math.cos(x * 0.038) * 1.05;
+}
+
+export function getRiverHalfWidth(x: number): number {
+  return 3.35 + Math.sin(x * 0.13 + 0.5) * 0.62;
+}
+
+export function getGodawariStreamCenterX(z: number): number {
+  return Math.sin((z - 52) * 0.14) * 2.8;
+}
+
+export function getGodawariStreamHalfWidth(z: number): number {
+  return 3.1 + Math.cos(z * 0.18) * 0.45;
+}
+
+// ============================================================================
+// DRIVABLE BRIDGES (PUL HARU)
+// ============================================================================
+export const AREA_BRIDGES: AreaBridgeSpec[] = [
+  {
+    id: 'swayambhu_pul',
+    name: 'Swayambhu Bagmati Pul',
+    axis: 'z',
+    centerX: -46.0,
+    centerZ: -17.6,
+    length: 12.6,
+    width: 6.8,
+    archHeight: 0.72,
+    baseY: 0.18,
+    style: 'concrete',
+  },
+  {
+    id: 'boudha_pul',
+    name: 'Boudha Bagmati Pul',
+    axis: 'z',
+    centerX: 46.0,
+    centerZ: -18.4,
+    length: 12.6,
+    width: 6.8,
+    archHeight: 0.72,
+    baseY: 0.18,
+    style: 'concrete',
+  },
+  {
+    id: 'bagmati_footbridge',
+    name: 'Heritage Stone Footbridge',
+    axis: 'z',
+    centerX: 0.1,
+    centerZ: getRiverCenterZ(0.1),
+    length: 8.7,
+    width: 2.3,
+    archHeight: 0.68,
+    baseY: 0.28,
+    style: 'footbridge',
+  },
+  {
+    id: 'godawari_jungle_pul',
+    name: 'Godawari Jungle Pul',
+    axis: 'x',
+    centerX: 0.0,
+    centerZ: 58.0,
+    length: 14.4,
+    width: 6.4,
+    archHeight: 0.68,
+    baseY: 1.55,
+    style: 'timber',
+  },
+];
+
 export const AREA_ROADS: AreaRoadSegment[] = [
-  // East-West Avenues
+  // East-West City Avenues (extended into outer Jungle / Hill approaches & Tribhuvan Airport)
   {
     id: 'khaja_marg',
     name: 'Newari Khaja Marg',
     axis: 'x',
     centerCoord: -5.1,
-    start: -56,
-    end: 56,
+    start: -81.0,
+    end: 100.0,
     width: 7.2,
+    surface: 'city',
   },
   {
     id: 'patan_link',
     name: 'Patan Durbar Road',
     axis: 'x',
     centerCoord: 18.0,
-    start: -54,
-    end: 54,
+    start: -81.0,
+    end: 100.0,
     width: 6.8,
+    surface: 'city',
   },
   {
     id: 'ring_road',
     name: 'Lalitpur Ring Road',
     axis: 'x',
     centerCoord: 38.0,
-    start: -54,
-    end: 54,
+    start: -81.0,
+    end: 100.0,
     width: 6.8,
+    surface: 'city',
   },
-  // North-South Cross Streets
+  // North Dandakanda Mountain Ridge Road & South Phulchoki Jungle Road
+  {
+    id: 'dandakanda_ridge',
+    name: 'Dandakanda Hill Road',
+    axis: 'x',
+    centerCoord: -44.0,
+    start: -81.0,
+    end: 81.0,
+    width: 6.6,
+    surface: 'hill',
+  },
+  {
+    id: 'phulchoki_jungle',
+    name: 'Phulchoki Jungle Trail',
+    axis: 'x',
+    centerCoord: 58.0,
+    start: -81.0,
+    end: 81.0,
+    width: 6.4,
+    surface: 'jungle',
+  },
+  // North-South City Cross Streets (extended north over bridges & south into jungle)
   {
     id: 'swayambhu_marg',
-    name: 'Swoyambhu Marg',
+    name: 'Swoyambhu Hill Link',
     axis: 'z',
     centerCoord: -46.0,
-    start: -8.7,
-    end: 41.4,
+    start: -46.5,
+    end: 61.0,
     width: 6.8,
+    surface: 'city',
   },
   {
     id: 'basantapur_cross',
@@ -88,6 +215,7 @@ export const AREA_ROADS: AreaRoadSegment[] = [
     start: -8.7,
     end: 41.4,
     width: 6.8,
+    surface: 'city',
   },
   {
     id: 'boudha_cross',
@@ -97,15 +225,49 @@ export const AREA_ROADS: AreaRoadSegment[] = [
     start: -8.7,
     end: 41.4,
     width: 6.8,
+    surface: 'city',
   },
   {
     id: 'bhaktapur_marg',
-    name: 'Bhaktapur Marg',
+    name: 'Bhaktapur Hill Link',
     axis: 'z',
     centerCoord: 46.0,
+    start: -46.5,
+    end: 61.0,
+    width: 6.8,
+    surface: 'city',
+  },
+  // Outer West (Nagarjun) & East (Gokarna) Forest Loop Roads
+  {
+    id: 'nagarjun_jungle',
+    name: 'Nagarjun Jungle Bato',
+    axis: 'z',
+    centerCoord: -78.0,
+    start: -46.5,
+    end: 61.0,
+    width: 6.4,
+    surface: 'jungle',
+  },
+  {
+    id: 'gokarna_jungle',
+    name: 'Gokarna Jungle Bato',
+    axis: 'z',
+    centerCoord: 78.0,
+    start: -46.5,
+    end: 61.0,
+    width: 6.4,
+    surface: 'jungle',
+  },
+  // Tribhuvan International Airport Departure Boulevard & Tarmac Link
+  {
+    id: 'airport_boulevard',
+    name: 'Tribhuvan Airport Road',
+    axis: 'z',
+    centerCoord: 99.0,
     start: -8.7,
     end: 41.4,
-    width: 6.8,
+    width: 7.4,
+    surface: 'city',
   },
 ];
 
@@ -361,14 +523,144 @@ export const AREA_BUILDINGS: AreaBuildingSpec[] = [
 
 export const AREA_LANDMARKS: AreaLandmark[] = [
   { id: 'shop', label: 'Khaja Ghar', icon: '🏪', x: 0, z: 0.9, color: '#f59e0b' },
-  { id: 'river', label: 'Bagmati Bridge', icon: '🌉', x: 0.1, z: -17.5, color: '#38bdf8' },
+  { id: 'west_pul', label: 'Swayambhu Pul', icon: '🌉', x: -46.0, z: -17.6, color: '#38bdf8' },
+  { id: 'east_pul', label: 'Boudha Pul', icon: '🌉', x: 46.0, z: -18.4, color: '#38bdf8' },
+  { id: 'dandakanda', label: 'Dandakanda View', icon: '⛰️', x: 0, z: -44.0, color: '#a855f7' },
   { id: 'temple', label: 'Pagoda Mandir', icon: '🛕', x: -0.7, z: -26.0, color: '#f97316' },
+  { id: 'nagarjun', label: 'Nagarjun Jungle', icon: '🌲', x: -78.0, z: 12.0, color: '#16a34a' },
+  { id: 'gokarna', label: 'Gokarna Forest', icon: '🌲', x: 78.0, z: 12.0, color: '#16a34a' },
+  { id: 'godawari_pul', label: 'Godawari Pul', icon: '🪵', x: 0, z: 58.0, color: '#eab308' },
   { id: 'patan_chowk', label: 'Patan Chowk', icon: '☸️', x: 0, z: 30.8, color: '#eab308' },
-  { id: 'swayambhu_park', label: 'Chautari Park', icon: '🌳', x: -34.0, z: 30.6, color: '#22c55e' },
   { id: 'depot', label: 'Sajha Depot', icon: '🚌', x: 34.0, z: 30.2, color: '#34d399' },
+  { id: 'airport', label: 'Tribhuvan Airport', icon: '🛫', x: 108.0, z: 14.0, color: '#38bdf8' },
+  { id: 'runway', label: 'Runway 02/20', icon: '🛬', x: 143.0, z: 18.0, color: '#e2e8f0' },
 ];
 
+export function isPointInsideBridge(x: number, z: number): AreaBridgeSpec | null {
+  for (const b of AREA_BRIDGES) {
+    if (b.axis === 'z') {
+      if (Math.abs(x - b.centerX) <= b.width * 0.5 && Math.abs(z - b.centerZ) <= b.length * 0.5) {
+        return b;
+      }
+    } else {
+      if (Math.abs(z - b.centerZ) <= b.width * 0.5 && Math.abs(x - b.centerX) <= b.length * 0.5) {
+        return b;
+      }
+    }
+  }
+  return null;
+}
+
+export function getBridgeSurfaceHeight(b: AreaBridgeSpec, x: number, z: number): number {
+  const t =
+    b.axis === 'z'
+      ? clamp01((z - (b.centerZ - b.length * 0.5)) / b.length)
+      : clamp01((x - (b.centerX - b.length * 0.5)) / b.length);
+  return b.baseY + Math.sin(t * Math.PI) * b.archHeight;
+}
+
+/**
+ * Continuous base elevation for outer Dandakanda Hills & Jungle Terrain
+ * (returns 0 inside central urban flat Kathmandu block so Khaja Ghar stays untouched).
+ */
+export function getOuterHillTerrainHeight(x: number, z: number): number {
+  // North Dandakanda Ridge climb beyond Bagmati river (z < -22)
+  const northRamp = smoothstep(-22.0, -47.0, z);
+  const centerDome = 1 - smoothstep(10.0, 74.0, Math.abs(x));
+  const northRidge = northRamp * (2.6 + centerDome * 1.9 + Math.cos(x * 0.08) * 0.35);
+
+  // West Nagarjun forested hill swell (x < -55)
+  const westRamp = smoothstep(-54.5, -80.0, x);
+  const westRidge = westRamp * (1.75 + Math.sin(z * 0.075 + 0.4) * 0.55);
+
+  // East Gokarna forested hill swell (x > 55)
+  const eastRamp = smoothstep(54.5, 80.0, x);
+  const eastRidge = eastRamp * (1.6 + Math.cos(z * 0.08 - 0.3) * 0.5);
+
+  // South Phulchoki rolling jungle ridge (z > 44)
+  const southRamp = smoothstep(44.5, 62.0, z);
+  const southRidge = southRamp * (1.65 + Math.sin(x * 0.07) * 0.45);
+
+  let h = Math.max(northRidge, westRidge, eastRidge, southRidge);
+  // Subtle blend along outer corners so connecting intersections meet naturally
+  if (westRamp > 0 && northRamp > 0) {
+    h = lerp(h, 3.15, Math.min(westRamp, northRamp) * 0.45);
+  }
+  if (eastRamp > 0 && northRamp > 0) {
+    h = lerp(h, 2.95, Math.min(eastRamp, northRamp) * 0.45);
+  }
+
+  // Smooth ramp down toward Bagmati river banks & bridge approaches
+  const rCenter = getRiverCenterZ(x);
+  const distRiver = Math.abs(z - rCenter);
+  const bankFade = smoothstep(getRiverHalfWidth(x) + 1.2, getRiverHalfWidth(x) + 8.5, distRiver);
+  h *= bankFade;
+
+  // Smoothly flatten East Gokarna ridge back to y = 0 across Tribhuvan Airport Plateau (x >= 91)
+  const airportFlatMask =
+    smoothstep(82.5, 92.5, x) *
+    (1 - smoothstep(160.0, 174.0, x)) *
+    smoothstep(-16.0, -7.5, z) *
+    (1 - smoothstep(46.0, 56.0, z));
+  h = lerp(h, 0, airportFlatMask);
+
+  // Keep central flat Kathmandu district at y = 0
+  const outX = smoothstep(53.0, 61.5, Math.abs(x));
+  const outFront = smoothstep(43.5, 50.5, z);
+  const outBack = smoothstep(-13.4, -19.5, z);
+  const cityEscape = Math.max(outX, outFront, outBack);
+  return h * cityEscape;
+}
+
+/**
+ * Exact drivable road surface height at any (x, z) coordinate across city, bridges, hills, and jungle trails.
+ */
+export function getDrivableSurfaceHeight(x: number, z: number): number {
+  const bridge = isPointInsideBridge(x, z);
+  if (bridge) {
+    return getBridgeSurfaceHeight(bridge, x, z);
+  }
+
+  // East Tribhuvan Airport Apron, Boulevard & Runway Plateau (flat sea-level basin)
+  if (x >= 92.5 && x <= 162.0 && z >= -11.5 && z <= 48.0) {
+    if (x >= 111.0 && x <= 156.0 && z >= -10.5 && z <= 46.5) return 0.0;
+    if (isPointOnAsphaltRoad(x, z)) return -0.02;
+    return 0.0;
+  }
+
+  if (Math.abs(x) <= 53.5 && z >= -10.5 && z <= 44.5) {
+    if (isPointOnAsphaltRoad(x, z)) return -0.02;
+    if (z <= -8.72) return 0.11;
+    return 0.0;
+  }
+
+  return getOuterHillTerrainHeight(x, z);
+}
+
+/**
+ * Returns true if (x, z) lies inside flowing Bagmati River or Godawari Forest Khola
+ * and is NOT supported by a bridge deck.
+ */
+export function isWaterHazard(x: number, z: number): boolean {
+  if (isPointInsideBridge(x, z)) return false;
+
+  // North Bagmati River channel
+  const rCenter = getRiverCenterZ(x);
+  const rHalf = getRiverHalfWidth(x);
+  if (Math.abs(z - rCenter) < rHalf + 0.15) return true;
+
+  // South Godawari Forest Khola ravine channel (south of Ring Road: z > 46)
+  if (z >= 46.5 && z <= 74.0) {
+    const gCenter = getGodawariStreamCenterX(z);
+    const gHalf = getGodawariStreamHalfWidth(z);
+    if (Math.abs(x - gCenter) < gHalf + 0.25) return true;
+  }
+
+  return false;
+}
+
 export function isPointOnAsphaltRoad(x: number, z: number): boolean {
+  if (isPointInsideBridge(x, z)) return true;
   for (const r of AREA_ROADS) {
     const hw = r.width / 2;
     if (r.axis === 'x') {
@@ -381,6 +673,8 @@ export function isPointOnAsphaltRoad(x: number, z: number): boolean {
 }
 
 export function getStreetNameAt(x: number, z: number): string {
+  const bridge = isPointInsideBridge(x, z);
+  if (bridge) return bridge.name;
   for (const r of AREA_ROADS) {
     const hw = r.width / 2 + 2.2;
     if (r.axis === 'x') {
@@ -389,6 +683,16 @@ export function getStreetNameAt(x: number, z: number): string {
       if (z >= r.start && z <= r.end && Math.abs(x - r.centerCoord) <= hw) return r.name;
     }
   }
+  if (x >= 134.5 && x <= 154.0 && z >= -12.0 && z <= 48.0) {
+    return 'Airport Runway 02/20';
+  }
+  if (x >= 95.0 && x <= 134.5 && z >= -12.0 && z <= 48.0) {
+    return 'Tribhuvan Airport Apron';
+  }
+  if (z < -23) return 'Dandakanda Hills';
+  if (x < -55) return 'Nagarjun Jungle';
+  if (x > 55) return 'Gokarna Forest';
+  if (z > 45) return 'Phulchoki Forest';
   if (Math.abs(x) < 4.5 && z > -2 && z < 3.5) return 'Newari Khaja Ghar';
   return 'Kathmandu Tole';
 }

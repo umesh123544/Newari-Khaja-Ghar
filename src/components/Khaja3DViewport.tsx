@@ -134,6 +134,7 @@ interface Khaja3DViewportProps {
   showGuideArrow?: boolean;
   feverActive?: boolean;
   actionToast?: ActionToast3D | null;
+  resetSignal?: number;
   onTick: (dt: number) => void;
   on3DAction: (action: ClickAction) => void;
   onStartDishOnStation: (dishId: DishId) => void;
@@ -146,12 +147,18 @@ interface Khaja3DViewportProps {
   onCloseGallaDrawer: () => void;
   onStreetCashEarned?: (amount: number, reason: string) => void;
   onPlayModeChange?: (mode: PlayMode) => void;
+  onStreetGameOverChange?: (isGameOver: boolean) => void;
+  onStreetRestartGame?: () => void;
+  onStreetExitToMenu?: () => void;
+  onSceneReadyChange?: (ready: boolean) => void;
 }
 
 const DEFAULT_STREET_HUD: StreetHudSnapshot = {
   mode: 'shop',
   hp: 100,
   maxHp: 100,
+  isGameOver: false,
+  heroHurtAt: 0,
   wantedStars: 0,
   isDriving: false,
   drivingVehicle: null,
@@ -159,6 +166,7 @@ const DEFAULT_STREET_HUD: StreetHudSnapshot = {
   canEnterShop: false,
   comboHits: 0,
   speedKmh: 0,
+  altitudeM: 0,
   eventText: null,
   eventId: 0,
   streetName: 'Newari Khaja Ghar',
@@ -194,6 +202,7 @@ export function Khaja3DViewport({
   showGuideArrow = true,
   feverActive = false,
   actionToast = null,
+  resetSignal = 0,
   onTick,
   on3DAction,
   onStartDishOnStation,
@@ -206,18 +215,41 @@ export function Khaja3DViewport({
   onCloseGallaDrawer,
   onStreetCashEarned,
   onPlayModeChange,
+  onStreetGameOverChange,
+  onStreetRestartGame,
+  onStreetExitToMenu,
+  onSceneReadyChange,
 }: Khaja3DViewportProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mountRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<NewariKhaja3DEngine | null>(null);
   const [projected, setProjected] = useState<Record<string, ProjectedPoint>>({});
+  const [loadState, setLoadState] = useState<{
+    progress: number;
+    label: string;
+    ready: boolean;
+    dismissed: boolean;
+  }>({
+    progress: 6,
+    label: '3D ग्राफिक्स सुरु हुँदैछ...',
+    ready: false,
+    dismissed: false,
+  });
   const [streetHud, setStreetHud] = useState<StreetHudSnapshot>(DEFAULT_STREET_HUD);
   const [streetMapOpen, setStreetMapOpen] = useState(false);
+  const [bloodFlash, setBloodFlash] = useState(false);
   const [joyKnob, setJoyKnob] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [brakeHeldUi, setBrakeHeldUi] = useState(false);
+  const [isTouchOrMobile, setIsTouchOrMobile] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true;
+    return window.matchMedia('(max-width: 767px), (hover: none), (pointer: coarse)').matches;
+  });
   const joyActiveRef = useRef<number | null>(null);
   const joyCenterRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const keysDownRef = useRef(new Set<string>());
   const joyVecRef = useRef({ x: 0, y: 0 });
+  const brakeHeldRef = useRef(false);
+  const brakePointerRef = useRef<number | null>(null);
 
   const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>(() => ({
     width: typeof window !== 'undefined' ? window.innerWidth : 1280,
@@ -231,12 +263,18 @@ export function Khaja3DViewport({
   const onActionRef = useRef(on3DAction);
   const onStreetCashRef = useRef(onStreetCashEarned);
   const onPlayModeRef = useRef(onPlayModeChange);
+  const onStreetGameOverRef = useRef(onStreetGameOverChange);
+  const onSceneReadyRef = useRef(onSceneReadyChange);
   const lastStreetModeRef = useRef<PlayMode>('shop');
+  const lastGameOverRef = useRef(false);
+  const lastHurtAtRef = useRef(0);
   const stationsRef = useRef(stations);
   onTickRef.current = onTick;
   onActionRef.current = on3DAction;
   onStreetCashRef.current = onStreetCashEarned;
   onPlayModeRef.current = onPlayModeChange;
+  onStreetGameOverRef.current = onStreetGameOverChange;
+  onSceneReadyRef.current = onSceneReadyChange;
   stationsRef.current = stations;
 
   useEffect(() => {
@@ -252,6 +290,19 @@ export function Khaja3DViewport({
     const ro = new ResizeObserver(updateSize);
     ro.observe(el);
     return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(max-width: 767px), (hover: none), (pointer: coarse)');
+    const sync = () => setIsTouchOrMobile(mq.matches);
+    sync();
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', sync);
+      return () => mq.removeEventListener('change', sync);
+    }
+    mq.addListener(sync);
+    return () => mq.removeListener(sync);
   }, []);
 
   const showDishPreview = useCallback((dishId: DishId, fromHover = false) => {
@@ -293,7 +344,9 @@ export function Khaja3DViewport({
       },
       (dt, proj) => {
         onTickRef.current(dt);
-        setProjected(proj);
+        if (proj) {
+          setProjected(proj);
+        }
       },
       undefined,
       (snap) => {
@@ -302,9 +355,24 @@ export function Khaja3DViewport({
           lastStreetModeRef.current = snap.mode;
           onPlayModeRef.current?.(snap.mode);
         }
+        if (lastGameOverRef.current !== snap.isGameOver) {
+          lastGameOverRef.current = snap.isGameOver;
+          onStreetGameOverRef.current?.(snap.isGameOver);
+        }
       },
       (amount, reason) => {
         onStreetCashRef.current?.(amount, reason);
+      },
+      (progress, label, ready) => {
+        setLoadState((prev) => ({
+          progress,
+          label,
+          ready,
+          dismissed: prev.dismissed,
+        }));
+        if (ready) {
+          onSceneReadyRef.current?.(true);
+        }
       }
     );
     engineRef.current = engine;
@@ -313,44 +381,100 @@ export function Khaja3DViewport({
       if (previewTimerRef.current !== null) {
         window.clearTimeout(previewTimerRef.current);
       }
+      onSceneReadyRef.current?.(false);
       engine.dispose();
       engineRef.current = null;
     };
   }, []);
 
+  useEffect(() => {
+    if (!loadState.ready || loadState.dismissed) return;
+    const timer = window.setTimeout(() => {
+      setLoadState((prev) => (prev.ready ? { ...prev, dismissed: true } : prev));
+    }, 260);
+    return () => window.clearTimeout(timer);
+  }, [loadState.ready, loadState.dismissed]);
+
+  useEffect(() => {
+    if (!resetSignal) return;
+    keysDownRef.current.clear();
+    joyActiveRef.current = null;
+    joyVecRef.current = { x: 0, y: 0 };
+    brakePointerRef.current = null;
+    brakeHeldRef.current = false;
+    setJoyKnob({ x: 0, y: 0 });
+    setBrakeHeldUi(false);
+    setStreetMapOpen(false);
+    setBloodFlash(false);
+    lastHurtAtRef.current = 0;
+    lastStreetModeRef.current = 'shop';
+    lastGameOverRef.current = false;
+    engineRef.current?.resetStreetSandbox();
+    const snap = engineRef.current?.getStreetSnapshot();
+    if (snap) setStreetHud(snap);
+  }, [resetSignal]);
+
+  useEffect(() => {
+    if (!streetHud.heroHurtAt || streetHud.heroHurtAt === lastHurtAtRef.current) return;
+    lastHurtAtRef.current = streetHud.heroHurtAt;
+    setBloodFlash(true);
+    const timer = window.setTimeout(() => setBloodFlash(false), 320);
+    return () => window.clearTimeout(timer);
+  }, [streetHud.heroHurtAt]);
+
   const pushCombinedStreetInput = useCallback(() => {
     const engine = engineRef.current;
     if (!engine) return;
+    const isDriving = Boolean(engine.getStreetSnapshot()?.isDriving);
     const keys = keysDownRef.current;
     let kx = 0;
     let ky = 0;
     if (keys.has('KeyA') || keys.has('ArrowLeft')) kx -= 1;
     if (keys.has('KeyD') || keys.has('ArrowRight')) kx += 1;
     if (keys.has('KeyW') || keys.has('ArrowUp')) ky += 1;
-    if (keys.has('KeyS') || keys.has('ArrowDown')) ky -= 1;
+    if (keys.has('KeyS') || keys.has('ArrowDown') || (isDriving && keys.has('Space'))) ky -= 1;
     const mx = Math.max(-1, Math.min(1, kx + joyVecRef.current.x));
-    const my = Math.max(-1, Math.min(1, ky + joyVecRef.current.y));
+    let my = Math.max(-1, Math.min(1, ky + joyVecRef.current.y));
+    if (isDriving && brakeHeldRef.current) {
+      my = -1;
+    }
     const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
     engine.setStreetInput(mx, my, sprint);
   }, []);
 
+  useEffect(() => {
+    if (streetHud.isDriving) return;
+    if (brakeHeldRef.current || brakePointerRef.current !== null) {
+      brakePointerRef.current = null;
+      brakeHeldRef.current = false;
+      setBrakeHeldUi(false);
+      pushCombinedStreetInput();
+    }
+  }, [streetHud.isDriving, pushCombinedStreetInput]);
+
   const toggleStreetMode = useCallback(() => {
+    if (streetHud.isGameOver) return;
     const engine = engineRef.current;
     if (!engine) return;
     const next: PlayMode = streetHud.mode === 'shop' ? 'street' : 'shop';
     keysDownRef.current.clear();
+    joyActiveRef.current = null;
     joyVecRef.current = { x: 0, y: 0 };
+    brakePointerRef.current = null;
+    brakeHeldRef.current = false;
     setJoyKnob({ x: 0, y: 0 });
+    setBrakeHeldUi(false);
     setStreetMapOpen(false);
     engine.setStreetInput(0, 0, false);
     engine.setPlayMode(next);
-  }, [streetHud.mode]);
+  }, [streetHud.mode, streetHud.isGameOver]);
 
-  // Street GTA Vice City Keyboard Controls
+  // Street GTA Vice City Keyboard Controls (laptop shortcuts remain active invisibly)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      if (streetHud.isGameOver) return;
 
       if (e.code === 'KeyV' || e.code === 'Tab') {
         e.preventDefault();
@@ -381,7 +505,12 @@ export function Khaja3DViewport({
 
       if (e.code === 'Space' || e.code === 'KeyJ') {
         e.preventDefault();
-        engineRef.current?.triggerStreetPunch();
+        if (e.code === 'Space' && engineRef.current?.getStreetSnapshot()?.isDriving) {
+          keysDownRef.current.add('Space');
+          pushCombinedStreetInput();
+        } else {
+          engineRef.current?.triggerStreetPunch();
+        }
         return;
       }
 
@@ -425,8 +554,12 @@ export function Khaja3DViewport({
 
     const handleBlur = () => {
       keysDownRef.current.clear();
+      joyActiveRef.current = null;
       joyVecRef.current = { x: 0, y: 0 };
+      brakePointerRef.current = null;
+      brakeHeldRef.current = false;
       setJoyKnob({ x: 0, y: 0 });
+      setBrakeHeldUi(false);
       engineRef.current?.setStreetInput(0, 0, false);
     };
 
@@ -1482,8 +1615,11 @@ export function Khaja3DViewport({
         <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            onClick={toggleStreetMode}
-            title="Step outside shop — GTA Vice City Street Mode (V)"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              toggleStreetMode();
+            }}
+            title="Step outside shop — Street Roam"
             className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-[#0891b2] via-[#0e7490] to-[#db2777] hover:brightness-110 text-white border border-cyan-200/80 text-[11px] font-extrabold shadow-lg cursor-pointer whitespace-nowrap"
           >
             <span>🕶️</span>
@@ -1521,173 +1657,299 @@ export function Khaja3DViewport({
       {/* GTA VICE CITY STREET ROAM HUD (Active when Hero steps out of the shop) */}
       {streetHud.mode === 'street' && (
         <>
-          <StreetAreaMap
-            hud={streetHud}
-            open={streetMapOpen}
-            onToggleOpen={() => setStreetMapOpen((prev) => !prev)}
-          />
-
-          {/* Top-Right Vice City HP & Wanted Stars Cluster */}
-          <div className="pointer-events-none fixed top-12 sm:top-14 right-2 sm:right-3 z-20 flex flex-col items-end gap-1.5">
-            <div className="px-3 py-1.5 rounded-xl bg-[#090d16]/88 border border-cyan-400/70 shadow-[0_0_18px_rgba(34,211,238,0.28)] flex flex-col items-end gap-1">
-              <div className="flex items-center gap-2 text-xs font-extrabold font-mono-tabular">
-                <span className="text-pink-400">❤️ HP</span>
-                <div className="w-24 h-2 rounded-full bg-slate-800 overflow-hidden border border-pink-400/50">
-                  <div
-                    className="h-full bg-gradient-to-r from-pink-500 to-rose-400 transition-all duration-150"
-                    style={{ width: `${Math.round((streetHud.hp / streetHud.maxHp) * 100)}%` }}
-                  />
-                </div>
-                <span className="text-white">{streetHud.hp}</span>
-              </div>
-
-              <div className="flex items-center gap-1 text-sm leading-none">
-                {Array.from({ length: 5 }).map((_, i) => (
-                  <span
-                    key={i}
-                    className={
-                      i < streetHud.wantedStars
-                        ? 'text-cyan-300 drop-shadow-[0_0_6px_rgba(34,211,238,0.9)]'
-                        : 'text-slate-600'
-                    }
-                  >
-                    ★
-                  </span>
-                ))}
-                {streetHud.isDriving && (
-                  <span className="ml-2 px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-300/60 text-cyan-200 text-[10px] font-mono-tabular font-bold">
-                    {streetHud.speedKmh} km/h
-                  </span>
-                )}
-              </div>
-            </div>
-
-            {streetHud.comboHits >= 2 && (
-              <div className="px-2.5 py-0.5 rounded-lg bg-gradient-to-r from-pink-600 to-amber-500 text-white text-xs font-extrabold border border-yellow-200 shadow-lg">
-                🔥 {streetHud.comboHits}× Brawl Combo
-              </div>
-            )}
-          </div>
-
-          {/* Center Action Event Banner */}
-          {streetHud.eventText && (
+          {/* Crimson Blood Damage Screen Vignette Flash & Low-HP Warning */}
+          {(bloodFlash || streetHud.hp <= 30 || streetHud.isGameOver) && (
             <div
-              key={streetHud.eventId}
-              className="pointer-events-none fixed top-14 left-1/2 -translate-x-1/2 z-30 px-3.5 py-1 rounded-full bg-[#0b1322]/92 border border-cyan-300 text-cyan-100 text-xs font-extrabold shadow-[0_0_16px_rgba(34,211,238,0.35)] whitespace-nowrap"
-            >
-              {streetHud.eventText}
-            </div>
+              className="pointer-events-none fixed inset-0 z-30 transition-opacity duration-200"
+              style={{
+                background: streetHud.isGameOver
+                  ? 'radial-gradient(circle at center, rgba(127,29,29,0.22) 28%, rgba(153,27,27,0.72) 100%)'
+                  : bloodFlash
+                    ? 'radial-gradient(circle at center, rgba(185,28,28,0) 42%, rgba(220,38,38,0.68) 100%)'
+                    : 'radial-gradient(circle at center, rgba(185,28,28,0) 58%, rgba(153,27,27,0.34) 100%)',
+              }}
+            />
           )}
 
-          {/* Bottom-Left Virtual Analog Stick + Keyboard Guide */}
-          <div className="pointer-events-auto fixed bottom-3 left-3 z-20 flex flex-col items-start gap-1.5">
-            <div
-              onPointerDown={(e) => {
-                e.currentTarget.setPointerCapture(e.pointerId);
-                joyActiveRef.current = e.pointerId;
-                const rect = e.currentTarget.getBoundingClientRect();
-                joyCenterRef.current = {
-                  x: rect.left + rect.width / 2,
-                  y: rect.top + rect.height / 2,
-                };
-              }}
-              onPointerMove={(e) => {
-                if (joyActiveRef.current !== e.pointerId) return;
-                const dx = e.clientX - joyCenterRef.current.x;
-                const dy = e.clientY - joyCenterRef.current.y;
-                const maxR = 34;
-                const dist = Math.hypot(dx, dy);
-                const clamped = Math.min(maxR, dist);
-                const nx = dist > 1 ? (dx / dist) * (clamped / maxR) : 0;
-                const ny = dist > 1 ? -(dy / dist) * (clamped / maxR) : 0;
-                joyVecRef.current = { x: nx, y: ny };
-                setJoyKnob({ x: nx * maxR, y: -ny * maxR });
-                pushCombinedStreetInput();
-              }}
-              onPointerUp={(e) => {
-                if (joyActiveRef.current !== e.pointerId) return;
-                joyActiveRef.current = null;
-                joyVecRef.current = { x: 0, y: 0 };
-                setJoyKnob({ x: 0, y: 0 });
-                pushCombinedStreetInput();
-              }}
-              onPointerCancel={() => {
-                joyActiveRef.current = null;
-                joyVecRef.current = { x: 0, y: 0 };
-                setJoyKnob({ x: 0, y: 0 });
-                pushCombinedStreetInput();
-              }}
-              className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-[#090d16]/70 border-2 border-cyan-400/75 shadow-[0_0_16px_rgba(34,211,238,0.25)] touch-none select-none flex items-center justify-center"
-            >
-              <div
-                className="w-10 h-10 rounded-full bg-gradient-to-br from-cyan-400 to-pink-500 border-2 border-white shadow-lg pointer-events-none"
-                style={{ transform: `translate(${joyKnob.x}px, ${joyKnob.y}px)` }}
+          {!streetHud.isGameOver ? (
+            <>
+              <StreetAreaMap
+                hud={streetHud}
+                open={streetMapOpen}
+                onToggleOpen={() => setStreetMapOpen((prev) => !prev)}
               />
-            </div>
-            <div className="hidden sm:block px-2 py-0.5 rounded bg-[#090d16]/80 border border-cyan-500/40 text-[10px] font-semibold text-cyan-200 whitespace-nowrap">
-              WASD/Arrows · Drag Camera · Space Punch · F Steal/Ride · H Horn · M Map
-            </div>
-          </div>
 
-          {/* Bottom-Right Vice City Action Buttons */}
-          <div className="pointer-events-auto fixed bottom-3 right-3 z-20 flex flex-col items-end gap-2">
-            <div className="flex items-center gap-2">
-              {!streetHud.isDriving ? (
-                <button
-                  type="button"
-                  onClick={() => engineRef.current?.triggerStreetPunch()}
-                  className="px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 hover:brightness-110 active:scale-95 text-white border-2 border-pink-200 text-xs sm:text-sm font-extrabold shadow-xl cursor-pointer whitespace-nowrap"
+              {/* Top-Right Vice City HP & Wanted Stars Cluster */}
+              <div className="pointer-events-none fixed top-12 sm:top-14 right-2 sm:right-3 z-20 flex flex-col items-end gap-1.5">
+                <div className="px-3 py-1.5 rounded-xl bg-[#090d16]/88 border border-cyan-400/70 shadow-[0_0_18px_rgba(34,211,238,0.28)] flex flex-col items-end gap-1">
+                  <div className="flex items-center gap-2 text-xs font-extrabold font-mono-tabular">
+                    <span className="text-pink-400">❤️ HP</span>
+                    <div className="w-24 h-2 rounded-full bg-slate-800 overflow-hidden border border-pink-400/50">
+                      <div
+                        className="h-full bg-gradient-to-r from-pink-500 to-rose-400 transition-all duration-150"
+                        style={{ width: `${Math.round((streetHud.hp / streetHud.maxHp) * 100)}%` }}
+                      />
+                    </div>
+                    <span className="text-white">{streetHud.hp}</span>
+                  </div>
+
+                  <div className="flex items-center gap-1 text-sm leading-none">
+                    {Array.from({ length: 5 }).map((_, i) => (
+                      <span
+                        key={i}
+                        className={
+                          i < streetHud.wantedStars
+                            ? 'text-cyan-300 drop-shadow-[0_0_6px_rgba(34,211,238,0.9)]'
+                            : 'text-slate-600'
+                        }
+                      >
+                        ★
+                      </span>
+                    ))}
+                    {streetHud.isDriving && (
+                      <span className="ml-2 px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-300/60 text-cyan-200 text-[10px] font-mono-tabular font-bold">
+                        {streetHud.speedKmh} km/h
+                        {streetHud.drivingVehicle === 'plane' ? ` · Alt ${streetHud.altitudeM}m` : ''}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {streetHud.comboHits >= 2 && (
+                  <div className="px-2.5 py-0.5 rounded-lg bg-gradient-to-r from-pink-600 to-amber-500 text-white text-xs font-extrabold border border-yellow-200 shadow-lg">
+                    🔥 {streetHud.comboHits}× Brawl Combo
+                  </div>
+                )}
+              </div>
+
+              {/* Center Action Event Banner */}
+              {streetHud.eventText && (
+                <div
+                  key={streetHud.eventId}
+                  className="pointer-events-none fixed top-14 left-1/2 -translate-x-1/2 z-30 px-3.5 py-1 rounded-full bg-[#0b1322]/92 border border-cyan-300 text-cyan-100 text-xs font-extrabold shadow-[0_0_16px_rgba(34,211,238,0.35)] whitespace-nowrap"
                 >
-                  👊 Fight (Space)
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => engineRef.current?.triggerStreetHorn()}
-                  className="px-3 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-[#140e0b] border-2 border-amber-100 text-xs sm:text-sm font-extrabold shadow-xl cursor-pointer whitespace-nowrap"
-                >
-                  📢 Horn (H)
-                </button>
+                  {streetHud.eventText}
+                </div>
               )}
 
-              <button
-                type="button"
-                onClick={() => engineRef.current?.triggerStreetVehicleAction()}
-                onMouseDown={(e) => e.stopPropagation()}
-                className={`px-3.5 py-2.5 rounded-xl active:scale-95 text-white border-2 text-xs sm:text-sm font-extrabold shadow-xl cursor-pointer whitespace-nowrap ${
-                  streetHud.isDriving || streetHud.nearbyVehicle
-                    ? 'bg-gradient-to-r from-cyan-500 to-blue-600 hover:brightness-110 border-cyan-100 animate-pulse'
-                    : 'bg-[#0f172a]/92 hover:bg-slate-800 border-cyan-500/50 text-cyan-200'
-                }`}
-              >
-                {streetHud.isDriving
-                  ? '🚪 Exit Ride (F)'
-                  : streetHud.nearbyVehicle
-                    ? `🏍️ Hijack ${
-                        streetHud.nearbyVehicle === 'sajha_bus'
-                          ? 'Bus'
-                          : streetHud.nearbyVehicle === 'safa_tempo'
-                            ? 'Tempo'
-                            : streetHud.nearbyVehicle === 'scooter'
-                              ? 'Scooter'
-                              : 'Bike'
-                      } (F)`
-                    : '🚗 Hijack (F)'}
-              </button>
-            </div>
+              {/* Mobile/Touch On-Screen Controls Only — Hidden on Laptop (driven cleanly via hidden keyboard shortcuts) */}
+              {isTouchOrMobile && (
+                <>
+                  {/* Bottom-Left Virtual Analog Stick (Move / Steer / Drive) */}
+                  <div className="pointer-events-auto fixed bottom-3 left-[max(0.6rem,env(safe-area-inset-left))] sm:left-3 z-20 flex flex-col items-start gap-1.5">
+                    <div
+                      onPointerDown={(e) => {
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                        joyActiveRef.current = e.pointerId;
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        joyCenterRef.current = {
+                          x: rect.left + rect.width / 2,
+                          y: rect.top + rect.height / 2,
+                        };
+                      }}
+                      onPointerMove={(e) => {
+                        if (joyActiveRef.current !== e.pointerId) return;
+                        const dx = e.clientX - joyCenterRef.current.x;
+                        const dy = e.clientY - joyCenterRef.current.y;
+                        const maxR = 28;
+                        const dist = Math.hypot(dx, dy);
+                        const clamped = Math.min(maxR, dist);
+                        const nx = dist > 1 ? (dx / dist) * (clamped / maxR) : 0;
+                        const ny = dist > 1 ? -(dy / dist) * (clamped / maxR) : 0;
+                        joyVecRef.current = { x: nx, y: ny };
+                        setJoyKnob({ x: nx * maxR, y: -ny * maxR });
+                        pushCombinedStreetInput();
+                      }}
+                      onPointerUp={(e) => {
+                        if (joyActiveRef.current !== e.pointerId) return;
+                        joyActiveRef.current = null;
+                        joyVecRef.current = { x: 0, y: 0 };
+                        setJoyKnob({ x: 0, y: 0 });
+                        pushCombinedStreetInput();
+                      }}
+                      onPointerCancel={() => {
+                        joyActiveRef.current = null;
+                        joyVecRef.current = { x: 0, y: 0 };
+                        setJoyKnob({ x: 0, y: 0 });
+                        pushCombinedStreetInput();
+                      }}
+                      className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-[#090d16]/72 border-2 border-cyan-400/75 shadow-[0_0_16px_rgba(34,211,238,0.25)] touch-none select-none flex items-center justify-center"
+                    >
+                      <div
+                        className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-gradient-to-br from-cyan-400 to-pink-500 border-2 border-white shadow-lg pointer-events-none"
+                        style={{ transform: `translate(${joyKnob.x}px, ${joyKnob.y}px)` }}
+                      />
+                    </div>
+                  </div>
 
-            <button
-              type="button"
-              onClick={toggleStreetMode}
-              className={`px-3 py-1.5 rounded-lg text-xs font-extrabold border shadow-lg cursor-pointer whitespace-nowrap ${
-                streetHud.canEnterShop
-                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-200 ring-2 ring-emerald-300 animate-bounce'
-                  : 'bg-[#1c120d]/92 hover:bg-[#2c1d15] text-amber-200 border-amber-600/70'
-              }`}
-            >
-              🏪 Back to Pasal (V)
-            </button>
-          </div>
+                  {/* Bottom-Right Mobile Street Action Buttons & Brake Pedal */}
+                  <div className="pointer-events-auto fixed bottom-3 right-[max(0.6rem,env(safe-area-inset-right))] sm:right-3 z-20 flex flex-col items-end gap-1.5 sm:gap-2">
+                    {!streetHud.isDriving ? (
+                      <>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => engineRef.current?.triggerStreetPunch()}
+                            className="min-h-[44px] px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 hover:brightness-110 active:scale-95 text-white border-2 border-pink-200 text-xs sm:text-sm font-extrabold shadow-xl cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            👊 Fight
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => engineRef.current?.triggerStreetVehicleAction()}
+                            onMouseDown={(e) => e.stopPropagation()}
+                            className={`min-h-[44px] px-3.5 py-2.5 rounded-xl active:scale-95 text-white border-2 text-xs sm:text-sm font-extrabold shadow-xl cursor-pointer whitespace-nowrap shrink-0 ${
+                              streetHud.nearbyVehicle
+                                ? 'bg-gradient-to-r from-cyan-500 to-blue-600 hover:brightness-110 border-cyan-100 animate-pulse'
+                                : 'bg-[#0f172a]/92 hover:bg-slate-800 border-cyan-500/50 text-cyan-200'
+                            }`}
+                          >
+                            {streetHud.nearbyVehicle === 'plane'
+                              ? '✈️ Board Plane'
+                              : streetHud.nearbyVehicle
+                                ? `🏍️ Hijack ${
+                                    streetHud.nearbyVehicle === 'car'
+                                      ? 'Car'
+                                      : streetHud.nearbyVehicle === 'sajha_bus'
+                                        ? 'Bus'
+                                        : streetHud.nearbyVehicle === 'safa_tempo'
+                                          ? 'Tempo'
+                                          : streetHud.nearbyVehicle === 'scooter'
+                                            ? 'Scooter'
+                                            : 'Bike'
+                                  }`
+                                : '🚗 Hijack'}
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={toggleStreetMode}
+                          className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-extrabold border shadow-lg cursor-pointer whitespace-nowrap shrink-0 ${
+                            streetHud.canEnterShop
+                              ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-200 ring-2 ring-emerald-300 animate-bounce'
+                              : 'bg-[#1c120d]/92 hover:bg-[#2c1d15] text-amber-200 border-amber-600/70'
+                          }`}
+                        >
+                          🏪 Back to Pasal
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <div className="flex items-center gap-1.5 sm:gap-2">
+                          <button
+                            type="button"
+                            onClick={() => engineRef.current?.triggerStreetHorn()}
+                            className="min-h-[42px] px-2.5 sm:px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-[#140e0b] border-2 border-amber-100 text-[11px] sm:text-xs font-extrabold shadow-lg cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            📢 Horn
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => engineRef.current?.triggerStreetVehicleAction()}
+                            onMouseDown={(e) => e.stopPropagation()}
+                            className="min-h-[42px] px-2.5 sm:px-3 py-1.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:brightness-110 active:scale-95 text-white border-2 border-cyan-100 text-[11px] sm:text-xs font-extrabold shadow-lg cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            🚪 Exit Ride
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={toggleStreetMode}
+                            className={`min-h-[42px] px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-extrabold border shadow-lg cursor-pointer whitespace-nowrap shrink-0 ${
+                              streetHud.canEnterShop
+                                ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-200 ring-2 ring-emerald-300'
+                                : 'bg-[#1c120d]/92 hover:bg-[#2c1d15] text-amber-200 border-amber-600/70'
+                            }`}
+                          >
+                            🏪 Pasal
+                          </button>
+                        </div>
+
+                        {/* Brake / Reverse Pedal Only (no Accelerator button) */}
+                        <button
+                          type="button"
+                          aria-label="Brake and reverse"
+                          onPointerDown={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            e.currentTarget.setPointerCapture(e.pointerId);
+                            brakePointerRef.current = e.pointerId;
+                            brakeHeldRef.current = true;
+                            setBrakeHeldUi(true);
+                            pushCombinedStreetInput();
+                          }}
+                          onPointerUp={(e) => {
+                            if (brakePointerRef.current !== e.pointerId) return;
+                            brakePointerRef.current = null;
+                            brakeHeldRef.current = false;
+                            setBrakeHeldUi(false);
+                            pushCombinedStreetInput();
+                          }}
+                          onPointerCancel={(e) => {
+                            if (brakePointerRef.current !== e.pointerId) return;
+                            brakePointerRef.current = null;
+                            brakeHeldRef.current = false;
+                            setBrakeHeldUi(false);
+                            pushCombinedStreetInput();
+                          }}
+                          onLostPointerCapture={() => {
+                            brakePointerRef.current = null;
+                            brakeHeldRef.current = false;
+                            setBrakeHeldUi(false);
+                            pushCombinedStreetInput();
+                          }}
+                          className={`min-w-[82px] min-h-[56px] sm:min-w-[92px] sm:min-h-[62px] px-4 py-2 rounded-2xl border-2 flex flex-col items-center justify-center gap-0.5 text-xs sm:text-sm font-extrabold shadow-xl touch-none select-none cursor-pointer transition-transform ${
+                            brakeHeldUi
+                              ? 'bg-red-600 border-red-100 text-white translate-y-0.5 scale-95 shadow-inner'
+                              : 'bg-[#2b0f14]/94 hover:bg-[#3f161d] border-rose-400/85 text-rose-100'
+                          }`}
+                        >
+                          <span className="text-base sm:text-lg leading-none">🛑</span>
+                          <span className="whitespace-nowrap leading-none">Brake</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </>
+              )}
+            </>
+          ) : (
+            <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+              <div className="w-full max-w-md rounded-2xl border-2 border-red-500/85 bg-gradient-to-b from-[#2b090c] via-[#180709] to-[#110506] p-6 text-center shadow-[0_24px_60px_rgba(127,29,29,0.75)]">
+                <div className="mx-auto mb-3 inline-flex items-center justify-center w-16 h-16 rounded-full bg-red-950 border-2 border-red-500 text-3xl shadow-lg">
+                  💀
+                </div>
+                <div className="text-xs font-extrabold tracking-[0.28em] uppercase text-red-400">
+                  WASTED
+                </div>
+                <h2 className="mt-1 text-2xl sm:text-3xl font-black tracking-tight text-white">
+                  GAME OVER
+                </h2>
+                <p className="mt-2 text-sm text-red-100/90 leading-relaxed">
+                  तपाईँ सडकमै ढल्नुभयो! अब शुरूबाट फेरि खेल्नुहोस्।
+                </p>
+                <div className="mt-5 flex flex-col gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => onStreetRestartGame?.()}
+                    className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 hover:brightness-110 active:scale-95 text-white font-extrabold text-sm border border-red-200 shadow-lg cursor-pointer"
+                  >
+                    🔄 शुरूबाट खेल्नुहोस् · Restart from Beginning
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onStreetExitToMenu?.()}
+                    className="w-full py-2.5 px-4 rounded-xl bg-[#2a1517] hover:bg-[#3b1e21] text-red-100 font-bold text-sm border border-red-800/70 cursor-pointer"
+                  >
+                    🏠 मुख्य मेनु · Main Menu
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </>
       )}
 
@@ -1708,6 +1970,72 @@ export function Khaja3DViewport({
           onQuickCollect={onQuickCollectCash}
           onClose={onCloseGallaDrawer}
         />
+      )}
+
+      {/* PRE-GAMEPLAY 3D GRAPHICS & SHADER WARM-UP LOADING OVERLAY */}
+      {!loadState.dismissed && (
+        <div
+          aria-busy={!loadState.ready}
+          className={`fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#140d09] px-6 text-[#fbf6ee] transition-opacity duration-250 ${
+            loadState.ready ? 'opacity-0 pointer-events-none' : 'opacity-100 pointer-events-auto'
+          }`}
+        >
+          <div className="w-full max-w-md rounded-2xl border-2 border-amber-700/75 bg-gradient-to-b from-[#291910] via-[#1b110b] to-[#120b07] p-6 sm:p-7 shadow-[0_24px_60px_rgba(0,0,0,0.85)]">
+            <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl border border-amber-500/70 bg-[#3a2214] shadow-inner">
+              <svg width="38" height="38" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+                <path
+                  d="M20 4L33 13H7L20 4Z"
+                  fill="#f59e0b"
+                  stroke="#fde68a"
+                  strokeWidth="1.5"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M11 13H29V18H11V13Z"
+                  fill="#b45309"
+                  stroke="#fbbf24"
+                  strokeWidth="1.2"
+                />
+                <path
+                  d="M13 18V32M20 18V32M27 18V32"
+                  stroke="#fde68a"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                />
+                <rect x="8" y="32" width="24" height="4" rx="1.5" fill="#d97706" />
+              </svg>
+            </div>
+
+            <div className="text-center">
+              <div className="text-[11px] font-extrabold uppercase tracking-[0.22em] text-amber-400">
+                Kathmandu Valley 3D
+              </div>
+              <h2 className="mt-1 text-xl sm:text-2xl font-black tracking-tight text-[#fff8ed]">
+                नेवारी खाजा घर लोड हुँदैछ...
+              </h2>
+              <p className="mt-1.5 text-xs sm:text-sm font-medium text-amber-200/90">
+                {loadState.label}
+              </p>
+            </div>
+
+            <div className="mt-5">
+              <div className="mb-1.5 flex items-center justify-between text-xs font-extrabold font-mono-tabular">
+                <span className="text-amber-300/85">3D Graphics &amp; Shaders</span>
+                <span className="text-amber-300">{Math.round(loadState.progress)}%</span>
+              </div>
+              <div className="h-3 w-full overflow-hidden rounded-full border border-amber-800/80 bg-[#0d0704] p-0.5">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-amber-600 via-amber-400 to-emerald-400 transition-all duration-200"
+                  style={{ width: `${Math.max(4, Math.min(100, loadState.progress))}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="mt-4 text-center text-[11px] text-amber-200/65">
+              हिमाल, सडक, जंगल र गाडीहरू स्मूथ चल्न ग्राफिक्स तयार हुँदैछ
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

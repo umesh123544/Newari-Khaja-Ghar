@@ -220,8 +220,11 @@ export default function App() {
   const displayOwnerName = settings.ownerName.trim() || DEFAULT_GAME_SETTINGS.ownerName;
 
   const [gameState, setGameState] = useState<GameState>('TITLE_MENU');
+  const [sceneReady, setSceneReady] = useState(false);
   const [bazaarOpen, setBazaarOpen] = useState(false);
   const [playMode, setPlayMode] = useState<PlayMode>('shop');
+  const [streetGameOver, setStreetGameOver] = useState(false);
+  const [streetResetSignal, setStreetResetSignal] = useState(0);
 
   // Career state
   const [money, setMoney] = useState<number>(initialSave?.money ?? INITIAL_SAVE.money);
@@ -254,6 +257,7 @@ export default function App() {
 
   // Day runtime state
   const [dayTimeLeft, setDayTimeLeft] = useState<number>(DAY_DURATION_SEC);
+  const dayTimeLeftRef = useRef<number>(DAY_DURATION_SEC);
   const [daySales, setDaySales] = useState<number>(0);
   const [dayTips, setDayTips] = useState<number>(0);
   const [dayStreakBonusRs, setDayStreakBonusRs] = useState<number>(0);
@@ -263,6 +267,9 @@ export default function App() {
   const [reputation, setReputation] = useState<number>(5);
   const [comboCount, setComboCount] = useState<number>(0);
   const [comboTimeLeft, setComboTimeLeft] = useState<number>(0);
+  const comboTimeLeftRef = useRef<number>(0);
+  const comboUiAccumRef = useRef<number>(0);
+  const patienceUiAccumRef = useRef<number>(0);
   const [bestComboToday, setBestComboToday] = useState<number>(0);
 
   const [dailyMission, setDailyMission] = useState<DailyMissionDefinition>(() =>
@@ -335,8 +342,10 @@ export default function App() {
 
   const stateRef = useRef({
     gameState,
+    sceneReady,
     bazaarOpen,
     playMode,
+    streetGameOver,
     flameOn,
     panOnStove,
     customers,
@@ -359,8 +368,10 @@ export default function App() {
 
   stateRef.current = {
     gameState,
+    sceneReady,
     bazaarOpen,
     playMode,
+    streetGameOver,
     flameOn,
     panOnStove,
     customers,
@@ -501,6 +512,9 @@ export default function App() {
     nepaliAudio.setRainAmbiance(false);
     setBazaarOpen(false);
     setActivePayingCustomerId(null);
+    setStreetGameOver(false);
+    setSceneReady(false);
+    setStreetResetSignal((s) => s + 1);
     setGameState('TITLE_MENU');
   }, [turnRadioOff]);
 
@@ -611,6 +625,7 @@ export default function App() {
   // Subtle cozy rain ambiance when raining outside
   useEffect(() => {
     const rainActive =
+      sceneReady &&
       gameState === 'PLAYING' &&
       !bazaarOpen &&
       !muted &&
@@ -618,7 +633,7 @@ export default function App() {
       weather === 'rainy';
     nepaliAudio.setRainAmbiance(rainActive);
     return () => nepaliAudio.setRainAmbiance(false);
-  }, [gameState, bazaarOpen, muted, settings.sfxEnabled, weather]);
+  }, [sceneReady, gameState, bazaarOpen, muted, settings.sfxEnabled, weather]);
 
   // Periodic Radio Samachar while radio stays ON
   useEffect(() => {
@@ -678,6 +693,7 @@ export default function App() {
   }, [gameState, localClock.dateText, streakState.lastPlayedDate, commitDailyStreakVisit]);
 
   const resetDayBoard = useCallback((burnerCount: number) => {
+    dayTimeLeftRef.current = DAY_DURATION_SEC;
     setDayTimeLeft(DAY_DURATION_SEC);
     setDaySales(0);
     setDayTips(0);
@@ -687,6 +703,9 @@ export default function App() {
     setCustomersLostToday(0);
     setReputation(5);
     setComboCount(0);
+    comboTimeLeftRef.current = 0;
+    comboUiAccumRef.current = 0;
+    patienceUiAccumRef.current = 0;
     setComboTimeLeft(0);
     setBestComboToday(0);
     setMissionFastServedCount(0);
@@ -726,6 +745,8 @@ export default function App() {
     setWeather(getStartingWeatherForDay(1));
     setDailyMission(getDailyMissionForDay(1, 1, [...INITIAL_SAVE.unlockedDishes]));
     resetDayBoard(2);
+    setStreetGameOver(false);
+    setStreetResetSignal((s) => s + 1);
     setBazaarOpen(false);
     setMusicEnabled(false);
     nepaliAudio.stopFolkMusic();
@@ -739,6 +760,8 @@ export default function App() {
     setWeather(getStartingWeatherForDay(day));
     setDailyMission(getDailyMissionForDay(day, bonuses.tier.level, unlockedDishes));
     resetDayBoard(bonuses.burnerCount);
+    setStreetGameOver(false);
+    setStreetResetSignal((s) => s + 1);
     setBazaarOpen(false);
     setMusicEnabled(false);
     nepaliAudio.stopFolkMusic();
@@ -963,6 +986,7 @@ export default function App() {
       setCustomersLostToday((n) => n + lostNow);
       setReputation((r) => Math.max(1, r - lostNow));
       setComboCount(0);
+      comboTimeLeftRef.current = 0;
       setComboTimeLeft(0);
       nepaliAudio.playCustomerAngry();
       nepaliAudio.speakNepali(
@@ -979,30 +1003,40 @@ export default function App() {
     (dt: number) => {
       const {
         gameState: gs,
+        sceneReady: ready,
         bazaarOpen: bOpen,
-        dayTimeLeft: timeLeft,
         bonuses: currBonuses,
         customers: currCustomers,
         flameOn: isFlameOn,
       } = stateRef.current;
 
-      if (gs !== 'PLAYING' || bOpen) return;
+      if (!ready || gs !== 'PLAYING' || bOpen || stateRef.current.streetGameOver) return;
 
       const pauseShopTimers =
         Boolean(stateRef.current.activePayingCustomerId) ||
         stateRef.current.playMode === 'street';
 
       // 1. Day clock & active combo countdown (paused while Galla drawer is open or roaming street!)
-      const nextTimeLeft = pauseShopTimers ? timeLeft : Math.max(0, timeLeft - dt);
+      const prevTimeLeft = dayTimeLeftRef.current;
+      const nextTimeLeft = pauseShopTimers ? prevTimeLeft : Math.max(0, prevTimeLeft - dt);
       if (!pauseShopTimers) {
-        setDayTimeLeft(nextTimeLeft);
+        dayTimeLeftRef.current = nextTimeLeft;
+        if (Math.ceil(nextTimeLeft) !== Math.ceil(prevTimeLeft) || nextTimeLeft <= 0) {
+          setDayTimeLeft(nextTimeLeft);
+        }
       }
 
-      if (!pauseShopTimers && stateRef.current.comboTimeLeft > 0) {
-        const nextComboTime = Math.max(0, stateRef.current.comboTimeLeft - dt);
-        setComboTimeLeft(nextComboTime);
+      if (!pauseShopTimers && comboTimeLeftRef.current > 0) {
+        const nextComboTime = Math.max(0, comboTimeLeftRef.current - dt);
+        comboTimeLeftRef.current = nextComboTime;
+        comboUiAccumRef.current += dt;
         if (nextComboTime <= 0) {
+          comboUiAccumRef.current = 0;
+          setComboTimeLeft(0);
           setComboCount(0);
+        } else if (comboUiAccumRef.current >= 0.1) {
+          comboUiAccumRef.current = 0;
+          setComboTimeLeft(nextComboTime);
         }
       }
 
@@ -1071,12 +1105,23 @@ export default function App() {
         return changed ? next : prevStations;
       });
 
-      // 4. Advance walking & waiting customers (patience drains pause while counting cash in Galla!)
+      // 4. Advance walking & waiting customers (throttled patience ticks, zero allocation when idle/Street mode)
+      let patienceStep = 0;
+      if (!pauseShopTimers) {
+        patienceUiAccumRef.current += dt;
+        if (patienceUiAccumRef.current >= 0.1) {
+          patienceStep = patienceUiAccumRef.current;
+          patienceUiAccumRef.current = 0;
+        }
+      }
+
       setCustomers((prev) => {
         if (prev.length === 0) return prev;
+        let changed = false;
         const nextList: ActiveCustomer3D[] = [];
         for (const c of prev) {
           if (c.phase === 'walking_in') {
+            changed = true;
             const nextApproach = Math.min(1, c.approach + dt * 0.72);
             if (nextApproach >= 1) {
               nextList.push({
@@ -1093,6 +1138,7 @@ export default function App() {
               });
             }
           } else if (c.phase === 'walking_out') {
+            changed = true;
             const nextApproach = Math.max(0, c.approach - dt * 0.8);
             const isLeftSide =
               currBonuses.maxCustomers === 1
@@ -1110,8 +1156,11 @@ export default function App() {
                 stridePhase: c.stridePhase + dt * 11,
               });
             }
+          } else if (pauseShopTimers || patienceStep <= 0) {
+            nextList.push(c);
           } else {
-            const nextPatience = pauseShopTimers ? c.patienceLeft : c.patienceLeft - dt;
+            changed = true;
+            const nextPatience = c.patienceLeft - patienceStep;
             if (nextPatience <= 0) {
               const startWalkX =
                 currBonuses.maxCustomers === 1
@@ -1144,7 +1193,7 @@ export default function App() {
             }
           }
         }
-        return nextList;
+        return changed ? nextList : prev;
       });
 
       // 5. End of day check
@@ -1924,10 +1973,12 @@ export default function App() {
       const changeGiven = givenNotes.reduce((a, b) => a + b, 0);
       if (changeDue > 0 && changeGiven !== changeDue) return;
 
-      const isChain = stateRef.current.comboTimeLeft > 0;
+      const isChain = comboTimeLeftRef.current > 0;
       const nextCombo = isChain ? stateRef.current.comboCount + 1 : 1;
       const nextComboBoost = getComboBoost(nextCombo, true);
       setComboCount(nextCombo);
+      comboTimeLeftRef.current = COMBO_WINDOW_SEC;
+      comboUiAccumRef.current = 0;
       setComboTimeLeft(COMBO_WINDOW_SEC);
       setBestComboToday((b) => Math.max(b, nextCombo));
       if (nextCombo >= 2) {
@@ -2248,7 +2299,9 @@ export default function App() {
       }
 
       if (e.key === 'm' || e.key === 'M') {
-        toggleMute();
+        if (stateRef.current.playMode !== 'street') {
+          toggleMute();
+        }
         return;
       }
 
@@ -2349,6 +2402,7 @@ export default function App() {
         showGuideArrow={settings.showGuideArrow}
         feverActive={comboBoost.active}
         actionToast={actionToast}
+        resetSignal={streetResetSignal}
         onTick={handleTick}
         on3DAction={handle3DAction}
         onStartDishOnStation={handleStartDishOnStation}
@@ -2370,6 +2424,10 @@ export default function App() {
         onCloseGallaDrawer={() => setActivePayingCustomerId(null)}
         onStreetCashEarned={handleStreetCashEarned}
         onPlayModeChange={handlePlayModeChange}
+        onStreetGameOverChange={setStreetGameOver}
+        onStreetRestartGame={handleResetProgress}
+        onStreetExitToMenu={exitToTitleMenu}
+        onSceneReadyChange={setSceneReady}
       />
 
       {/* COMPACT ICON & NUMBER ONLY TOP HUD BAR */}

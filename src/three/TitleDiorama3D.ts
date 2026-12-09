@@ -100,7 +100,7 @@ export class TitleDiorama3D {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2)
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5)
     );
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -150,7 +150,14 @@ export class TitleDiorama3D {
     this.buildEmbers();
 
     if (!this.isSoftwareGl) {
-      this.renderer.compile(this.scene, this.camera);
+      const asyncCompiler = (
+        this.renderer as unknown as {
+          compileAsync?: (scene: THREE.Scene, camera: THREE.Camera) => Promise<unknown>;
+        }
+      ).compileAsync;
+      if (typeof asyncCompiler === 'function') {
+        void asyncCompiler.call(this.renderer, this.scene, this.camera).catch(() => {});
+      }
     }
 
     this.bindEvents();
@@ -191,7 +198,7 @@ export class TitleDiorama3D {
     sun.position.set(4.5, 7.2, 4.2);
     sun.castShadow = !this.isSoftwareGl;
     if (sun.castShadow) {
-      sun.shadow.mapSize.set(1024, 1024);
+      sun.shadow.mapSize.set(512, 512);
       sun.shadow.camera.left = -5;
       sun.shadow.camera.right = 5;
       sun.shadow.camera.top = 5;
@@ -626,7 +633,7 @@ export class TitleDiorama3D {
       const w = Math.max(1, this.container.clientWidth);
       const h = Math.max(1, this.container.clientHeight);
       this.renderer.setPixelRatio(
-        this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2)
+        this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5)
       );
       this.applyResponsiveCamera(w, h);
       this.renderer.setSize(w, h, true);

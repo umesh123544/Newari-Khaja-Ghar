@@ -110,6 +110,25 @@ class NepaliAudioEngine {
   private rainGain: GainNode | null = null;
   private rainStopTimer: number | null = null;
 
+  // Dynamic continuous vehicle engine sound
+  private engineKind: 'scooter' | 'motorbike' | 'safa_tempo' | 'sajha_bus' | 'car' | 'plane' | null = null;
+  private engineOsc1: OscillatorNode | null = null;
+  private engineOsc2: OscillatorNode | null = null;
+  private engineTurbineGain: GainNode | null = null;
+  private engineLfo: OscillatorNode | null = null;
+  private engineLfoGain: GainNode | null = null;
+  private engineFilter: BiquadFilterNode | null = null;
+  private engineNoiseSource: AudioBufferSourceNode | null = null;
+  private engineNoiseFilter: BiquadFilterNode | null = null;
+  private engineNoiseGain: GainNode | null = null;
+  private engineMasterGain: GainNode | null = null;
+  private lastAirBrakeAt = 0;
+
+  // Outdoor Himalayan valley & sky birds soundscape
+  private wantSkyBirds = false;
+  private skyBirdTimer: number | null = null;
+  private skyBirdAltitude = 0;
+
   constructor() {
     if (typeof window !== 'undefined') {
       const handleGestureUnlock = () => {
@@ -130,12 +149,17 @@ class NepaliAudioEngine {
               this.stopRainNodesOnly();
               this.wantRainAmbiance = keepWant;
             }
+            this.stopVehicleEngineImmediate();
+            this.stopSkyBirdsTimerOnly();
           } else {
             if (this.wantFolkMusic && !this.musicMuted) {
               this.startFolkMusic();
             }
             if (this.wantRainAmbiance && !this.rainActive && !this.sfxMuted) {
               this.setRainAmbiance(true);
+            }
+            if (this.wantSkyBirds && !this.sfxMuted) {
+              this.scheduleNextBirdChirp(650);
             }
           }
         });
@@ -247,11 +271,18 @@ class NepaliAudioEngine {
     this.musicMuted = musicMuted;
     if (sfxMuted) {
       this.setCookingSizzle(false);
+      this.stopVehicleEngineImmediate();
+      this.stopSkyBirdsTimerOnly();
       const keepWantRain = this.wantRainAmbiance;
       this.stopRainNodesOnly();
       this.wantRainAmbiance = keepWantRain;
-    } else if (this.wantRainAmbiance && !this.rainActive) {
-      this.setRainAmbiance(true);
+    } else {
+      if (this.wantRainAmbiance && !this.rainActive) {
+        this.setRainAmbiance(true);
+      }
+      if (this.wantSkyBirds && this.skyBirdTimer === null) {
+        this.scheduleNextBirdChirp(700);
+      }
     }
     if (musicMuted) {
       this.stopFolkMusic();
@@ -1468,95 +1499,645 @@ class NepaliAudioEngine {
     noise.start(now);
   }
 
+  private stopSkyBirdsTimerOnly() {
+    if (this.skyBirdTimer !== null) {
+      window.clearTimeout(this.skyBirdTimer);
+      this.skyBirdTimer = null;
+    }
+  }
+
+  public setOutdoorSkyBirds(active: boolean, altitudeM = 0) {
+    this.wantSkyBirds = active;
+    this.skyBirdAltitude = Math.max(0, altitudeM);
+    if (!active || this.sfxMuted) {
+      this.stopSkyBirdsTimerOnly();
+      return;
+    }
+    if (this.skyBirdTimer === null) {
+      this.scheduleNextBirdChirp(850);
+    }
+  }
+
+  private scheduleNextBirdChirp(initialDelayMs?: number) {
+    this.stopSkyBirdsTimerOnly();
+    if (!this.wantSkyBirds || this.sfxMuted || typeof window === 'undefined') return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    const delay = initialDelayMs ?? (1700 + Math.random() * 2400);
+    this.skyBirdTimer = window.setTimeout(() => {
+      this.skyBirdTimer = null;
+      if (!this.wantSkyBirds || this.sfxMuted) return;
+      this.triggerSkyBirdCall();
+      this.scheduleNextBirdChirp();
+    }, delay);
+  }
+
+  private triggerSkyBirdCall() {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running' || this.sfxMuted) return;
+    const now = ctx.currentTime;
+    const highSky = this.skyBirdAltitude > 2.5 || Math.random() < 0.28;
+
+    if (highSky) {
+      // Soaring Himalayan kite / eagle clear harmonic glide cry
+      const dur = 0.42 + Math.random() * 0.22;
+      const baseFreq = 2250 + Math.random() * 480;
+      const osc = ctx.createOscillator();
+      const harm = ctx.createOscillator();
+      const harmG = ctx.createGain();
+      const vib = ctx.createOscillator();
+      const vibG = ctx.createGain();
+      const bp = ctx.createBiquadFilter();
+      const g = ctx.createGain();
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(baseFreq * 0.88, now);
+      osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.12, now + 0.08);
+      osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.62, now + dur);
+
+      harm.type = 'triangle';
+      harm.frequency.setValueAtTime(baseFreq * 1.76, now);
+      harm.frequency.exponentialRampToValueAtTime(baseFreq * 1.24, now + dur);
+      harmG.gain.setValueAtTime(0.18, now);
+
+      vib.type = 'sine';
+      vib.frequency.setValueAtTime(14 + Math.random() * 6, now);
+      vibG.gain.setValueAtTime(34, now);
+      vib.connect(vibG);
+      vibG.connect(osc.frequency);
+
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(2100, now);
+      bp.Q.setValueAtTime(1.1, now);
+
+      const peak = this.skyBirdAltitude > 2 ? 0.052 : 0.036;
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(peak, now + 0.055);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+      osc.connect(bp);
+      harm.connect(harmG);
+      harmG.connect(bp);
+      bp.connect(g);
+      g.connect(ctx.destination);
+
+      osc.start(now);
+      harm.start(now);
+      vib.start(now);
+      osc.stop(now + dur + 0.03);
+      harm.stop(now + dur + 0.03);
+      vib.stop(now + dur + 0.03);
+      return;
+    }
+
+    // Crisp multi-note valley songbird chirps & syrinx trills ("chwee-chwee-chirr!")
+    const notes = 2 + Math.floor(Math.random() * 2);
+    let cursor = now;
+    for (let n = 0; n < notes; n++) {
+      const start = cursor;
+      const dur = 0.075 + Math.random() * 0.055;
+      const fStart = 2500 + Math.random() * 950;
+      const fPeak = fStart + 650 + Math.random() * 700;
+      const fEnd = fStart - 250 + Math.random() * 450;
+
+      const osc = ctx.createOscillator();
+      const fm = ctx.createOscillator();
+      const fmGain = ctx.createGain();
+      const g = ctx.createGain();
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(fStart, start);
+      osc.frequency.exponentialRampToValueAtTime(fPeak, start + dur * 0.45);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(1400, fEnd), start + dur);
+
+      fm.type = 'sine';
+      fm.frequency.setValueAtTime(26 + Math.random() * 14, start);
+      fmGain.gain.setValueAtTime(110, start);
+      fm.connect(fmGain);
+      fmGain.connect(osc.frequency);
+
+      const peak = 0.028 + Math.random() * 0.016;
+      g.gain.setValueAtTime(0.0001, start);
+      g.gain.linearRampToValueAtTime(peak, start + 0.014);
+      g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+
+      osc.connect(g);
+      g.connect(ctx.destination);
+
+      osc.start(start);
+      fm.start(start);
+      osc.stop(start + dur + 0.02);
+      fm.stop(start + dur + 0.02);
+
+      cursor += dur + 0.045 + Math.random() * 0.055;
+    }
+  }
+
+  private stopVehicleEngineImmediate() {
+    const nodes = [this.engineOsc1, this.engineOsc2, this.engineLfo, this.engineNoiseSource];
+    for (const src of nodes) {
+      if (!src) continue;
+      try {
+        src.stop();
+        src.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+    for (const g of [
+      this.engineTurbineGain,
+      this.engineLfoGain,
+      this.engineFilter,
+      this.engineNoiseFilter,
+      this.engineNoiseGain,
+      this.engineMasterGain,
+    ]) {
+      if (!g) continue;
+      try {
+        g.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+    this.engineOsc1 = null;
+    this.engineOsc2 = null;
+    this.engineTurbineGain = null;
+    this.engineLfo = null;
+    this.engineLfoGain = null;
+    this.engineFilter = null;
+    this.engineNoiseSource = null;
+    this.engineNoiseFilter = null;
+    this.engineNoiseGain = null;
+    this.engineMasterGain = null;
+    this.engineKind = null;
+  }
+
+  private playAirBrakeHiss(ctx: AudioContext, heavyBus: boolean) {
+    const nowMs = performance.now();
+    if (nowMs - this.lastAirBrakeAt < 1100) return;
+    this.lastAirBrakeAt = nowMs;
+
+    const now = ctx.currentTime;
+    const dur = heavyBus ? 0.28 : 0.14;
+    const len = Math.floor(ctx.sampleRate * dur);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      d[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * (heavyBus ? 0.48 : 0.35)));
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'bandpass';
+    hp.frequency.setValueAtTime(heavyBus ? 2600 : 1900, now);
+    hp.Q.setValueAtTime(heavyBus ? 0.9 : 1.4, now);
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(heavyBus ? 0.085 : 0.032, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    src.connect(hp);
+    hp.connect(g);
+    g.connect(ctx.destination);
+    src.start(now);
+    src.stop(now + dur + 0.02);
+  }
+
+  public updateVehicleEngine(
+    kind: 'scooter' | 'motorbike' | 'safa_tempo' | 'sajha_bus' | 'car' | 'plane' | null,
+    speedRatio: number,
+    isBraking = false,
+    active = true,
+    altitudeM = 0
+  ) {
+    if (!active || !kind || this.sfxMuted) {
+      if (this.engineKind !== null) {
+        this.stopVehicleEngineImmediate();
+      }
+      return;
+    }
+
+    const ctx = this.ensureContext();
+    if (!ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const r = Math.max(0, Math.min(1, speedRatio));
+
+    if (this.engineKind !== kind) {
+      this.stopVehicleEngineImmediate();
+      this.engineKind = kind;
+
+      const osc1 = ctx.createOscillator();
+      const osc2 = ctx.createOscillator();
+      const osc2Gain = ctx.createGain();
+      const lfo = ctx.createOscillator();
+      const lfoGain = ctx.createGain();
+      const filter = ctx.createBiquadFilter();
+      const master = ctx.createGain();
+
+      filter.type = 'lowpass';
+
+      if (kind === 'sajha_bus') {
+        osc1.type = 'sawtooth';
+        osc2.type = 'sawtooth';
+        osc2Gain.gain.setValueAtTime(0.55, now);
+        filter.Q.setValueAtTime(1.8, now);
+        lfo.type = 'sine';
+        lfoGain.gain.setValueAtTime(0.018, now);
+      } else if (kind === 'safa_tempo') {
+        osc1.type = 'triangle';
+        osc2.type = 'sine';
+        osc2Gain.gain.setValueAtTime(0.45, now);
+        filter.Q.setValueAtTime(1.1, now);
+        lfo.type = 'sine';
+        lfoGain.gain.setValueAtTime(0.005, now);
+      } else if (kind === 'motorbike') {
+        osc1.type = 'sawtooth';
+        osc2.type = 'square';
+        osc2Gain.gain.setValueAtTime(0.38, now);
+        filter.Q.setValueAtTime(2.3, now);
+        lfo.type = 'sine';
+        lfoGain.gain.setValueAtTime(0.015, now);
+      } else if (kind === 'car') {
+        osc1.type = 'triangle';
+        osc2.type = 'sawtooth';
+        osc2Gain.gain.setValueAtTime(0.32, now);
+        filter.Q.setValueAtTime(1.2, now);
+        lfo.type = 'sine';
+        lfoGain.gain.setValueAtTime(0.008, now);
+      } else if (kind === 'plane') {
+        // Real twin-turboprop propeller shaft rumble + compressor spool + aerodynamic prop-wash noise
+        osc1.type = 'sawtooth';
+        osc2.type = 'sine';
+        osc2Gain.gain.setValueAtTime(0.08, now);
+        filter.Q.setValueAtTime(0.85, now);
+        lfo.type = 'sine';
+        lfoGain.gain.setValueAtTime(0.022, now);
+
+        const nLen = Math.floor(ctx.sampleRate * 2.4);
+        const nBuf = ctx.createBuffer(1, nLen, ctx.sampleRate);
+        const nd = nBuf.getChannelData(0);
+        let b0 = 0;
+        let b1 = 0;
+        for (let i = 0; i < nLen; i++) {
+          const white = Math.random() * 2 - 1;
+          b0 = 0.96 * b0 + white * 0.04;
+          b1 = 0.72 * b1 + white * 0.28;
+          nd[i] = (b0 * 1.45 + b1 * 0.45) * 0.85;
+        }
+        const nSrc = ctx.createBufferSource();
+        nSrc.buffer = nBuf;
+        nSrc.loop = true;
+
+        const nFilter = ctx.createBiquadFilter();
+        nFilter.type = 'bandpass';
+        nFilter.frequency.setValueAtTime(480, now);
+        nFilter.Q.setValueAtTime(0.55, now);
+
+        const nGain = ctx.createGain();
+        nGain.gain.setValueAtTime(0.001, now);
+
+        nSrc.connect(nFilter);
+        nFilter.connect(nGain);
+        nGain.connect(master);
+        nSrc.start(now);
+
+        this.engineNoiseSource = nSrc;
+        this.engineNoiseFilter = nFilter;
+        this.engineNoiseGain = nGain;
+      } else {
+        osc1.type = 'sawtooth';
+        osc2.type = 'triangle';
+        osc2Gain.gain.setValueAtTime(0.5, now);
+        filter.Q.setValueAtTime(1.5, now);
+        lfo.type = 'sine';
+        lfoGain.gain.setValueAtTime(0.011, now);
+      }
+
+      master.gain.setValueAtTime(0.0001, now);
+      osc1.connect(filter);
+      osc2.connect(osc2Gain);
+      osc2Gain.connect(filter);
+      filter.connect(master);
+      lfo.connect(lfoGain);
+      lfoGain.connect(master.gain);
+      master.connect(ctx.destination);
+
+      osc1.start(now);
+      osc2.start(now);
+      lfo.start(now);
+
+      this.engineOsc1 = osc1;
+      this.engineOsc2 = osc2;
+      this.engineTurbineGain = osc2Gain;
+      this.engineLfo = lfo;
+      this.engineLfoGain = lfoGain;
+      this.engineFilter = filter;
+      this.engineMasterGain = master;
+    }
+
+    if (
+      !this.engineOsc1 ||
+      !this.engineOsc2 ||
+      !this.engineLfo ||
+      !this.engineFilter ||
+      !this.engineMasterGain
+    ) {
+      return;
+    }
+
+    let f1 = 68;
+    let f2 = 136;
+    let lfoFreq = 14;
+    let cutoff = 350;
+    let targetGain = 0.04;
+
+    if (kind === 'sajha_bus') {
+      f1 = 31 + r * 46;
+      f2 = 62 + r * 92 + 1.4;
+      lfoFreq = 8.5 + r * 15;
+      cutoff = 175 + r * 390;
+      targetGain = 0.052 + r * 0.045;
+    } else if (kind === 'safa_tempo') {
+      f1 = 88 + r * 210;
+      f2 = 240 + r * 520;
+      lfoFreq = 13 + r * 18;
+      cutoff = 520 + r * 1350;
+      targetGain = 0.012 + r * 0.042;
+    } else if (kind === 'motorbike') {
+      f1 = 44 + r * 94;
+      f2 = 22 + r * 47;
+      lfoFreq = 11 + r * 26;
+      cutoff = 230 + r * 820;
+      targetGain = 0.044 + r * 0.045;
+    } else if (kind === 'car') {
+      f1 = 48 + r * 92;
+      f2 = 96 + r * 184;
+      lfoFreq = 16 + r * 26;
+      cutoff = 250 + r * 760;
+      targetGain = 0.03 + r * 0.04;
+    } else if (kind === 'plane') {
+      const airBoost = altitudeM > 0.5 ? Math.min(1, altitudeM / 18) * 0.18 : 0;
+      f1 = 38 + r * 46;
+      f2 = 290 + r * 380;
+      lfoFreq = 12 + r * 18;
+      cutoff = 190 + r * 240;
+      targetGain = 0.05 + r * 0.052 + airBoost * 0.02;
+
+      if (this.engineTurbineGain) {
+        this.engineTurbineGain.gain.setTargetAtTime(0.06 + r * 0.09, now, 0.08);
+      }
+      if (this.engineNoiseFilter && this.engineNoiseGain) {
+        this.engineNoiseFilter.frequency.setTargetAtTime(420 + r * 1450 + airBoost * 550, now, 0.08);
+        this.engineNoiseGain.gain.setTargetAtTime(0.32 + r * 0.62 + airBoost * 0.25, now, 0.08);
+      }
+    } else {
+      f1 = 68 + r * 108;
+      f2 = 136 + r * 216;
+      lfoFreq = 15 + r * 25;
+      cutoff = 300 + r * 660;
+      targetGain = 0.036 + r * 0.038;
+    }
+
+    this.engineOsc1.frequency.setTargetAtTime(f1, now, 0.055);
+    this.engineOsc2.frequency.setTargetAtTime(f2, now, 0.055);
+    this.engineLfo.frequency.setTargetAtTime(lfoFreq, now, 0.06);
+    this.engineFilter.frequency.setTargetAtTime(cutoff, now, 0.055);
+    this.engineMasterGain.gain.setTargetAtTime(targetGain, now, 0.065);
+
+    if (isBraking && r > (kind === 'sajha_bus' ? 0.3 : 0.55) && kind !== 'plane') {
+      this.playAirBrakeHiss(ctx, kind === 'sajha_bus');
+    }
+  }
+
   public playHijackStart() {
     const ctx = this.ensureContext();
     if (!ctx || this.sfxMuted) return;
     const now = ctx.currentTime;
 
-    // Door / mount clunk + quick engine rev
-    this.triggerMadalBeat(now, 130, 0.14);
+    // Door / starter clunk + quick engine crank flare
+    this.triggerMadalBeat(now, 125, 0.13);
     const osc = ctx.createOscillator();
     const lp = ctx.createBiquadFilter();
     const g = ctx.createGain();
     osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(72, now + 0.06);
-    osc.frequency.exponentialRampToValueAtTime(148, now + 0.26);
-    osc.frequency.exponentialRampToValueAtTime(98, now + 0.42);
+    osc.frequency.setValueAtTime(58, now + 0.05);
+    osc.frequency.exponentialRampToValueAtTime(142, now + 0.24);
+    osc.frequency.exponentialRampToValueAtTime(84, now + 0.42);
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(520, now + 0.06);
-    g.gain.setValueAtTime(0.001, now + 0.06);
-    g.gain.linearRampToValueAtTime(0.09, now + 0.12);
+    lp.frequency.setValueAtTime(480, now + 0.05);
+    g.gain.setValueAtTime(0.001, now + 0.05);
+    g.gain.linearRampToValueAtTime(0.085, now + 0.11);
     g.gain.exponentialRampToValueAtTime(0.0001, now + 0.44);
     osc.connect(lp);
     lp.connect(g);
     g.connect(ctx.destination);
-    osc.start(now + 0.06);
+    osc.start(now + 0.05);
     osc.stop(now + 0.46);
   }
 
-  public playVehicleHorn(kind: 'scooter' | 'motorbike' | 'safa_tempo' | 'sajha_bus') {
+  public playVehicleHorn(kind: 'scooter' | 'motorbike' | 'safa_tempo' | 'sajha_bus' | 'car' | 'plane') {
     const ctx = this.ensureContext();
     if (!ctx || this.sfxMuted) return;
     const now = ctx.currentTime;
 
-    if (kind === 'sajha_bus') {
-      // Deep dual-tone city bus air horn
-      [233.08, 293.66].forEach((freq) => {
+    if (kind === 'plane') {
+      // Twin-tone cockpit cabin chime + warm ramp horn pulse
+      [659.25, 830.61].forEach((freq, idx) => {
+        const start = now + idx * 0.11;
         const osc = ctx.createOscillator();
-        const lp = ctx.createBiquadFilter();
         const g = ctx.createGain();
-        osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(freq, now);
-        lp.type = 'lowpass';
-        lp.frequency.setValueAtTime(1100, now);
-        g.gain.setValueAtTime(0.001, now);
-        g.gain.linearRampToValueAtTime(0.085, now + 0.025);
-        g.gain.setValueAtTime(0.08, now + 0.28);
-        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.38);
-        osc.connect(lp);
-        lp.connect(g);
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, start);
+        g.gain.setValueAtTime(0.0001, start);
+        g.gain.linearRampToValueAtTime(0.095, start + 0.014);
+        g.gain.exponentialRampToValueAtTime(0.0001, start + 0.34);
+        osc.connect(g);
         g.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.36);
+      });
+      return;
+    }
+
+    if (kind === 'sajha_bus') {
+      // Twin-trumpet pneumatic bus air horn (warm brass chord + air flare)
+      const flare = ctx.createBiquadFilter();
+      flare.type = 'bandpass';
+      flare.frequency.setValueAtTime(840, now);
+      flare.Q.setValueAtTime(1.4, now);
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(1950, now);
+
+      const master = ctx.createGain();
+      master.gain.setValueAtTime(0.0001, now);
+      master.gain.linearRampToValueAtTime(0.11, now + 0.032);
+      master.gain.setValueAtTime(0.105, now + 0.34);
+      master.gain.exponentialRampToValueAtTime(0.0001, now + 0.5);
+
+      flare.connect(lp);
+      lp.connect(master);
+      master.connect(ctx.destination);
+
+      [
+        { freq: 185, type: 'sawtooth' as OscillatorType, gain: 0.55 },
+        { freq: 233.08, type: 'sawtooth' as OscillatorType, gain: 0.52 },
+        { freq: 370, type: 'triangle' as OscillatorType, gain: 0.25 },
+      ].forEach((voice) => {
+        const osc = ctx.createOscillator();
+        const vg = ctx.createGain();
+        osc.type = voice.type;
+        osc.frequency.setValueAtTime(voice.freq * 0.94, now);
+        osc.frequency.exponentialRampToValueAtTime(voice.freq, now + 0.04);
+        osc.frequency.setValueAtTime(voice.freq, now + 0.36);
+        osc.frequency.exponentialRampToValueAtTime(voice.freq * 0.96, now + 0.5);
+        vg.gain.setValueAtTime(voice.gain, now);
+        osc.connect(vg);
+        vg.connect(flare);
         osc.start(now);
-        osc.stop(now + 0.4);
+        osc.stop(now + 0.52);
       });
     } else if (kind === 'safa_tempo') {
-      // Cheery Nepali tempo "peep-peep"
-      [0, 0.15].forEach((offset) => {
-        const osc = ctx.createOscillator();
-        const g = ctx.createGain();
-        osc.type = 'square';
-        osc.frequency.setValueAtTime(520, now + offset);
+      // Classic Nepali Safa Tempo twin-disc electric horn ("peep-peep!")
+      [0, 0.165].forEach((offset) => {
+        const start = now + offset;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(1120, start);
+        bp.Q.setValueAtTime(1.3, start);
+
         const lp = ctx.createBiquadFilter();
         lp.type = 'lowpass';
-        lp.frequency.setValueAtTime(1500, now + offset);
-        g.gain.setValueAtTime(0.001, now + offset);
-        g.gain.linearRampToValueAtTime(0.05, now + offset + 0.015);
-        g.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.11);
-        osc.connect(lp);
-        lp.connect(g);
-        g.connect(ctx.destination);
-        osc.start(now + offset);
-        osc.stop(now + offset + 0.12);
+        lp.frequency.setValueAtTime(1750, start);
+
+        const master = ctx.createGain();
+        master.gain.setValueAtTime(0.0001, start);
+        master.gain.linearRampToValueAtTime(0.075, start + 0.015);
+        master.gain.setValueAtTime(0.07, start + 0.085);
+        master.gain.exponentialRampToValueAtTime(0.0001, start + 0.125);
+
+        bp.connect(lp);
+        lp.connect(master);
+        master.connect(ctx.destination);
+
+        [415, 523.25, 1245].forEach((f, idx) => {
+          const osc = ctx.createOscillator();
+          const vg = ctx.createGain();
+          osc.type = idx === 2 ? 'sine' : 'sawtooth';
+          osc.frequency.setValueAtTime(f, start);
+          vg.gain.setValueAtTime(idx === 2 ? 0.16 : 0.45, start);
+          osc.connect(vg);
+          vg.connect(bp);
+          osc.start(start);
+          osc.stop(start + 0.135);
+        });
+      });
+    } else if (kind === 'motorbike') {
+      // Windtone motorcycle disc horn (rich metallic punchy honk)
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1250, now);
+      bp.Q.setValueAtTime(1.5, now);
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(1900, now);
+
+      const master = ctx.createGain();
+      master.gain.setValueAtTime(0.0001, now);
+      master.gain.linearRampToValueAtTime(0.085, now + 0.014);
+      master.gain.setValueAtTime(0.08, now + 0.15);
+      master.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+
+      bp.connect(lp);
+      lp.connect(master);
+      master.connect(ctx.destination);
+
+      [440, 554.37, 880].forEach((f, idx) => {
+        const osc = ctx.createOscillator();
+        const vg = ctx.createGain();
+        osc.type = idx === 2 ? 'triangle' : 'sawtooth';
+        osc.frequency.setValueAtTime(f * 0.97, now);
+        osc.frequency.linearRampToValueAtTime(f, now + 0.02);
+        vg.gain.setValueAtTime(idx === 2 ? 0.22 : 0.48, now);
+        osc.connect(vg);
+        vg.connect(bp);
+        osc.start(now);
+        osc.stop(now + 0.23);
+      });
+    } else if (kind === 'car') {
+      // Rich dual-tone automotive sedan horn (G4 + B4 Fiamm-style chord)
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(980, now);
+      bp.Q.setValueAtTime(1.15, now);
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(2100, now);
+
+      const master = ctx.createGain();
+      master.gain.setValueAtTime(0.0001, now);
+      master.gain.linearRampToValueAtTime(0.095, now + 0.018);
+      master.gain.setValueAtTime(0.09, now + 0.21);
+      master.gain.exponentialRampToValueAtTime(0.0001, now + 0.31);
+
+      bp.connect(lp);
+      lp.connect(master);
+      master.connect(ctx.destination);
+
+      [
+        { freq: 392.0, type: 'sawtooth' as OscillatorType, gain: 0.46 },
+        { freq: 493.88, type: 'sawtooth' as OscillatorType, gain: 0.44 },
+        { freq: 784.0, type: 'triangle' as OscillatorType, gain: 0.2 },
+      ].forEach((voice) => {
+        const osc = ctx.createOscillator();
+        const vg = ctx.createGain();
+        osc.type = voice.type;
+        osc.frequency.setValueAtTime(voice.freq * 0.98, now);
+        osc.frequency.linearRampToValueAtTime(voice.freq, now + 0.025);
+        vg.gain.setValueAtTime(voice.gain, now);
+        osc.connect(vg);
+        vg.connect(bp);
+        osc.start(now);
+        osc.stop(now + 0.32);
       });
     } else {
-      // Crisp scooter/motorbike "beep-beep!"
-      const freq = kind === 'scooter' ? 640 : 490;
-      [0, 0.12].forEach((offset) => {
-        const osc = ctx.createOscillator();
+      // Crisp scooter twin-tap horn ("beep-beep!")
+      [0, 0.135].forEach((offset) => {
+        const start = now + offset;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(1350, start);
+        bp.Q.setValueAtTime(1.2, start);
+
         const lp = ctx.createBiquadFilter();
-        const g = ctx.createGain();
-        osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(freq, now + offset);
         lp.type = 'lowpass';
-        lp.frequency.setValueAtTime(1850, now + offset);
-        g.gain.setValueAtTime(0.001, now + offset);
-        g.gain.linearRampToValueAtTime(0.055, now + offset + 0.012);
-        g.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.09);
-        osc.connect(lp);
-        lp.connect(g);
-        g.connect(ctx.destination);
-        osc.start(now + offset);
-        osc.stop(now + offset + 0.1);
+        lp.frequency.setValueAtTime(2050, start);
+
+        const master = ctx.createGain();
+        master.gain.setValueAtTime(0.0001, start);
+        master.gain.linearRampToValueAtTime(0.072, start + 0.01);
+        master.gain.setValueAtTime(0.068, start + 0.075);
+        master.gain.exponentialRampToValueAtTime(0.0001, start + 0.105);
+
+        bp.connect(lp);
+        lp.connect(master);
+        master.connect(ctx.destination);
+
+        [512, 645].forEach((f, idx) => {
+          const osc = ctx.createOscillator();
+          const vg = ctx.createGain();
+          osc.type = idx === 0 ? 'sawtooth' : 'triangle';
+          osc.frequency.setValueAtTime(f, start);
+          vg.gain.setValueAtTime(idx === 0 ? 0.52 : 0.38, start);
+          osc.connect(vg);
+          vg.connect(bp);
+          osc.start(start);
+          osc.stop(start + 0.115);
+        });
       });
     }
   }

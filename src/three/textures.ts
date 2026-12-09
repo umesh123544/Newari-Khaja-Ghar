@@ -10,19 +10,35 @@ function seededRand(seed: number): () => number {
   };
 }
 
+const proceduralCanvasCache = new Map<string, HTMLCanvasElement>();
+
+function getOrDrawCanvas(
+  key: string,
+  width: number,
+  height: number,
+  draw: (ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement) => void
+): HTMLCanvasElement {
+  const cached = proceduralCanvasCache.get(key);
+  if (cached) return cached;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d')!;
+  draw(ctx, canvas);
+  proceduralCanvasCache.set(key, canvas);
+  return canvas;
+}
+
 export function makeWoodTexture(
   baseHex = '#9c663b',
   grainHex = '#7c4d29',
   maxAniso = 4
 ): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-  const rand = seededRand(42);
+  const canvas = getOrDrawCanvas(`wood:${baseHex}:${grainHex}`, 512, 512, (ctx) => {
+    const rand = seededRand(42);
 
-  ctx.fillStyle = baseHex;
-  ctx.fillRect(0, 0, 512, 512);
+    ctx.fillStyle = baseHex;
+    ctx.fillRect(0, 0, 512, 512);
 
   // Subtle multi-plank tone variation, fine fiber streaks & natural patina
   for (let p = 0; p < 8; p++) {
@@ -70,7 +86,8 @@ export function makeWoodTexture(
   for (let i = 0; i < 3200; i++) {
     ctx.fillStyle = rand() > 0.5 ? 'rgba(25,12,4,0.06)' : 'rgba(255,240,220,0.04)';
     ctx.fillRect(rand() * 512, rand() * 512, 2 + rand() * 4, 1);
-  }
+    }
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -81,35 +98,33 @@ export function makeWoodTexture(
 }
 
 export function makeWoodBumpTexture(maxAniso = 4): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-  const rand = seededRand(101);
+  const canvas = getOrDrawCanvas('woodBump', 512, 512, (ctx) => {
+    const rand = seededRand(101);
 
-  ctx.fillStyle = '#848484';
-  ctx.fillRect(0, 0, 512, 512);
+    ctx.fillStyle = '#848484';
+    ctx.fillRect(0, 0, 512, 512);
 
-  for (let p = 0; p < 8; p++) {
-    const y = p * 64;
-    ctx.fillStyle = '#242424';
-    ctx.fillRect(0, y, 512, 3);
-    ctx.strokeStyle = '#606060';
-    for (let g = 5; g < 60; g += 3) {
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(0, y + g);
-      ctx.bezierCurveTo(
-        170,
-        y + g + (rand() - 0.5) * 5,
-        340,
-        y + g + (rand() - 0.5) * 5,
-        512,
-        y + g
-      );
-      ctx.stroke();
+    for (let p = 0; p < 8; p++) {
+      const y = p * 64;
+      ctx.fillStyle = '#242424';
+      ctx.fillRect(0, y, 512, 3);
+      ctx.strokeStyle = '#606060';
+      for (let g = 5; g < 60; g += 3) {
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, y + g);
+        ctx.bezierCurveTo(
+          170,
+          y + g + (rand() - 0.5) * 5,
+          340,
+          y + g + (rand() - 0.5) * 5,
+          512,
+          y + g
+        );
+        ctx.stroke();
+      }
     }
-  }
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
@@ -119,20 +134,17 @@ export function makeWoodBumpTexture(maxAniso = 4): THREE.CanvasTexture {
 }
 
 export function makeBrushedMetalBumpTexture(maxAniso = 4): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d')!;
-  const rand = seededRand(88);
+  const canvas = getOrDrawCanvas('brushedMetalBump', 256, 256, (ctx) => {
+    const rand = seededRand(88);
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, 256, 256);
 
-  ctx.fillStyle = '#808080';
-  ctx.fillRect(0, 0, 256, 256);
-
-  for (let y = 0; y < 256; y++) {
-    const v = Math.floor(110 + rand() * 36);
-    ctx.fillStyle = `rgb(${v},${v},${v})`;
-    ctx.fillRect(0, y, 256, 1);
-  }
+    for (let y = 0; y < 256; y++) {
+      const v = Math.floor(110 + rand() * 36);
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(0, y, 256, 1);
+    }
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
@@ -142,28 +154,25 @@ export function makeBrushedMetalBumpTexture(maxAniso = 4): THREE.CanvasTexture {
 }
 
 export function makeHammeredMetalBumpTexture(maxAniso = 4): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d')!;
-  const rand = seededRand(77);
+  const canvas = getOrDrawCanvas('hammeredMetalBump', 256, 256, (ctx) => {
+    const rand = seededRand(77);
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, 256, 256);
 
-  ctx.fillStyle = '#808080';
-  ctx.fillRect(0, 0, 256, 256);
-
-  for (let i = 0; i < 280; i++) {
-    const x = rand() * 256;
-    const y = rand() * 256;
-    const r = 5 + rand() * 7;
-    const grad = ctx.createRadialGradient(x, y, 1, x, y, r);
-    grad.addColorStop(0, '#555555');
-    grad.addColorStop(0.7, '#999999');
-    grad.addColorStop(1, 'rgba(128,128,128,0)');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
-  }
+    for (let i = 0; i < 280; i++) {
+      const x = rand() * 256;
+      const y = rand() * 256;
+      const r = 5 + rand() * 7;
+      const grad = ctx.createRadialGradient(x, y, 1, x, y, r);
+      grad.addColorStop(0, '#555555');
+      grad.addColorStop(0.7, '#999999');
+      grad.addColorStop(1, 'rgba(128,128,128,0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
@@ -174,25 +183,20 @@ export function makeHammeredMetalBumpTexture(maxAniso = 4): THREE.CanvasTexture 
 }
 
 export function makeContactShadowTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 128;
-  const ctx = canvas.getContext('2d')!;
-  const grad = ctx.createRadialGradient(64, 64, 8, 64, 64, 62);
-  grad.addColorStop(0, 'rgba(12, 8, 4, 0.58)');
-  grad.addColorStop(0.5, 'rgba(12, 8, 4, 0.28)');
-  grad.addColorStop(1, 'rgba(12, 8, 4, 0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 128, 128);
+  const canvas = getOrDrawCanvas('contactShadow', 128, 128, (ctx) => {
+    const grad = ctx.createRadialGradient(64, 64, 8, 64, 64, 62);
+    grad.addColorStop(0, 'rgba(12, 8, 4, 0.58)');
+    grad.addColorStop(0.5, 'rgba(12, 8, 4, 0.28)');
+    grad.addColorStop(1, 'rgba(12, 8, 4, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 128);
+  });
   return new THREE.CanvasTexture(canvas);
 }
 
 export function makeSkyDomeTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 1024;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-  const rand = seededRand(12);
+  const canvas = getOrDrawCanvas('skyDome', 1024, 512, (ctx) => {
+    const rand = seededRand(12);
 
   // Warm Kathmandu afternoon sky gradient
   const skyGrad = ctx.createLinearGradient(0, 0, 0, 340);
@@ -241,7 +245,8 @@ export function makeSkyDomeTexture(): THREE.CanvasTexture {
   ctx.lineTo(1024, 512);
   ctx.lineTo(0, 512);
   ctx.closePath();
-  ctx.fill();
+    ctx.fill();
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -252,11 +257,8 @@ export function makeFoodTexture(
   kind: 'chiura' | 'choila' | 'bara' | 'chatamari' | 'aalu_tama' | 'dhau',
   maxAniso = 4
 ): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-  const rand = seededRand(kind.length * 91 + 7);
+  const canvas = getOrDrawCanvas(`food:${kind}`, 512, 512, (ctx) => {
+    const rand = seededRand(kind.length * 91 + 7);
 
   if (kind === 'chiura') {
     const base = ctx.createRadialGradient(256, 256, 20, 256, 256, 280);
@@ -423,7 +425,8 @@ export function makeFoodTexture(
       ctx.arc(90 + rand() * 332, 90 + rand() * 332, 2 + rand() * 2.5, 0, Math.PI * 2);
       ctx.fill();
     }
-  }
+    }
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -435,27 +438,25 @@ export function makeFoodBumpTexture(
   kind: 'chiura' | 'choila' | 'bara' | 'chatamari' | 'dhau',
   maxAniso = 4
 ): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d')!;
-  const rand = seededRand(kind.length * 131 + 19);
+  const canvas = getOrDrawCanvas(`foodBump:${kind}`, 256, 256, (ctx) => {
+    const rand = seededRand(kind.length * 131 + 19);
 
-  ctx.fillStyle = '#808080';
-  ctx.fillRect(0, 0, 256, 256);
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, 256, 256);
 
-  const count = kind === 'chiura' ? 950 : kind === 'dhau' ? 140 : 650;
-  for (let i = 0; i < count; i++) {
-    const v = rand() > 0.45 ? 165 + Math.floor(rand() * 70) : 55 + Math.floor(rand() * 60);
-    ctx.fillStyle = `rgb(${v},${v},${v})`;
-    ctx.beginPath();
-    if (kind === 'chiura') {
-      ctx.ellipse(rand() * 256, rand() * 256, 4 + rand() * 3, 2, rand() * Math.PI, 0, Math.PI * 2);
-    } else {
-      ctx.arc(rand() * 256, rand() * 256, 1.5 + rand() * 4.5, 0, Math.PI * 2);
+    const count = kind === 'chiura' ? 950 : kind === 'dhau' ? 140 : 650;
+    for (let i = 0; i < count; i++) {
+      const v = rand() > 0.45 ? 165 + Math.floor(rand() * 70) : 55 + Math.floor(rand() * 60);
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.beginPath();
+      if (kind === 'chiura') {
+        ctx.ellipse(rand() * 256, rand() * 256, 4 + rand() * 3, 2, rand() * Math.PI, 0, Math.PI * 2);
+      } else {
+        ctx.arc(rand() * 256, rand() * 256, 1.5 + rand() * 4.5, 0, Math.PI * 2);
+      }
+      ctx.fill();
     }
-    ctx.fill();
-  }
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.anisotropy = maxAniso;
@@ -463,11 +464,8 @@ export function makeFoodBumpTexture(
 }
 
 export function makeTreeBarkTexture(maxAniso = 4): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-  const rand = seededRand(404);
+  const canvas = getOrDrawCanvas('treeBark', 256, 512, (ctx) => {
+    const rand = seededRand(404);
 
   ctx.fillStyle = '#4e3524';
   ctx.fillRect(0, 0, 256, 512);
@@ -499,7 +497,8 @@ export function makeTreeBarkTexture(maxAniso = 4): THREE.CanvasTexture {
       by + 75
     );
     ctx.stroke();
-  }
+    }
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -510,25 +509,23 @@ export function makeTreeBarkTexture(maxAniso = 4): THREE.CanvasTexture {
 }
 
 export function makeTreeBarkBumpTexture(maxAniso = 4): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-  const rand = seededRand(405);
+  const canvas = getOrDrawCanvas('treeBarkBump', 256, 512, (ctx) => {
+    const rand = seededRand(405);
 
-  ctx.fillStyle = '#808080';
-  ctx.fillRect(0, 0, 256, 512);
-  for (let i = 0; i < 420; i++) {
-    const v = rand() > 0.5 ? 190 : 40;
-    ctx.strokeStyle = `rgb(${v},${v},${v})`;
-    ctx.lineWidth = 1.2 + rand() * 2.5;
-    const bx = rand() * 256;
-    const by = rand() * 512;
-    ctx.beginPath();
-    ctx.moveTo(bx, by);
-    ctx.lineTo(bx + (rand() - 0.5) * 8, by + 40 + rand() * 50);
-    ctx.stroke();
-  }
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, 256, 512);
+    for (let i = 0; i < 420; i++) {
+      const v = rand() > 0.5 ? 190 : 40;
+      ctx.strokeStyle = `rgb(${v},${v},${v})`;
+      ctx.lineWidth = 1.2 + rand() * 2.5;
+      const bx = rand() * 256;
+      const by = rand() * 512;
+      ctx.beginPath();
+      ctx.moveTo(bx, by);
+      ctx.lineTo(bx + (rand() - 0.5) * 8, by + 40 + rand() * 50);
+      ctx.stroke();
+    }
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
@@ -542,29 +539,27 @@ export function makeLeafCanopyTexture(
   highlightHex = '#65a30d',
   maxAniso = 4
 ): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d')!;
-  const rand = seededRand(baseHex.charCodeAt(1) * 53 + 9);
+  const canvas = getOrDrawCanvas(`leafCanopy:${baseHex}:${highlightHex}`, 256, 256, (ctx) => {
+    const rand = seededRand(baseHex.charCodeAt(1) * 53 + 9);
 
-  ctx.fillStyle = '#1b401b';
-  ctx.fillRect(0, 0, 256, 256);
+    ctx.fillStyle = '#1b401b';
+    ctx.fillRect(0, 0, 256, 256);
 
-  for (let i = 0; i < 720; i++) {
-    ctx.save();
-    ctx.translate(rand() * 256, rand() * 256);
-    ctx.rotate(rand() * Math.PI * 2);
-    const t = rand();
-    ctx.fillStyle = t > 0.65 ? highlightHex : t > 0.25 ? baseHex : '#1e4d23';
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 9 + rand() * 7, 4.5 + rand() * 3.5, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(20, 45, 16, 0.35)';
-    ctx.lineWidth = 0.8;
-    ctx.stroke();
-    ctx.restore();
-  }
+    for (let i = 0; i < 720; i++) {
+      ctx.save();
+      ctx.translate(rand() * 256, rand() * 256);
+      ctx.rotate(rand() * Math.PI * 2);
+      const t = rand();
+      ctx.fillStyle = t > 0.65 ? highlightHex : t > 0.25 ? baseHex : '#1e4d23';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 9 + rand() * 7, 4.5 + rand() * 3.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(20, 45, 16, 0.35)';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+      ctx.restore();
+    }
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -575,18 +570,16 @@ export function makeLeafCanopyTexture(
 }
 
 export function makeTerracottaTexture(baseHex = '#9a3412', maxAniso = 4): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d')!;
-  const rand = seededRand(55);
+  const canvas = getOrDrawCanvas(`terracotta:${baseHex}`, 256, 256, (ctx) => {
+    const rand = seededRand(55);
 
-  ctx.fillStyle = baseHex;
-  ctx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 2200; i++) {
-    ctx.fillStyle = rand() > 0.5 ? 'rgba(255,220,180,0.08)' : 'rgba(30,10,4,0.12)';
-    ctx.fillRect(rand() * 256, rand() * 256, 2, 2);
-  }
+    ctx.fillStyle = baseHex;
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 2200; i++) {
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(255,220,180,0.08)' : 'rgba(30,10,4,0.12)';
+      ctx.fillRect(rand() * 256, rand() * 256, 2, 2);
+    }
+  });
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAniso;
@@ -594,28 +587,26 @@ export function makeTerracottaTexture(baseHex = '#9a3412', maxAniso = 4): THREE.
 }
 
 export function makeFabricTexture(baseHex: string, maxAniso = 4): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 128;
-  const ctx = canvas.getContext('2d')!;
-  const rand = seededRand(baseHex.length * 31);
+  const canvas = getOrDrawCanvas(`fabric:${baseHex}`, 128, 128, (ctx) => {
+    const rand = seededRand(baseHex.length * 31);
 
-  ctx.fillStyle = baseHex;
-  ctx.fillRect(0, 0, 128, 128);
+    ctx.fillStyle = baseHex;
+    ctx.fillRect(0, 0, 128, 128);
 
-  // Subtle woven linen/cotton crosshatch
-  for (let y = 0; y < 128; y += 2) {
-    ctx.fillStyle = y % 4 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.07)';
-    ctx.fillRect(0, y, 128, 1);
-  }
-  for (let x = 0; x < 128; x += 2) {
-    ctx.fillStyle = x % 4 === 0 ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.05)';
-    ctx.fillRect(x, 0, 1, 128);
-  }
-  for (let i = 0; i < 300; i++) {
-    ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)';
-    ctx.fillRect(rand() * 128, rand() * 128, 2, 2);
-  }
+    // Subtle woven linen/cotton crosshatch
+    for (let y = 0; y < 128; y += 2) {
+      ctx.fillStyle = y % 4 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.07)';
+      ctx.fillRect(0, y, 128, 1);
+    }
+    for (let x = 0; x < 128; x += 2) {
+      ctx.fillStyle = x % 4 === 0 ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.05)';
+      ctx.fillRect(x, 0, 1, 128);
+    }
+    for (let i = 0; i < 300; i++) {
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)';
+      ctx.fillRect(rand() * 128, rand() * 128, 2, 2);
+    }
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -631,11 +622,8 @@ export function makeGarmentTexture(
   style: 'formal' | 'kurta' | 'puffer' | 'wool' | 'denim' | 'leather',
   maxAniso = 4
 ): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d')!;
-  const rand = seededRand(baseHex.charCodeAt(1) * 41 + style.length);
+  const canvas = getOrDrawCanvas(`garment:${baseHex}:${style}`, 256, 256, (ctx) => {
+    const rand = seededRand(baseHex.charCodeAt(1) * 41 + style.length);
 
   ctx.fillStyle = baseHex;
   ctx.fillRect(0, 0, 256, 256);
@@ -716,6 +704,7 @@ export function makeGarmentTexture(
       ctx.fillRect(rand() * 256, rand() * 256, 2, 2);
     }
   }
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -798,11 +787,9 @@ export function makeFaceTexture(
   maxAniso = 4
 ): THREE.CanvasTexture {
   const mood: PatienceMood = opts.mood ?? 'happy';
-  const canvas = document.createElement('canvas');
-  canvas.width = 1024;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-  const rand = seededRand(skinHex.charCodeAt(1) * 29 + 11);
+  const faceKey = `face:${skinHex}:${opts.browHex ?? ''}:${opts.mustache ? 1 : 0}:${opts.tika ? 1 : 0}:${opts.stubble ? 1 : 0}:${opts.wrinkles ? 1 : 0}:${mood}`;
+  const canvas = getOrDrawCanvas(faceKey, 1024, 512, (ctx) => {
+    const rand = seededRand(skinHex.charCodeAt(1) * 29 + 11);
 
   ctx.fillStyle = skinHex;
   ctx.fillRect(0, 0, 1024, 512);
@@ -1360,6 +1347,7 @@ export function makeFaceTexture(
   }
 
   ctx.restore();
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -1372,11 +1360,8 @@ export function makeBrickWallTexture(
   mortarHex = '#c7b8a1',
   maxAniso = 4
 ): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d')!;
-  const rand = seededRand(brickHex.charCodeAt(1) * 19);
+  const canvas = getOrDrawCanvas(`brick:${brickHex}:${mortarHex}`, 256, 256, (ctx) => {
+    const rand = seededRand(brickHex.charCodeAt(1) * 19);
 
   ctx.fillStyle = mortarHex;
   ctx.fillRect(0, 0, 256, 256);
@@ -1401,7 +1386,8 @@ export function makeBrickWallTexture(
   for (let i = 0; i < 1200; i++) {
     ctx.fillStyle = rand() > 0.5 ? 'rgba(20,10,5,0.08)' : 'rgba(255,230,200,0.05)';
     ctx.fillRect(rand() * 256, rand() * 256, 2, 2);
-  }
+    }
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -1412,52 +1398,49 @@ export function makeBrickWallTexture(
 }
 
 export function makeNewariWindowTexture(maxAniso = 4): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d')!;
+  const canvas = getOrDrawCanvas('newariWindow', 256, 256, (ctx) => {
+    ctx.fillStyle = '#3b1d0f';
+    ctx.fillRect(0, 0, 256, 256);
 
-  ctx.fillStyle = '#3b1d0f';
-  ctx.fillRect(0, 0, 256, 256);
+    ctx.strokeStyle = '#6b3a1e';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(10, 10, 236, 236);
 
-  ctx.strokeStyle = '#6b3a1e';
-  ctx.lineWidth = 8;
-  ctx.strokeRect(10, 10, 236, 236);
+    const glassGrad = ctx.createLinearGradient(0, 24, 256, 232);
+    glassGrad.addColorStop(0, '#1e293b');
+    glassGrad.addColorStop(0.55, '#334155');
+    glassGrad.addColorStop(1, '#78350f');
+    ctx.fillStyle = glassGrad;
+    ctx.fillRect(26, 26, 204, 204);
 
-  const glassGrad = ctx.createLinearGradient(0, 24, 256, 232);
-  glassGrad.addColorStop(0, '#1e293b');
-  glassGrad.addColorStop(0.55, '#334155');
-  glassGrad.addColorStop(1, '#78350f');
-  ctx.fillStyle = glassGrad;
-  ctx.fillRect(26, 26, 204, 204);
-
-  ctx.strokeStyle = '#4a2511';
-  ctx.lineWidth = 7;
-  for (let i = 1; i < 4; i++) {
-    const p = 26 + (204 / 4) * i;
-    ctx.beginPath();
-    ctx.moveTo(p, 26);
-    ctx.lineTo(p, 230);
-    ctx.moveTo(26, p);
-    ctx.lineTo(230, p);
-    ctx.stroke();
-  }
-
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = '#6b3a1e';
-  for (let r = 0; r < 4; r++) {
-    for (let c = 0; c < 4; c++) {
-      const x = 26 + c * 51;
-      const y = 26 + r * 51;
+    ctx.strokeStyle = '#4a2511';
+    ctx.lineWidth = 7;
+    for (let i = 1; i < 4; i++) {
+      const p = 26 + (204 / 4) * i;
       ctx.beginPath();
-      ctx.moveTo(x + 8, y + 25);
-      ctx.lineTo(x + 25, y + 8);
-      ctx.lineTo(x + 43, y + 25);
-      ctx.lineTo(x + 25, y + 43);
-      ctx.closePath();
+      ctx.moveTo(p, 26);
+      ctx.lineTo(p, 230);
+      ctx.moveTo(26, p);
+      ctx.lineTo(230, p);
       ctx.stroke();
     }
-  }
+
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#6b3a1e';
+    for (let r = 0; r < 4; r++) {
+      for (let c = 0; c < 4; c++) {
+        const x = 26 + c * 51;
+        const y = 26 + r * 51;
+        ctx.beginPath();
+        ctx.moveTo(x + 8, y + 25);
+        ctx.lineTo(x + 25, y + 8);
+        ctx.lineTo(x + 43, y + 25);
+        ctx.lineTo(x + 25, y + 43);
+        ctx.closePath();
+        ctx.stroke();
+      }
+    }
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -1466,30 +1449,28 @@ export function makeNewariWindowTexture(maxAniso = 4): THREE.CanvasTexture {
 }
 
 export function makeStonePavementTexture(maxAniso = 4): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d')!;
-  const rand = seededRand(212);
+  const canvas = getOrDrawCanvas('stonePavement', 512, 256, (ctx) => {
+    const rand = seededRand(212);
 
-  ctx.fillStyle = '#57534e';
-  ctx.fillRect(0, 0, 512, 256);
+    ctx.fillStyle = '#57534e';
+    ctx.fillRect(0, 0, 512, 256);
 
-  const w = 64;
-  const h = 42.6;
-  for (let r = 0; r < 6; r++) {
-    const off = (r % 2) * 32;
-    for (let c = -1; c < 9; c++) {
-      const v = 128 + Math.floor((rand() - 0.5) * 28);
-      ctx.fillStyle = `rgb(${v + 8}, ${v + 2}, ${v - 4})`;
-      ctx.fillRect(c * w + off + 2, r * h + 2, w - 4, h - 4);
+    const w = 64;
+    const h = 42.6;
+    for (let r = 0; r < 6; r++) {
+      const off = (r % 2) * 32;
+      for (let c = -1; c < 9; c++) {
+        const v = 128 + Math.floor((rand() - 0.5) * 28);
+        ctx.fillStyle = `rgb(${v + 8}, ${v + 2}, ${v - 4})`;
+        ctx.fillRect(c * w + off + 2, r * h + 2, w - 4, h - 4);
+      }
     }
-  }
 
-  for (let i = 0; i < 1600; i++) {
-    ctx.fillStyle = rand() > 0.5 ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.05)';
-    ctx.fillRect(rand() * 512, rand() * 256, 2, 2);
-  }
+    for (let i = 0; i < 1600; i++) {
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.05)';
+      ctx.fillRect(rand() * 512, rand() * 256, 2, 2);
+    }
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -1861,33 +1842,31 @@ export function makeBanknoteTexture(
 }
 
 export function makeRoadTexture(maxAniso = 4): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d')!;
-  const rand = seededRand(33);
+  const canvas = getOrDrawCanvas('roadAsphalt', 512, 256, (ctx) => {
+    const rand = seededRand(33);
 
-  ctx.fillStyle = '#33343a';
-  ctx.fillRect(0, 0, 512, 256);
+    ctx.fillStyle = '#33343a';
+    ctx.fillRect(0, 0, 512, 256);
 
-  // Subtle asphalt aggregate texture & worn tire lanes
-  ctx.fillStyle = 'rgba(0,0,0,0.1)';
-  ctx.fillRect(0, 48, 512, 34);
-  ctx.fillRect(0, 174, 512, 34);
+    // Subtle asphalt aggregate texture & worn tire lanes
+    ctx.fillStyle = 'rgba(0,0,0,0.1)';
+    ctx.fillRect(0, 48, 512, 34);
+    ctx.fillRect(0, 174, 512, 34);
 
-  for (let i = 0; i < 3200; i++) {
-    ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.14)';
-    ctx.fillRect(rand() * 512, rand() * 256, 2, 2);
-  }
+    for (let i = 0; i < 3200; i++) {
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.14)';
+      ctx.fillRect(rand() * 512, rand() * 256, 2, 2);
+    }
 
-  ctx.fillStyle = 'rgba(250,204,21,0.5)';
-  ctx.fillRect(0, 8, 512, 4);
-  ctx.fillRect(0, 244, 512, 4);
+    ctx.fillStyle = 'rgba(250,204,21,0.5)';
+    ctx.fillRect(0, 8, 512, 4);
+    ctx.fillRect(0, 244, 512, 4);
 
-  ctx.fillStyle = '#e5e7eb';
-  for (let x = 20; x < 512; x += 110) {
-    ctx.fillRect(x, 122, 62, 10);
-  }
+    ctx.fillStyle = '#e5e7eb';
+    for (let x = 20; x < 512; x += 110) {
+      ctx.fillRect(x, 122, 62, 10);
+    }
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -1903,14 +1882,10 @@ export function makeDhakaTexture(
   repeatX = 2,
   repeatY = 1
 ): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d')!;
-
-  // Rich crimson-maroon woven cotton base
-  ctx.fillStyle = '#8b141a';
-  ctx.fillRect(0, 0, 512, 256);
+  const canvas = getOrDrawCanvas('dhakaPattern', 512, 256, (ctx) => {
+    // Rich crimson-maroon woven cotton base
+    ctx.fillStyle = '#8b141a';
+    ctx.fillRect(0, 0, 512, 256);
 
   // Subtle horizontal & vertical handloom cotton thread slub texture
   for (let y = 0; y < 256; y += 2) {
@@ -2023,7 +1998,8 @@ export function makeDhakaTexture(
     ctx.fillStyle = '#facc15';
     ctx.fillRect(cx - 30, cy - 3, 5, 6);
     ctx.fillRect(cx + 25, cy - 3, 5, 6);
-  }
+    }
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -2376,11 +2352,8 @@ export function makeDesignedPlateTexture(
 export type PatienceMood = 'happy' | 'calm' | 'worried' | 'angry';
 
 export function makeRiverWaterTexture(maxAniso = 4): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-  const rand = seededRand(812);
+  const canvas = getOrDrawCanvas('riverWater', 512, 512, (ctx) => {
+    const rand = seededRand(812);
 
   // Rich Himalayan glacial river gradient across channel width (V)
   const grad = ctx.createLinearGradient(0, 0, 0, 512);
@@ -2422,8 +2395,9 @@ export function makeRiverWaterTexture(maxAniso = 4): THREE.CanvasTexture {
       ctx.beginPath();
       ctx.ellipse(wrapX, y, w * 0.5, 2.2 + rand() * 2.5, 0, 0, Math.PI * 2);
       ctx.fill();
+      }
     }
-  }
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -2434,30 +2408,28 @@ export function makeRiverWaterTexture(maxAniso = 4): THREE.CanvasTexture {
 }
 
 export function makeRiverBumpTexture(maxAniso = 4): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-  const rand = seededRand(919);
+  const canvas = getOrDrawCanvas('riverBump', 512, 512, (ctx) => {
+    const rand = seededRand(919);
 
-  ctx.fillStyle = '#808080';
-  ctx.fillRect(0, 0, 512, 512);
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, 512, 512);
 
-  for (let i = 0; i < 320; i++) {
-    const x = rand() * 512;
-    const y = rand() * 512;
-    const rx = 18 + rand() * 46;
-    const ry = 3 + rand() * 7;
-    const lum = Math.floor(85 + rand() * 145);
-    ctx.fillStyle = `rgba(${lum}, ${lum}, ${lum}, 0.24)`;
-    for (const wrapX of [x - 512, x, x + 512]) {
-      for (const wrapY of [y - 512, y, y + 512]) {
-        ctx.beginPath();
-        ctx.ellipse(wrapX, wrapY, rx, ry, (rand() - 0.5) * 0.2, 0, Math.PI * 2);
-        ctx.fill();
+    for (let i = 0; i < 320; i++) {
+      const x = rand() * 512;
+      const y = rand() * 512;
+      const rx = 18 + rand() * 46;
+      const ry = 3 + rand() * 7;
+      const lum = Math.floor(85 + rand() * 145);
+      ctx.fillStyle = `rgba(${lum}, ${lum}, ${lum}, 0.24)`;
+      for (const wrapX of [x - 512, x, x + 512]) {
+        for (const wrapY of [y - 512, y, y + 512]) {
+          ctx.beginPath();
+          ctx.ellipse(wrapX, wrapY, rx, ry, (rand() - 0.5) * 0.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
     }
-  }
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
@@ -2467,41 +2439,39 @@ export function makeRiverBumpTexture(maxAniso = 4): THREE.CanvasTexture {
 }
 
 export function makeHillTerrainTexture(maxAniso = 4): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-  const rand = seededRand(531);
+  const canvas = getOrDrawCanvas('hillTerrain', 512, 512, (ctx) => {
+    const rand = seededRand(531);
 
-  ctx.fillStyle = '#3b6431';
-  ctx.fillRect(0, 0, 512, 512);
+    ctx.fillStyle = '#3b6431';
+    ctx.fillRect(0, 0, 512, 512);
 
-  // Terraced Nepali hillside bands + mossy grass & rich mountain soil patches
-  for (let i = 0; i < 420; i++) {
-    const x = rand() * 512;
-    const y = rand() * 512;
-    const r = 10 + rand() * 34;
-    const tone = rand();
-    ctx.fillStyle =
-      tone < 0.35
-        ? 'rgba(42, 82, 36, 0.24)'
-        : tone < 0.72
-          ? 'rgba(79, 118, 49, 0.20)'
-          : 'rgba(92, 74, 48, 0.16)';
-    for (const wrapX of [x - 512, x, x + 512]) {
-      for (const wrapY of [y - 512, y, y + 512]) {
-        ctx.beginPath();
-        ctx.ellipse(wrapX, wrapY, r * 1.4, r * 0.7, 0, 0, Math.PI * 2);
-        ctx.fill();
+    // Terraced Nepali hillside bands + mossy grass & rich mountain soil patches
+    for (let i = 0; i < 420; i++) {
+      const x = rand() * 512;
+      const y = rand() * 512;
+      const r = 10 + rand() * 34;
+      const tone = rand();
+      ctx.fillStyle =
+        tone < 0.35
+          ? 'rgba(42, 82, 36, 0.24)'
+          : tone < 0.72
+            ? 'rgba(79, 118, 49, 0.20)'
+            : 'rgba(92, 74, 48, 0.16)';
+      for (const wrapX of [x - 512, x, x + 512]) {
+        for (const wrapY of [y - 512, y, y + 512]) {
+          ctx.beginPath();
+          ctx.ellipse(wrapX, wrapY, r * 1.4, r * 0.7, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
     }
-  }
 
-  // Fine grass & terrace contour grain
-  for (let i = 0; i < 2400; i++) {
-    ctx.fillStyle = rand() > 0.5 ? 'rgba(134,179,78,0.09)' : 'rgba(22,42,18,0.11)';
-    ctx.fillRect(rand() * 512, rand() * 512, 3 + rand() * 7, 1.5);
-  }
+    // Fine grass & terrace contour grain
+    for (let i = 0; i < 2400; i++) {
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(134,179,78,0.09)' : 'rgba(22,42,18,0.11)';
+      ctx.fillRect(rand() * 512, rand() * 512, 3 + rand() * 7, 1.5);
+    }
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -2512,33 +2482,31 @@ export function makeHillTerrainTexture(maxAniso = 4): THREE.CanvasTexture {
 }
 
 export function makeHimalayanRockTexture(maxAniso = 4): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-  const rand = seededRand(743);
+  const canvas = getOrDrawCanvas('himalayanRock', 512, 512, (ctx) => {
+    const rand = seededRand(743);
 
-  ctx.fillStyle = '#d4dde8';
-  ctx.fillRect(0, 0, 512, 512);
+    ctx.fillStyle = '#d4dde8';
+    ctx.fillRect(0, 0, 512, 512);
 
-  // Diagonal granite strata & alpine ice-ridge crevices (neutral high-key so vertexColors tint naturally)
-  for (let i = 0; i < 420; i++) {
-    const x = rand() * 512;
-    const y = rand() * 512;
-    const len = 24 + rand() * 64;
-    const shade = rand() > 0.45 ? 'rgba(255,255,255,0.22)' : 'rgba(95,112,135,0.22)';
-    ctx.strokeStyle = shade;
-    ctx.lineWidth = 1.5 + rand() * 4;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + (rand() - 0.3) * len, y + len * 0.85);
-    ctx.stroke();
-  }
+    // Diagonal granite strata & alpine ice-ridge crevices (neutral high-key so vertexColors tint naturally)
+    for (let i = 0; i < 420; i++) {
+      const x = rand() * 512;
+      const y = rand() * 512;
+      const len = 24 + rand() * 64;
+      const shade = rand() > 0.45 ? 'rgba(255,255,255,0.22)' : 'rgba(95,112,135,0.22)';
+      ctx.strokeStyle = shade;
+      ctx.lineWidth = 1.5 + rand() * 4;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + (rand() - 0.3) * len, y + len * 0.85);
+      ctx.stroke();
+    }
 
-  for (let i = 0; i < 2200; i++) {
-    ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.12)' : 'rgba(70,84,104,0.12)';
-    ctx.fillRect(rand() * 512, rand() * 512, 2 + rand() * 3, 2 + rand() * 4);
-  }
+    for (let i = 0; i < 2200; i++) {
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.12)' : 'rgba(70,84,104,0.12)';
+      ctx.fillRect(rand() * 512, rand() * 512, 2 + rand() * 3, 2 + rand() * 4);
+    }
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -2549,10 +2517,7 @@ export function makeHimalayanRockTexture(maxAniso = 4): THREE.CanvasTexture {
 }
 
 export function makeStupaEyesTexture(maxAniso = 4): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 128;
-  const ctx = canvas.getContext('2d')!;
+  const canvas = getOrDrawCanvas('stupaEyes', 256, 128, (ctx) => {
 
   // Gilded Harmika gold background with crimson/azure border
   ctx.fillStyle = '#eab308';
@@ -2609,7 +2574,8 @@ export function makeStupaEyesTexture(maxAniso = 4): THREE.CanvasTexture {
   ctx.beginPath();
   ctx.arc(128, 74, 8, Math.PI * 0.2, Math.PI * 1.9);
   ctx.quadraticCurveTo(126, 94, 134, 102);
-  ctx.stroke();
+    ctx.stroke();
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -2621,11 +2587,8 @@ export function makeBotanicalLeafSprigTexture(
   variant: 'peepal' | 'blossom' = 'peepal',
   maxAniso = 4
 ): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-  const rand = seededRand(variant === 'peepal' ? 1181 : 1297);
+  const canvas = getOrDrawCanvas(`botanicalSprig:${variant}`, 512, 512, (ctx) => {
+    const rand = seededRand(variant === 'peepal' ? 1181 : 1297);
 
   ctx.clearRect(0, 0, 512, 512);
 
@@ -2751,8 +2714,9 @@ export function makeBotanicalLeafSprigTexture(
       28 + rand() * 10,
       greens[i % greens.length],
       'rgba(217, 249, 157, 0.52)'
-    );
-  }
+      );
+    }
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -2761,42 +2725,40 @@ export function makeBotanicalLeafSprigTexture(
 }
 
 export function makeHimalayanBumpTexture(maxAniso = 4): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-  const rand = seededRand(8821);
+  const canvas = getOrDrawCanvas('himalayanBump', 512, 512, (ctx) => {
+    const rand = seededRand(8821);
 
-  ctx.fillStyle = '#7e7e7e';
-  ctx.fillRect(0, 0, 512, 512);
+    ctx.fillStyle = '#7e7e7e';
+    ctx.fillRect(0, 0, 512, 512);
 
-  // Steep vertical glacier couloir channels & serrated granite crags
-  for (let i = 0; i < 360; i++) {
-    const x = rand() * 512;
-    const y = rand() * 512;
-    const len = 28 + rand() * 88;
-    const lum = rand() > 0.46 ? 225 : 38;
-    ctx.strokeStyle = `rgba(${lum}, ${lum}, ${lum}, ${0.14 + rand() * 0.22})`;
-    ctx.lineWidth = 1.4 + rand() * 3.8;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + (rand() - 0.5) * 28, y + len);
-    ctx.stroke();
-  }
+    // Steep vertical glacier couloir channels & serrated granite crags
+    for (let i = 0; i < 360; i++) {
+      const x = rand() * 512;
+      const y = rand() * 512;
+      const len = 28 + rand() * 88;
+      const lum = rand() > 0.46 ? 225 : 38;
+      ctx.strokeStyle = `rgba(${lum}, ${lum}, ${lum}, ${0.14 + rand() * 0.22})`;
+      ctx.lineWidth = 1.4 + rand() * 3.8;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + (rand() - 0.5) * 28, y + len);
+      ctx.stroke();
+    }
 
-  // Diagonal stratified sedimentary rock ledges & wind-blown snow sastrugi
-  for (let i = 0; i < 240; i++) {
-    const x = rand() * 512;
-    const y = rand() * 512;
-    const len = 20 + rand() * 56;
-    const lum = rand() > 0.5 ? 205 : 52;
-    ctx.strokeStyle = `rgba(${lum}, ${lum}, ${lum}, 0.16)`;
-    ctx.lineWidth = 1.2 + rand() * 2.2;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + len, y + (rand() - 0.35) * len * 0.45);
-    ctx.stroke();
-  }
+    // Diagonal stratified sedimentary rock ledges & wind-blown snow sastrugi
+    for (let i = 0; i < 240; i++) {
+      const x = rand() * 512;
+      const y = rand() * 512;
+      const len = 20 + rand() * 56;
+      const lum = rand() > 0.5 ? 205 : 52;
+      ctx.strokeStyle = `rgba(${lum}, ${lum}, ${lum}, 0.16)`;
+      ctx.lineWidth = 1.2 + rand() * 2.2;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + len, y + (rand() - 0.35) * len * 0.45);
+      ctx.stroke();
+    }
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
@@ -2806,44 +2768,42 @@ export function makeHimalayanBumpTexture(maxAniso = 4): THREE.CanvasTexture {
 }
 
 export function makeJhingatiRoofTexture(maxAniso = 4): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-  const rand = seededRand(3309);
+  const canvas = getOrDrawCanvas('jhingatiRoof', 512, 512, (ctx) => {
+    const rand = seededRand(3309);
 
-  ctx.fillStyle = '#4e2010';
-  ctx.fillRect(0, 0, 512, 512);
+    ctx.fillStyle = '#4e2010';
+    ctx.fillRect(0, 0, 512, 512);
 
-  const rows = 16;
-  const cols = 18;
-  const rowH = 512 / rows;
-  const colW = 512 / cols;
+    const rows = 16;
+    const cols = 18;
+    const rowH = 512 / rows;
+    const colW = 512 / cols;
 
-  for (let r = 0; r < rows; r++) {
-    const y = r * rowH;
-    for (let c = 0; c < cols; c++) {
-      const x = c * colW;
-      const tone = Math.floor(rand() * 24 - 12);
-      ctx.fillStyle = `rgb(${84 + tone}, ${34 + Math.floor(tone * 0.5)}, ${20 + Math.floor(tone * 0.3)})`;
-      ctx.beginPath();
-      ctx.roundRect(x + 1, y + 1, colW - 2, rowH - 2, [2, 2, 8, 8]);
-      ctx.fill();
+    for (let r = 0; r < rows; r++) {
+      const y = r * rowH;
+      for (let c = 0; c < cols; c++) {
+        const x = c * colW;
+        const tone = Math.floor(rand() * 24 - 12);
+        ctx.fillStyle = `rgb(${84 + tone}, ${34 + Math.floor(tone * 0.5)}, ${20 + Math.floor(tone * 0.3)})`;
+        ctx.beginPath();
+        ctx.roundRect(x + 1, y + 1, colW - 2, rowH - 2, [2, 2, 8, 8]);
+        ctx.fill();
 
-      // Highlight rib along tile crest
-      ctx.fillStyle = 'rgba(255, 200, 165, 0.12)';
-      ctx.fillRect(x + 3, y + 2, colW * 0.3, rowH - 6);
-      // Dark shadow under overlapping shingle
-      ctx.fillStyle = 'rgba(18, 6, 3, 0.42)';
-      ctx.fillRect(x, y + rowH - 3, colW, 3);
+        // Highlight rib along tile crest
+        ctx.fillStyle = 'rgba(255, 200, 165, 0.12)';
+        ctx.fillRect(x + 3, y + 2, colW * 0.3, rowH - 6);
+        // Dark shadow under overlapping shingle
+        ctx.fillStyle = 'rgba(18, 6, 3, 0.42)';
+        ctx.fillRect(x, y + rowH - 3, colW, 3);
+      }
     }
-  }
 
-  // Subtle green temple-roof moss & weathered rain patina
-  for (let i = 0; i < 420; i++) {
-    ctx.fillStyle = rand() > 0.3 ? 'rgba(65, 92, 42, 0.14)' : 'rgba(22, 10, 6, 0.14)';
-    ctx.fillRect(rand() * 512, rand() * 512, 4 + rand() * 8, 3 + rand() * 6);
-  }
+    // Subtle green temple-roof moss & weathered rain patina
+    for (let i = 0; i < 420; i++) {
+      ctx.fillStyle = rand() > 0.3 ? 'rgba(65, 92, 42, 0.14)' : 'rgba(22, 10, 6, 0.14)';
+      ctx.fillRect(rand() * 512, rand() * 512, 4 + rand() * 8, 3 + rand() * 6);
+    }
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -2854,68 +2814,66 @@ export function makeJhingatiRoofTexture(maxAniso = 4): THREE.CanvasTexture {
 }
 
 export function makeMandirWallTexture(maxAniso = 4): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-  const rand = seededRand(6113);
+  const canvas = getOrDrawCanvas('mandirWall', 512, 512, (ctx) => {
+    const rand = seededRand(6113);
 
-  ctx.fillStyle = '#923015';
-  ctx.fillRect(0, 0, 512, 512);
+    ctx.fillStyle = '#923015';
+    ctx.fillRect(0, 0, 512, 512);
 
-  // Fine glazed Nepali Dachi Appa brick masonry
-  const rows = 20;
-  const cols = 10;
-  const rh = 512 / rows;
-  const cw = 512 / cols;
+    // Fine glazed Nepali Dachi Appa brick masonry
+    const rows = 20;
+    const cols = 10;
+    const rh = 512 / rows;
+    const cw = 512 / cols;
 
-  for (let r = 0; r < rows; r++) {
-    const offset = (r % 2) * (cw * 0.5);
-    for (let c = -1; c <= cols; c++) {
-      const bx = c * cw + offset;
-      const by = r * rh;
-      const shift = Math.floor(rand() * 24 - 12);
-      ctx.fillStyle = `rgb(${152 + shift}, ${48 + Math.floor(shift * 0.4)}, ${24 + Math.floor(shift * 0.25)})`;
-      ctx.fillRect(bx + 1.5, by + 1.5, cw - 3, rh - 3);
-      ctx.fillStyle = 'rgba(255,215,180,0.08)';
-      ctx.fillRect(bx + 2, by + 2, cw - 4, 2);
+    for (let r = 0; r < rows; r++) {
+      const offset = (r % 2) * (cw * 0.5);
+      for (let c = -1; c <= cols; c++) {
+        const bx = c * cw + offset;
+        const by = r * rh;
+        const shift = Math.floor(rand() * 24 - 12);
+        ctx.fillStyle = `rgb(${152 + shift}, ${48 + Math.floor(shift * 0.4)}, ${24 + Math.floor(shift * 0.25)})`;
+        ctx.fillRect(bx + 1.5, by + 1.5, cw - 3, rh - 3);
+        ctx.fillStyle = 'rgba(255,215,180,0.08)';
+        ctx.fillRect(bx + 2, by + 2, cw - 4, 2);
+      }
     }
-  }
 
-  // Decorative dark carved timber cornice band & brick frieze
-  ctx.fillStyle = '#3b1d0f';
-  ctx.fillRect(0, 76, 512, 34);
-  ctx.fillStyle = '#d97706';
-  for (let x = 16; x < 512; x += 32) {
-    ctx.beginPath();
-    ctx.arc(x, 93, 5, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Twin carved Newari Ankhijhya lattice windows on upper facade
-  for (const wx of [118, 394]) {
-    ctx.fillStyle = '#2d150a';
-    ctx.fillRect(wx - 46, 150, 92, 118);
-    ctx.strokeStyle = '#5c2d16';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(wx - 42, 154, 84, 110);
-    ctx.fillStyle = '#1a0b05';
-    ctx.fillRect(wx - 30, 168, 60, 82);
-    ctx.strokeStyle = '#78350f';
-    ctx.lineWidth = 2;
-    for (let gx = -20; gx <= 20; gx += 10) {
+    // Decorative dark carved timber cornice band & brick frieze
+    ctx.fillStyle = '#3b1d0f';
+    ctx.fillRect(0, 76, 512, 34);
+    ctx.fillStyle = '#d97706';
+    for (let x = 16; x < 512; x += 32) {
       ctx.beginPath();
-      ctx.moveTo(wx + gx, 168);
-      ctx.lineTo(wx + gx, 250);
-      ctx.stroke();
+      ctx.arc(x, 93, 5, 0, Math.PI * 2);
+      ctx.fill();
     }
-    for (let gy = 178; gy <= 240; gy += 12) {
-      ctx.beginPath();
-      ctx.moveTo(wx - 30, gy);
-      ctx.lineTo(wx + 30, gy);
-      ctx.stroke();
+
+    // Twin carved Newari Ankhijhya lattice windows on upper facade
+    for (const wx of [118, 394]) {
+      ctx.fillStyle = '#2d150a';
+      ctx.fillRect(wx - 46, 150, 92, 118);
+      ctx.strokeStyle = '#5c2d16';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(wx - 42, 154, 84, 110);
+      ctx.fillStyle = '#1a0b05';
+      ctx.fillRect(wx - 30, 168, 60, 82);
+      ctx.strokeStyle = '#78350f';
+      ctx.lineWidth = 2;
+      for (let gx = -20; gx <= 20; gx += 10) {
+        ctx.beginPath();
+        ctx.moveTo(wx + gx, 168);
+        ctx.lineTo(wx + gx, 250);
+        ctx.stroke();
+      }
+      for (let gy = 178; gy <= 240; gy += 12) {
+        ctx.beginPath();
+        ctx.moveTo(wx - 30, gy);
+        ctx.lineTo(wx + 30, gy);
+        ctx.stroke();
+      }
     }
-  }
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -2926,48 +2884,46 @@ export function makeMandirWallTexture(maxAniso = 4): THREE.CanvasTexture {
 }
 
 export function makeCarvedStoneTexture(maxAniso = 4): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-  const rand = seededRand(4471);
+  const canvas = getOrDrawCanvas('carvedStone', 512, 512, (ctx) => {
+    const rand = seededRand(4471);
 
-  ctx.fillStyle = '#9c9284';
-  ctx.fillRect(0, 0, 512, 512);
+    ctx.fillStyle = '#9c9284';
+    ctx.fillRect(0, 0, 512, 512);
 
-  // Chiselled Patan sandstone ashlar stone blocks + decorative frieze carvings
-  const rows = 12;
-  const rh = 512 / rows;
-  for (let r = 0; r < rows; r++) {
-    const cols = r % 3 === 0 ? 12 : 8;
-    const cw = 512 / cols;
-    const shiftX = (r % 2) * (cw * 0.45);
-    for (let c = -1; c <= cols; c++) {
-      const x = c * cw + shiftX;
-      const y = r * rh;
-      const tone = Math.floor(rand() * 22 - 11);
-      ctx.fillStyle = `rgb(${156 + tone}, ${146 + tone}, ${132 + tone})`;
-      ctx.fillRect(x + 2, y + 2, cw - 4, rh - 4);
-      ctx.fillStyle = 'rgba(255,250,240,0.14)';
-      ctx.fillRect(x + 2, y + 2, cw - 4, 3);
-      ctx.fillStyle = 'rgba(35,30,25,0.28)';
-      ctx.fillRect(x, y + rh - 2, cw, 2);
+    // Chiselled Patan sandstone ashlar stone blocks + decorative frieze carvings
+    const rows = 12;
+    const rh = 512 / rows;
+    for (let r = 0; r < rows; r++) {
+      const cols = r % 3 === 0 ? 12 : 8;
+      const cw = 512 / cols;
+      const shiftX = (r % 2) * (cw * 0.45);
+      for (let c = -1; c <= cols; c++) {
+        const x = c * cw + shiftX;
+        const y = r * rh;
+        const tone = Math.floor(rand() * 22 - 11);
+        ctx.fillStyle = `rgb(${156 + tone}, ${146 + tone}, ${132 + tone})`;
+        ctx.fillRect(x + 2, y + 2, cw - 4, rh - 4);
+        ctx.fillStyle = 'rgba(255,250,240,0.14)';
+        ctx.fillRect(x + 2, y + 2, cw - 4, 3);
+        ctx.fillStyle = 'rgba(35,30,25,0.28)';
+        ctx.fillRect(x, y + rh - 2, cw, 2);
 
-      // Lotus carving notch every 3rd row
-      if (r % 3 === 0) {
-        ctx.strokeStyle = 'rgba(72,62,52,0.45)';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(x + cw * 0.5, y + rh * 0.55, Math.min(cw, rh) * 0.24, 0, Math.PI);
-        ctx.stroke();
+        // Lotus carving notch every 3rd row
+        if (r % 3 === 0) {
+          ctx.strokeStyle = 'rgba(72,62,52,0.45)';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(x + cw * 0.5, y + rh * 0.55, Math.min(cw, rh) * 0.24, 0, Math.PI);
+          ctx.stroke();
+        }
       }
     }
-  }
 
-  for (let i = 0; i < 1800; i++) {
-    ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.06)' : 'rgba(30,28,22,0.08)';
-    ctx.fillRect(rand() * 512, rand() * 512, 2 + rand() * 3, 2);
-  }
+    for (let i = 0; i < 1800; i++) {
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.06)' : 'rgba(30,28,22,0.08)';
+      ctx.fillRect(rand() * 512, rand() * 512, 2 + rand() * 3, 2);
+    }
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -2978,30 +2934,28 @@ export function makeCarvedStoneTexture(maxAniso = 4): THREE.CanvasTexture {
 }
 
 export function makeRainCurtainTexture(maxAniso = 4): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d')!;
-  const rand = seededRand(9042);
+  const canvas = getOrDrawCanvas('rainCurtain', 256, 256, (ctx) => {
+    const rand = seededRand(9042);
 
-  ctx.clearRect(0, 0, 256, 256);
+    ctx.clearRect(0, 0, 256, 256);
 
-  for (let i = 0; i < 160; i++) {
-    const x = rand() * 256;
-    const y = rand() * 256;
-    const len = 18 + rand() * 34;
-    const alpha = 0.09 + rand() * 0.19;
-    ctx.strokeStyle = `rgba(219, 234, 254, ${alpha})`;
-    ctx.lineWidth = 0.9 + rand() * 1.1;
-    for (const wy of [y - 256, y, y + 256]) {
-      for (const wx of [x - 256, x, x + 256]) {
-        ctx.beginPath();
-        ctx.moveTo(wx, wy);
-        ctx.lineTo(wx - len * 0.1, wy + len);
-        ctx.stroke();
+    for (let i = 0; i < 160; i++) {
+      const x = rand() * 256;
+      const y = rand() * 256;
+      const len = 18 + rand() * 34;
+      const alpha = 0.09 + rand() * 0.19;
+      ctx.strokeStyle = `rgba(219, 234, 254, ${alpha})`;
+      ctx.lineWidth = 0.9 + rand() * 1.1;
+      for (const wy of [y - 256, y, y + 256]) {
+        for (const wx of [x - 256, x, x + 256]) {
+          ctx.beginPath();
+          ctx.moveTo(wx, wy);
+          ctx.lineTo(wx - len * 0.1, wy + len);
+          ctx.stroke();
+        }
       }
     }
-  }
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -3013,64 +2967,61 @@ export function makeRainCurtainTexture(maxAniso = 4): THREE.CanvasTexture {
 }
 
 export function makeGlowingNewariWindowTexture(maxAniso = 4): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d')!;
+  const canvas = getOrDrawCanvas('glowingNewariWindow', 256, 256, (ctx) => {
+    // Rich carved dark Sal wood outer frame
+    ctx.fillStyle = '#33170b';
+    ctx.fillRect(0, 0, 256, 256);
 
-  // Rich carved dark Sal wood outer frame
-  ctx.fillStyle = '#33170b';
-  ctx.fillRect(0, 0, 256, 256);
+    ctx.strokeStyle = '#6b381d';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(8, 8, 240, 240);
 
-  ctx.strokeStyle = '#6b381d';
-  ctx.lineWidth = 8;
-  ctx.strokeRect(8, 8, 240, 240);
+    // Warm candle/lamp-lit interior golden glow gradient
+    const glow = ctx.createRadialGradient(128, 138, 12, 128, 132, 132);
+    glow.addColorStop(0, '#fff7cc');
+    glow.addColorStop(0.45, '#fbbf24');
+    glow.addColorStop(0.82, '#d97706');
+    glow.addColorStop(1, '#78350f');
+    ctx.fillStyle = glow;
+    ctx.fillRect(24, 24, 208, 208);
 
-  // Warm candle/lamp-lit interior golden glow gradient
-  const glow = ctx.createRadialGradient(128, 138, 12, 128, 132, 132);
-  glow.addColorStop(0, '#fff7cc');
-  glow.addColorStop(0.45, '#fbbf24');
-  glow.addColorStop(0.82, '#d97706');
-  glow.addColorStop(1, '#78350f');
-  ctx.fillStyle = glow;
-  ctx.fillRect(24, 24, 208, 208);
-
-  // Carved wooden Ankhijhya muntins & lattice grid over the warm glow
-  ctx.strokeStyle = '#3b1b0c';
-  ctx.lineWidth = 7;
-  for (let i = 1; i < 4; i++) {
-    const p = 24 + (208 / 4) * i;
-    ctx.beginPath();
-    ctx.moveTo(p, 24);
-    ctx.lineTo(p, 232);
-    ctx.moveTo(24, p);
-    ctx.lineTo(232, p);
-    ctx.stroke();
-  }
-
-  ctx.lineWidth = 3.2;
-  ctx.strokeStyle = '#4a2210';
-  for (let r = 0; r < 4; r++) {
-    for (let c = 0; c < 4; c++) {
-      const x = 24 + c * 52;
-      const y = 24 + r * 52;
+    // Carved wooden Ankhijhya muntins & lattice grid over the warm glow
+    ctx.strokeStyle = '#3b1b0c';
+    ctx.lineWidth = 7;
+    for (let i = 1; i < 4; i++) {
+      const p = 24 + (208 / 4) * i;
       ctx.beginPath();
-      ctx.moveTo(x + 8, y + 26);
-      ctx.lineTo(x + 26, y + 8);
-      ctx.lineTo(x + 44, y + 26);
-      ctx.lineTo(x + 26, y + 44);
-      ctx.closePath();
+      ctx.moveTo(p, 24);
+      ctx.lineTo(p, 232);
+      ctx.moveTo(24, p);
+      ctx.lineTo(232, p);
       ctx.stroke();
     }
-  }
 
-  // Brass corner lotus studs on frame
-  ctx.fillStyle = '#eab308';
-  [18, 238].forEach((sx) => {
-    [18, 238].forEach((sy) => {
-      ctx.beginPath();
-      ctx.arc(sx, sy, 4.5, 0, Math.PI * 2);
-      ctx.fill();
+    ctx.lineWidth = 3.2;
+    ctx.strokeStyle = '#4a2210';
+    for (let r = 0; r < 4; r++) {
+      for (let c = 0; c < 4; c++) {
+        const x = 24 + c * 52;
+        const y = 24 + r * 52;
+        ctx.beginPath();
+        ctx.moveTo(x + 8, y + 26);
+        ctx.lineTo(x + 26, y + 8);
+        ctx.lineTo(x + 44, y + 26);
+        ctx.lineTo(x + 26, y + 44);
+        ctx.closePath();
+        ctx.stroke();
+      }
+    }
+
+    // Brass corner lotus studs on frame
+    ctx.fillStyle = '#eab308';
+    [18, 238].forEach((sx) => {
+      [18, 238].forEach((sy) => {
+        ctx.beginPath();
+        ctx.arc(sx, sy, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      });
     });
   });
 
@@ -3081,10 +3032,7 @@ export function makeGlowingNewariWindowTexture(maxAniso = 4): THREE.CanvasTextur
 }
 
 export function makeHeritageKhajaSignTexture(maxAniso = 4): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 1024;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d')!;
+  const canvas = getOrDrawCanvas('heritageKhajaSign', 1024, 256, (ctx) => {
 
   // Deep royal crimson lacquer backdrop with subtle dark wood vignette
   const bg = ctx.createLinearGradient(0, 0, 0, 256);
@@ -3152,7 +3100,8 @@ export function makeHeritageKhajaSignTexture(maxAniso = 4): THREE.CanvasTexture 
   ctx.fillStyle = '#fed7aa';
   ctx.font = '600 30px "Noto Sans Devanagari", "Mukta", sans-serif';
   ctx.fillText('✦ ताजा परिकार • प्रामाणिक स्वाद ✦', 512, 178);
-  ctx.shadowColor = 'transparent';
+    ctx.shadowColor = 'transparent';
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -3167,10 +3116,11 @@ export function makeSideShopSignTexture(
   accentHex = '#fbbf24',
   maxAniso = 4
 ): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 768;
-  canvas.height = 192;
-  const ctx = canvas.getContext('2d')!;
+  const canvas = getOrDrawCanvas(
+    `sideShopSign:${title}:${subtitle}:${bgHex}:${accentHex}`,
+    768,
+    192,
+    (ctx) => {
 
   ctx.fillStyle = bgHex;
   ctx.fillRect(0, 0, 768, 192);
@@ -3213,7 +3163,8 @@ export function makeSideShopSignTexture(
   ctx.fillStyle = '#fde68a';
   ctx.font = '600 24px "Noto Sans Devanagari", "Mukta", sans-serif';
   ctx.fillText(subtitle, 384, 136);
-  ctx.shadowColor = 'transparent';
+    ctx.shadowColor = 'transparent';
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
