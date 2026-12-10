@@ -77,6 +77,14 @@ import {
   type PlayMode,
   type StreetHudSnapshot,
 } from './streetSandbox';
+import {
+  DEFAULT_GRAPHICS_SETTINGS,
+  resolveEffectiveGraphics,
+  type CrowdDensityLevel,
+  type DrawDistanceLevel,
+  type FpsLimit,
+  type GraphicsSettings,
+} from '../game/settings';
 
 export type { PlayMode, StreetHudSnapshot };
 
@@ -294,6 +302,17 @@ export class NewariKhaja3DEngine {
   private rainIntensity = 0;
   private cloudIntensity = 0;
 
+  // Mobile performance & steering controls
+  private targetFps: FpsLimit = 60;
+  private resolutionScale = 1.0;
+  private drawDistanceLevel: DrawDistanceLevel = 'far';
+  private shadowsWanted = true;
+  private activeCrowdDensity: CrowdDensityLevel = 'high';
+  private steeringSensitivity = 1.0;
+  private lastLoopRenderAt = 0;
+  private rainActiveCount = RAIN_DROP_COUNT;
+  private splashActiveCount = RAIN_SPLASH_COUNT;
+
   constructor(
     container: HTMLElement,
     onAction: (action: ClickAction) => void,
@@ -301,7 +320,9 @@ export class NewariKhaja3DEngine {
     onTouchPreview?: (action: ClickAction | null) => void,
     onStreetHudUpdate?: (snap: StreetHudSnapshot) => void,
     onStreetCashEarned?: (amount: number, reason: string) => void,
-    onLoadProgress?: (progress: number, label: string, ready: boolean) => void
+    onLoadProgress?: (progress: number, label: string, ready: boolean) => void,
+    initialGraphics?: GraphicsSettings,
+    initialSensitivity = 1.0
   ) {
     this.container = container;
     this.onAction = onAction;
@@ -310,6 +331,28 @@ export class NewariKhaja3DEngine {
     this.onStreetHudUpdate = onStreetHudUpdate;
     this.onStreetCashEarned = onStreetCashEarned;
     this.onLoadProgress = onLoadProgress;
+
+    const initialResolved = resolveEffectiveGraphics(
+      initialGraphics ?? DEFAULT_GRAPHICS_SETTINGS
+    );
+    this.resolutionScale = initialResolved.resolutionScale;
+    this.targetFps = initialResolved.fpsLimit;
+    this.shadowsWanted = initialResolved.shadowsEnabled;
+    this.drawDistanceLevel = initialResolved.drawDistance;
+    this.activeCrowdDensity = initialResolved.crowdDensity;
+    this.steeringSensitivity = initialSensitivity;
+    this.rainActiveCount =
+      initialResolved.crowdDensity === 'low'
+        ? 360
+        : initialResolved.crowdDensity === 'normal'
+          ? 720
+          : RAIN_DROP_COUNT;
+    this.splashActiveCount =
+      initialResolved.crowdDensity === 'low'
+        ? 36
+        : initialResolved.crowdDensity === 'normal'
+          ? 72
+          : RAIN_SPLASH_COUNT;
 
     // Software WebGL guard
     this.isSoftwareGl = (() => {
@@ -329,12 +372,13 @@ export class NewariKhaja3DEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
-    this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5)
-    );
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.setPixelRatio(this.getEffectivePixelRatio());
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && this.shadowsWanted;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    this.renderer.setSize(container.clientWidth, container.clientHeight);
+    this.renderer.setSize(
+      Math.max(1, container.clientWidth),
+      Math.max(1, container.clientHeight)
+    );
     this.renderer.domElement.style.touchAction = 'none';
     this.maxAniso = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
 
@@ -367,12 +411,19 @@ export class NewariKhaja3DEngine {
     ).texture;
     pmremGenerator.dispose();
 
+    const initialFar =
+      this.drawDistanceLevel === 'near'
+        ? 185
+        : this.drawDistanceLevel === 'medium'
+          ? 310
+          : 460;
+
     // First-person shopkeeper camera behind counter with full 360° orbit & zoom
     this.camera = new THREE.PerspectiveCamera(
       54,
       Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
       0.1,
-      460
+      initialFar
     );
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = !this.isSoftwareGl;
@@ -685,6 +736,80 @@ export class NewariKhaja3DEngine {
     this.streetSandbox?.resetForNewGame();
   }
 
+  private getEffectivePixelRatio(): number {
+    if (this.isSoftwareGl) {
+      return Math.max(0.6, Math.min(1, this.resolutionScale));
+    }
+    return Math.max(0.55, Math.min(window.devicePixelRatio || 1, 1.5) * this.resolutionScale);
+  }
+
+  public applyPerformanceSettings(
+    graphics: GraphicsSettings,
+    steeringSensitivity = this.steeringSensitivity
+  ) {
+    if (this.disposed) return;
+    const resolved = resolveEffectiveGraphics(graphics);
+    this.resolutionScale = resolved.resolutionScale;
+    this.targetFps = resolved.fpsLimit;
+    this.shadowsWanted = resolved.shadowsEnabled;
+    this.drawDistanceLevel = resolved.drawDistance;
+    this.activeCrowdDensity = resolved.crowdDensity;
+    this.steeringSensitivity = steeringSensitivity;
+    this.lastLoopRenderAt = 0;
+
+    const w = Math.max(1, this.container.clientWidth);
+    const h = Math.max(1, this.container.clientHeight);
+    this.renderer.setPixelRatio(this.getEffectivePixelRatio());
+    this.renderer.setSize(w, h, false);
+
+    const shadowsOn = !this.isSoftwareGl && this.shadowsWanted;
+    this.renderer.shadowMap.enabled = shadowsOn;
+    this.renderer.shadowMap.autoUpdate = shadowsOn;
+    if (this.sunLight) {
+      this.sunLight.castShadow = shadowsOn;
+      if (shadowsOn) {
+        this.sunLight.shadow.needsUpdate = true;
+        this.lastShadowMode = null;
+      }
+    }
+
+    const farDist =
+      this.drawDistanceLevel === 'near'
+        ? 185
+        : this.drawDistanceLevel === 'medium'
+          ? 310
+          : 460;
+    if (Math.abs(this.camera.far - farDist) > 1) {
+      this.camera.far = farDist;
+      this.camera.updateProjectionMatrix();
+    }
+
+    this.rainActiveCount =
+      this.activeCrowdDensity === 'low'
+        ? 360
+        : this.activeCrowdDensity === 'normal'
+          ? 720
+          : RAIN_DROP_COUNT;
+    this.splashActiveCount =
+      this.activeCrowdDensity === 'low'
+        ? 36
+        : this.activeCrowdDensity === 'normal'
+          ? 72
+          : RAIN_SPLASH_COUNT;
+
+    if (this.rainMesh) {
+      this.rainMesh.count = this.rainActiveCount;
+    }
+    if (this.splashMesh) {
+      this.splashMesh.count = this.splashActiveCount;
+    }
+
+    this.streetSandbox?.applyPerformanceSettings(
+      this.activeCrowdDensity,
+      this.steeringSensitivity
+    );
+  }
+
   private setupLighting() {
     // Cool sky / warm wood ground bounce fill
     this.hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x573b29, 0.85);
@@ -696,17 +821,15 @@ export class NewariKhaja3DEngine {
     this.sunLightTarget.position.set(0, 0, 0);
     this.scene.add(this.sunLightTarget);
     this.sunLight.target = this.sunLightTarget;
-    this.sunLight.castShadow = !this.isSoftwareGl;
-    if (this.sunLight.castShadow) {
-      this.sunLight.shadow.mapSize.set(1024, 1024);
-      this.sunLight.shadow.camera.left = -9.5;
-      this.sunLight.shadow.camera.right = 9.5;
-      this.sunLight.shadow.camera.top = 9.5;
-      this.sunLight.shadow.camera.bottom = -9.5;
-      this.sunLight.shadow.camera.far = 38;
-      this.sunLight.shadow.bias = -0.0004;
-      this.sunLight.shadow.normalBias = 0.018;
-    }
+    this.sunLight.castShadow = !this.isSoftwareGl && this.shadowsWanted;
+    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.camera.left = -9.5;
+    this.sunLight.shadow.camera.right = 9.5;
+    this.sunLight.shadow.camera.top = 9.5;
+    this.sunLight.shadow.camera.bottom = -9.5;
+    this.sunLight.shadow.camera.far = 38;
+    this.sunLight.shadow.bias = -0.0004;
+    this.sunLight.shadow.normalBias = 0.018;
     this.scene.add(this.sunLight);
 
     // Subtle cool street rim light to separate customer silhouettes
@@ -1658,6 +1781,10 @@ export class NewariKhaja3DEngine {
         vehicleId: entry.vehicleId,
       });
     }
+    this.streetSandbox.applyPerformanceSettings(
+      this.activeCrowdDensity,
+      this.steeringSensitivity
+    );
   }
 
   public triggerStirBurst(stationIndex = 0) {
@@ -2282,9 +2409,7 @@ export class NewariKhaja3DEngine {
       if (this.disposed) return;
       const w = Math.max(1, this.container.clientWidth);
       const h = Math.max(1, this.container.clientHeight);
-      this.renderer.setPixelRatio(
-        this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5)
-      );
+      this.renderer.setPixelRatio(this.getEffectivePixelRatio());
       this.applyResponsiveCamera(w, h, !this.hasUserMovedCamera);
       this.renderer.setSize(w, h, true);
       this.projEmitAccum = 1;
@@ -2355,6 +2480,10 @@ export class NewariKhaja3DEngine {
 
   private afterDraw(cb: () => void) {
     const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    if (!gl || typeof gl.fenceSync !== 'function') {
+      this.frameId = window.setTimeout(cb, Math.max(32, Math.round(1000 / this.targetFps)));
+      return;
+    }
     const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     gl.flush();
     const poll = () => {
@@ -2377,7 +2506,15 @@ export class NewariKhaja3DEngine {
       if (this.disposed) return;
 
       const now = performance.now();
-      const dt = Math.min((now - this.lastTime) / 1000, 0.05);
+      if (!this.isSoftwareGl && this.targetFps < 60 && this.lastLoopRenderAt > 0) {
+        const minInterval = 1000 / this.targetFps - 2;
+        if (now - this.lastLoopRenderAt < minInterval) {
+          this.frameId = requestAnimationFrame(tick);
+          return;
+        }
+      }
+      this.lastLoopRenderAt = now;
+      const dt = Math.min((now - this.lastTime) / 1000, 0.065);
       this.lastTime = now;
       this.elapsed += dt;
 
@@ -2767,6 +2904,7 @@ export class NewariKhaja3DEngine {
       depthWrite: false,
     });
     this.rainMesh = new THREE.InstancedMesh(rainGeo, this.rainMat, RAIN_DROP_COUNT);
+    this.rainMesh.count = this.rainActiveCount;
     this.rainMesh.frustumCulled = false;
     this.rainMesh.visible = false;
 
@@ -2839,6 +2977,7 @@ export class NewariKhaja3DEngine {
       side: THREE.DoubleSide,
     });
     this.splashMesh = new THREE.InstancedMesh(splashGeo, this.splashMat, RAIN_SPLASH_COUNT);
+    this.splashMesh.count = this.splashActiveCount;
     this.splashMesh.frustumCulled = false;
     this.splashMesh.visible = false;
 
@@ -2909,8 +3048,18 @@ export class NewariKhaja3DEngine {
     }
     if (this.scene.fog instanceof THREE.Fog) {
       this.scene.fog.color.lerp(_targetFogColor, smooth);
-      const targetNear = this.targetWeather === 'rainy' ? 24 : this.targetWeather === 'cloudy' ? 38 : 58;
-      const targetFar = this.targetWeather === 'rainy' ? 130 : this.targetWeather === 'cloudy' ? 195 : 265;
+      const fogScale =
+        this.drawDistanceLevel === 'near'
+          ? 0.48
+          : this.drawDistanceLevel === 'medium'
+            ? 0.74
+            : 1.0;
+      const targetNear =
+        (this.targetWeather === 'rainy' ? 24 : this.targetWeather === 'cloudy' ? 38 : 58) *
+        fogScale;
+      const targetFar =
+        (this.targetWeather === 'rainy' ? 130 : this.targetWeather === 'cloudy' ? 195 : 265) *
+        fogScale;
       this.scene.fog.near += (targetNear - this.scene.fog.near) * smooth;
       this.scene.fog.far += (targetFar - this.scene.fog.far) * smooth;
     }
@@ -2954,7 +3103,7 @@ export class NewariKhaja3DEngine {
         this.farRainTex.offset.x = (this.farRainTex.offset.x + dt * 0.14) % 1;
       }
 
-      for (let i = 0; i < RAIN_DROP_COUNT; i++) {
+      for (let i = 0; i < this.rainActiveCount; i++) {
         const idx = i * 4;
         let rx = this.rainData[idx] + dt * 1.3;
         let ry = this.rainData[idx + 1] - this.rainData[idx + 3] * dt;
@@ -2979,7 +3128,7 @@ export class NewariKhaja3DEngine {
       }
       this.rainMesh.instanceMatrix.needsUpdate = true;
 
-      for (let i = 0; i < RAIN_SPLASH_COUNT; i++) {
+      for (let i = 0; i < this.splashActiveCount; i++) {
         const idx = i * 4;
         let phase = this.splashData[idx + 2] + dt * 2.1;
         if (phase >= 1) {

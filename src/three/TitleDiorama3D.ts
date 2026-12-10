@@ -38,6 +38,12 @@ import {
   type KhajaGharHouseHandle,
   type SideHeritageShopsHandle,
 } from './khajaGharHouse';
+import {
+  DEFAULT_GRAPHICS_SETTINGS,
+  resolveEffectiveGraphics,
+  type FpsLimit,
+  type GraphicsSettings,
+} from '../game/settings';
 
 const _emberDummy = new THREE.Object3D();
 const EMBER_COUNT = 42;
@@ -78,8 +84,12 @@ export class TitleDiorama3D {
   private sideShops: SideHeritageShopsHandle | null = null;
 
   private cleanupListeners = () => {};
+  private sunLight: THREE.DirectionalLight | null = null;
+  private targetFps: FpsLimit = 60;
+  private resolutionScale = 1.0;
+  private lastLoopRenderAt = 0;
 
-  constructor(container: HTMLElement) {
+  constructor(container: HTMLElement, initialGraphics?: GraphicsSettings) {
     this.container = container;
 
     this.isSoftwareGl = (() => {
@@ -161,7 +171,48 @@ export class TitleDiorama3D {
     }
 
     this.bindEvents();
+    this.applyGraphics(initialGraphics ?? DEFAULT_GRAPHICS_SETTINGS);
     this.startLoop();
+  }
+
+  private getEffectivePixelRatio(): number {
+    if (this.isSoftwareGl) return Math.max(0.6, Math.min(1, this.resolutionScale));
+    return Math.max(0.55, Math.min(window.devicePixelRatio || 1, 1.5) * this.resolutionScale);
+  }
+
+  public applyGraphics(graphics: GraphicsSettings) {
+    if (this.disposed) return;
+    const resolved = resolveEffectiveGraphics(graphics);
+    this.resolutionScale = resolved.resolutionScale;
+    this.targetFps = resolved.fpsLimit;
+    this.lastLoopRenderAt = 0;
+
+    const w = Math.max(1, this.container.clientWidth);
+    const h = Math.max(1, this.container.clientHeight);
+    this.renderer.setPixelRatio(this.getEffectivePixelRatio());
+    this.renderer.setSize(w, h, false);
+
+    const shadowsOn = !this.isSoftwareGl && resolved.shadowsEnabled;
+    this.renderer.shadowMap.enabled = shadowsOn;
+    if (this.sunLight) {
+      this.sunLight.castShadow = shadowsOn;
+      if (shadowsOn) {
+        this.sunLight.shadow.needsUpdate = true;
+      }
+    }
+
+    const farDist =
+      resolved.drawDistance === 'near' ? 165 : resolved.drawDistance === 'medium' ? 240 : 320;
+    if (Math.abs(this.camera.far - farDist) > 1) {
+      this.camera.far = farDist;
+      this.camera.updateProjectionMatrix();
+    }
+    if (this.scene.fog instanceof THREE.Fog) {
+      const fogScale =
+        resolved.drawDistance === 'near' ? 0.58 : resolved.drawDistance === 'medium' ? 0.8 : 1.0;
+      this.scene.fog.near = 32 * fogScale;
+      this.scene.fog.far = 185 * fogScale;
+    }
   }
 
   private applyResponsiveCamera(width: number, height: number) {
@@ -205,6 +256,7 @@ export class TitleDiorama3D {
       sun.shadow.camera.bottom = -5;
       sun.shadow.bias = -0.0004;
     }
+    this.sunLight = sun;
     this.scene.add(sun);
 
     const rim = new THREE.DirectionalLight(0x93c5fd, 0.65);
@@ -632,9 +684,7 @@ export class TitleDiorama3D {
       if (this.disposed) return;
       const w = Math.max(1, this.container.clientWidth);
       const h = Math.max(1, this.container.clientHeight);
-      this.renderer.setPixelRatio(
-        this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5)
-      );
+      this.renderer.setPixelRatio(this.getEffectivePixelRatio());
       this.applyResponsiveCamera(w, h);
       this.renderer.setSize(w, h, true);
     };
@@ -659,6 +709,10 @@ export class TitleDiorama3D {
 
   private afterDraw(cb: () => void) {
     const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    if (!gl || typeof gl.fenceSync !== 'function') {
+      this.frameId = window.setTimeout(cb, Math.max(32, Math.round(1000 / this.targetFps)));
+      return;
+    }
     const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     gl.flush();
     const poll = () => {
@@ -680,7 +734,15 @@ export class TitleDiorama3D {
     const tick = () => {
       if (this.disposed) return;
       const now = performance.now();
-      const dt = Math.min((now - this.lastTime) / 1000, 0.05);
+      if (!this.isSoftwareGl && this.targetFps < 60 && this.lastLoopRenderAt > 0) {
+        const minInterval = 1000 / this.targetFps - 2;
+        if (now - this.lastLoopRenderAt < minInterval) {
+          this.frameId = requestAnimationFrame(tick);
+          return;
+        }
+      }
+      this.lastLoopRenderAt = now;
+      const dt = Math.min((now - this.lastTime) / 1000, 0.065);
       this.lastTime = now;
       this.elapsed += dt;
 

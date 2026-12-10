@@ -27,6 +27,8 @@ export function TitleScreen({
   onContinue,
 }: TitleScreenProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const dioramaRef = useRef<TitleDiorama3D | null>(null);
+  const initialGraphicsRef = useRef(settings.graphics);
   const titleTiltRef = useRef<HTMLDivElement | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(() => isInFullscreen());
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -49,11 +51,17 @@ export function TitleScreen({
     const container = mountRef.current;
     if (!container) return;
 
-    const diorama = new TitleDiorama3D(container);
+    const diorama = new TitleDiorama3D(container, initialGraphicsRef.current);
+    dioramaRef.current = diorama;
     return () => {
+      dioramaRef.current = null;
       diorama.dispose();
     };
   }, []);
+
+  useEffect(() => {
+    dioramaRef.current?.applyGraphics(settings.graphics);
+  }, [settings.graphics]);
 
   // Subtle hardware-accelerated 3D tilt on the sculpted hero nameplate matching the 3D camera parallax
   useEffect(() => {

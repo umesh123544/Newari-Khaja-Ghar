@@ -65,6 +65,7 @@ import type { ClickAction, PlayMode } from './three/NewariKhaja3DEngine';
 import type { RupeeDenomination } from './components/NepaliNote';
 import { BazaarShopModal } from './components/BazaarShopModal';
 import { DaySummaryModal, PauseModal } from './components/GameModals';
+import { SettingsModal } from './components/SettingsModal';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { useLocalDateTime } from './utils/localDateTime';
 import {
@@ -222,6 +223,7 @@ export default function App() {
   const [gameState, setGameState] = useState<GameState>('TITLE_MENU');
   const [sceneReady, setSceneReady] = useState(false);
   const [bazaarOpen, setBazaarOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [playMode, setPlayMode] = useState<PlayMode>('shop');
   const [streetGameOver, setStreetGameOver] = useState(false);
   const [streetResetSignal, setStreetResetSignal] = useState(0);
@@ -511,6 +513,7 @@ export default function App() {
     nepaliAudio.setCookingSizzle(false);
     nepaliAudio.setRainAmbiance(false);
     setBazaarOpen(false);
+    setSettingsOpen(false);
     setActivePayingCustomerId(null);
     setStreetGameOver(false);
     setSceneReady(false);
@@ -2281,7 +2284,8 @@ export default function App() {
       if (gameState === 'TITLE_MENU') return;
 
       if (e.key === 'Escape') {
-        if (bazaarOpen) setBazaarOpen(false);
+        if (settingsOpen) setSettingsOpen(false);
+        else if (bazaarOpen) setBazaarOpen(false);
         else if (gameState === 'PLAYING') setGameState('PAUSED');
         else if (gameState === 'PAUSED') setGameState('PLAYING');
         return;
@@ -2314,7 +2318,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [gameState, bazaarOpen, toggleMute]);
+  }, [gameState, bazaarOpen, settingsOpen, toggleMute]);
 
 
   const missionProgress = useMemo(() => {
@@ -2403,6 +2407,8 @@ export default function App() {
         feverActive={comboBoost.active}
         actionToast={actionToast}
         resetSignal={streetResetSignal}
+        graphics={settings.graphics}
+        touchControls={settings.touchControls}
         onTick={handleTick}
         on3DAction={handle3DAction}
         onStartDishOnStation={handleStartDishOnStation}
@@ -2654,7 +2660,7 @@ export default function App() {
         />
       )}
 
-      {gameState === 'PAUSED' && !bazaarOpen && (
+      {gameState === 'PAUSED' && !bazaarOpen && !settingsOpen && (
         <PauseModal
           streakCount={streakReward.streakCount}
           streakMultiplier={streakReward.revenueMultiplier}
@@ -2663,6 +2669,7 @@ export default function App() {
           ownerName={displayOwnerName}
           onResume={() => setGameState('PLAYING')}
           onOpenBazaar={() => setBazaarOpen(true)}
+          onOpenSettings={() => setSettingsOpen(true)}
           onExitToTitle={() => {
             if (window.history.state?.newariKhajaGame) {
               window.history.replaceState(null, '');
@@ -2670,6 +2677,19 @@ export default function App() {
             exitToTitleMenu();
           }}
           onResetProgress={handleResetProgress}
+        />
+      )}
+
+      {settingsOpen && !bazaarOpen && (
+        <SettingsModal
+          settings={settings}
+          hasSavedGame={hasSavedGame}
+          onChange={handleUpdateSettings}
+          onResetProgress={() => {
+            setSettingsOpen(false);
+            handleResetProgress();
+          }}
+          onClose={() => setSettingsOpen(false)}
         />
       )}
 

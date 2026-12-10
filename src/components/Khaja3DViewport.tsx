@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  ChevronLeft,
+  ChevronRight,
   Coins,
   Flame,
   RotateCcw,
@@ -23,6 +25,12 @@ import {
   type IngredientId,
   type WeatherType,
 } from '../game/data';
+import {
+  getDefaultTouchPositions,
+  type GraphicsSettings,
+  type TouchControlSettings,
+  type TouchControlSlotId,
+} from '../game/settings';
 import {
   NewariKhaja3DEngine,
   type ClickAction,
@@ -135,6 +143,8 @@ interface Khaja3DViewportProps {
   feverActive?: boolean;
   actionToast?: ActionToast3D | null;
   resetSignal?: number;
+  graphics: GraphicsSettings;
+  touchControls: TouchControlSettings;
   onTick: (dt: number) => void;
   on3DAction: (action: ClickAction) => void;
   onStartDishOnStation: (dishId: DishId) => void;
@@ -162,6 +172,9 @@ const DEFAULT_STREET_HUD: StreetHudSnapshot = {
   wantedStars: 0,
   isDriving: false,
   drivingVehicle: null,
+  drivingVehicleHp: 100,
+  drivingVehicleMaxHp: 100,
+  drivingVehicleStage: null,
   nearbyVehicle: null,
   canEnterShop: false,
   comboHits: 0,
@@ -203,6 +216,8 @@ export function Khaja3DViewport({
   feverActive = false,
   actionToast = null,
   resetSignal = 0,
+  graphics,
+  touchControls,
   onTick,
   on3DAction,
   onStartDishOnStation,
@@ -223,6 +238,8 @@ export function Khaja3DViewport({
   const containerRef = useRef<HTMLDivElement>(null);
   const mountRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<NewariKhaja3DEngine | null>(null);
+  const initialGraphicsRef = useRef(graphics);
+  const initialSensitivityRef = useRef(touchControls.sensitivity);
   const [projected, setProjected] = useState<Record<string, ProjectedPoint>>({});
   const [loadState, setLoadState] = useState<{
     progress: number;
@@ -240,6 +257,9 @@ export function Khaja3DViewport({
   const [bloodFlash, setBloodFlash] = useState(false);
   const [joyKnob, setJoyKnob] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [brakeHeldUi, setBrakeHeldUi] = useState(false);
+  const [steerLeftUi, setSteerLeftUi] = useState(false);
+  const [steerRightUi, setSteerRightUi] = useState(false);
+  const [gasHeldUi, setGasHeldUi] = useState(false);
   const [isTouchOrMobile, setIsTouchOrMobile] = useState<boolean>(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true;
     return window.matchMedia('(max-width: 767px), (hover: none), (pointer: coarse)').matches;
@@ -250,6 +270,9 @@ export function Khaja3DViewport({
   const joyVecRef = useRef({ x: 0, y: 0 });
   const brakeHeldRef = useRef(false);
   const brakePointerRef = useRef<number | null>(null);
+  const steerLeftRef = useRef<number | null>(null);
+  const steerRightRef = useRef<number | null>(null);
+  const gasRef = useRef<number | null>(null);
 
   const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>(() => ({
     width: typeof window !== 'undefined' ? window.innerWidth : 1280,
@@ -373,7 +396,9 @@ export function Khaja3DViewport({
         if (ready) {
           onSceneReadyRef.current?.(true);
         }
-      }
+      },
+      initialGraphicsRef.current,
+      initialSensitivityRef.current
     );
     engineRef.current = engine;
 
@@ -388,12 +413,25 @@ export function Khaja3DViewport({
   }, []);
 
   useEffect(() => {
+    engineRef.current?.applyPerformanceSettings(graphics, touchControls.sensitivity);
+  }, [graphics, touchControls.sensitivity]);
+
+  useEffect(() => {
     if (!loadState.ready || loadState.dismissed) return;
     const timer = window.setTimeout(() => {
       setLoadState((prev) => (prev.ready ? { ...prev, dismissed: true } : prev));
     }, 260);
     return () => window.clearTimeout(timer);
   }, [loadState.ready, loadState.dismissed]);
+
+  const clearSteerAndGasButtons = useCallback(() => {
+    steerLeftRef.current = null;
+    steerRightRef.current = null;
+    gasRef.current = null;
+    setSteerLeftUi(false);
+    setSteerRightUi(false);
+    setGasHeldUi(false);
+  }, []);
 
   useEffect(() => {
     if (!resetSignal) return;
@@ -402,6 +440,7 @@ export function Khaja3DViewport({
     joyVecRef.current = { x: 0, y: 0 };
     brakePointerRef.current = null;
     brakeHeldRef.current = false;
+    clearSteerAndGasButtons();
     setJoyKnob({ x: 0, y: 0 });
     setBrakeHeldUi(false);
     setStreetMapOpen(false);
@@ -412,7 +451,7 @@ export function Khaja3DViewport({
     engineRef.current?.resetStreetSandbox();
     const snap = engineRef.current?.getStreetSnapshot();
     if (snap) setStreetHud(snap);
-  }, [resetSignal]);
+  }, [resetSignal, clearSteerAndGasButtons]);
 
   useEffect(() => {
     if (!streetHud.heroHurtAt || streetHud.heroHurtAt === lastHurtAtRef.current) return;
@@ -433,14 +472,34 @@ export function Khaja3DViewport({
     if (keys.has('KeyD') || keys.has('ArrowRight')) kx += 1;
     if (keys.has('KeyW') || keys.has('ArrowUp')) ky += 1;
     if (keys.has('KeyS') || keys.has('ArrowDown') || (isDriving && keys.has('Space'))) ky -= 1;
-    const mx = Math.max(-1, Math.min(1, kx + joyVecRef.current.x));
-    let my = Math.max(-1, Math.min(1, ky + joyVecRef.current.y));
+    const btnX =
+      (steerRightRef.current !== null ? 1 : 0) - (steerLeftRef.current !== null ? 1 : 0);
+    const btnY = isDriving && gasRef.current !== null ? 1 : 0;
+    const mx = Math.max(-1, Math.min(1, kx + joyVecRef.current.x + btnX));
+    let my = Math.max(-1, Math.min(1, ky + joyVecRef.current.y + btnY));
     if (isDriving && brakeHeldRef.current) {
       my = -1;
     }
     const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
     engine.setStreetInput(mx, my, sprint);
   }, []);
+
+  useEffect(() => {
+    if (streetHud.isDriving && touchControls.drivingMode === 'buttons') return;
+    if (
+      steerLeftRef.current !== null ||
+      steerRightRef.current !== null ||
+      gasRef.current !== null
+    ) {
+      clearSteerAndGasButtons();
+      pushCombinedStreetInput();
+    }
+  }, [
+    streetHud.isDriving,
+    touchControls.drivingMode,
+    clearSteerAndGasButtons,
+    pushCombinedStreetInput,
+  ]);
 
   useEffect(() => {
     if (streetHud.isDriving) return;
@@ -462,12 +521,13 @@ export function Khaja3DViewport({
     joyVecRef.current = { x: 0, y: 0 };
     brakePointerRef.current = null;
     brakeHeldRef.current = false;
+    clearSteerAndGasButtons();
     setJoyKnob({ x: 0, y: 0 });
     setBrakeHeldUi(false);
     setStreetMapOpen(false);
     engine.setStreetInput(0, 0, false);
     engine.setPlayMode(next);
-  }, [streetHud.mode, streetHud.isGameOver]);
+  }, [streetHud.mode, streetHud.isGameOver, clearSteerAndGasButtons]);
 
   // Street GTA Vice City Keyboard Controls (laptop shortcuts remain active invisibly)
   useEffect(() => {
@@ -558,6 +618,7 @@ export function Khaja3DViewport({
       joyVecRef.current = { x: 0, y: 0 };
       brakePointerRef.current = null;
       brakeHeldRef.current = false;
+      clearSteerAndGasButtons();
       setJoyKnob({ x: 0, y: 0 });
       setBrakeHeldUi(false);
       engineRef.current?.setStreetInput(0, 0, false);
@@ -571,7 +632,7 @@ export function Khaja3DViewport({
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('blur', handleBlur);
     };
-  }, [streetHud.mode, streetMapOpen, toggleStreetMode, pushCombinedStreetInput]);
+  }, [streetHud.mode, streetHud.isGameOver, streetMapOpen, toggleStreetMode, pushCombinedStreetInput, clearSteerAndGasButtons]);
 
   // Sync game state to Three.js scene
   useEffect(() => {
@@ -921,6 +982,26 @@ export function Khaja3DViewport({
       }
     }
   }
+
+  const showTouchHud =
+    touchControls.visibility === 'always' ||
+    (touchControls.visibility === 'auto' && isTouchOrMobile);
+  const defaultTouchSlots = useMemo(
+    () => getDefaultTouchPositions(touchControls.handedness),
+    [touchControls.handedness]
+  );
+  const getTouchSlotStyle = useCallback(
+    (slot: TouchControlSlotId, scale: number) => {
+      const pos = touchControls.positions[slot] ?? defaultTouchSlots[slot];
+      return {
+        left: `${pos.xPct}%`,
+        bottom: `${pos.yPct}%`,
+        opacity: touchControls.opacity,
+        transform: `translate(-50%, 50%) scale(${scale})`,
+      };
+    },
+    [touchControls.positions, touchControls.opacity, defaultTouchSlots]
+  );
 
   return (
     <div ref={containerRef} className="relative w-full h-full overflow-hidden bg-[#1a120d] touch-none">
@@ -1718,6 +1799,46 @@ export function Khaja3DViewport({
                   </div>
                 </div>
 
+                {streetHud.isDriving &&
+                  streetHud.drivingVehicleStage &&
+                  streetHud.drivingVehicleStage !== 'healthy' && (
+                    <div
+                      className={`px-3 py-1 rounded-xl border shadow-lg flex items-center gap-2 text-[11px] font-extrabold font-mono-tabular ${
+                        streetHud.drivingVehicleStage === 'burning'
+                          ? 'bg-red-950/92 border-orange-400 text-orange-200 animate-pulse'
+                          : 'bg-[#090d16]/90 border-amber-400/75 text-amber-200'
+                      }`}
+                    >
+                      <span>
+                        {streetHud.drivingVehicleStage === 'burning'
+                          ? '🔥 आगो! निस्कनुहोस्!'
+                          : '💨 धुवाँ'}
+                      </span>
+                      <div className="w-16 h-2 rounded-full bg-slate-800 overflow-hidden border border-white/20">
+                        <div
+                          className={`h-full transition-all duration-150 ${
+                            streetHud.drivingVehicleStage === 'burning'
+                              ? 'bg-gradient-to-r from-red-500 to-amber-400'
+                              : 'bg-gradient-to-r from-amber-500 to-yellow-300'
+                          }`}
+                          style={{
+                            width: `${Math.max(
+                              0,
+                              Math.min(
+                                100,
+                                Math.round(
+                                  (streetHud.drivingVehicleHp /
+                                    Math.max(1, streetHud.drivingVehicleMaxHp)) *
+                                    100
+                                )
+                              )
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
                 {streetHud.comboHits >= 2 && (
                   <div className="px-2.5 py-0.5 rounded-lg bg-gradient-to-r from-pink-600 to-amber-500 text-white text-xs font-extrabold border border-yellow-200 shadow-lg">
                     🔥 {streetHud.comboHits}× Brawl Combo
@@ -1735,189 +1856,289 @@ export function Khaja3DViewport({
                 </div>
               )}
 
-              {/* Mobile/Touch On-Screen Controls Only — Hidden on Laptop (driven cleanly via hidden keyboard shortcuts) */}
-              {isTouchOrMobile && (
+              {/* Customizable Mobile / Touch On-Screen Street Controls */}
+              {showTouchHud && (
                 <>
-                  {/* Bottom-Left Virtual Analog Stick (Move / Steer / Drive) */}
-                  <div className="pointer-events-auto fixed bottom-3 left-[max(0.6rem,env(safe-area-inset-left))] sm:left-3 z-20 flex flex-col items-start gap-1.5">
-                    <div
-                      onPointerDown={(e) => {
-                        e.currentTarget.setPointerCapture(e.pointerId);
-                        joyActiveRef.current = e.pointerId;
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        joyCenterRef.current = {
-                          x: rect.left + rect.width / 2,
-                          y: rect.top + rect.height / 2,
-                        };
-                      }}
-                      onPointerMove={(e) => {
-                        if (joyActiveRef.current !== e.pointerId) return;
-                        const dx = e.clientX - joyCenterRef.current.x;
-                        const dy = e.clientY - joyCenterRef.current.y;
-                        const maxR = 28;
-                        const dist = Math.hypot(dx, dy);
-                        const clamped = Math.min(maxR, dist);
-                        const nx = dist > 1 ? (dx / dist) * (clamped / maxR) : 0;
-                        const ny = dist > 1 ? -(dy / dist) * (clamped / maxR) : 0;
-                        joyVecRef.current = { x: nx, y: ny };
-                        setJoyKnob({ x: nx * maxR, y: -ny * maxR });
-                        pushCombinedStreetInput();
-                      }}
-                      onPointerUp={(e) => {
-                        if (joyActiveRef.current !== e.pointerId) return;
-                        joyActiveRef.current = null;
-                        joyVecRef.current = { x: 0, y: 0 };
-                        setJoyKnob({ x: 0, y: 0 });
-                        pushCombinedStreetInput();
-                      }}
-                      onPointerCancel={() => {
-                        joyActiveRef.current = null;
-                        joyVecRef.current = { x: 0, y: 0 };
-                        setJoyKnob({ x: 0, y: 0 });
-                        pushCombinedStreetInput();
-                      }}
-                      className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-[#090d16]/72 border-2 border-cyan-400/75 shadow-[0_0_16px_rgba(34,211,238,0.25)] touch-none select-none flex items-center justify-center"
-                    >
-                      <div
-                        className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-gradient-to-br from-cyan-400 to-pink-500 border-2 border-white shadow-lg pointer-events-none"
-                        style={{ transform: `translate(${joyKnob.x}px, ${joyKnob.y}px)` }}
-                      />
-                    </div>
-                  </div>
-
-                  {/* Bottom-Right Mobile Street Action Buttons & Brake Pedal */}
-                  <div className="pointer-events-auto fixed bottom-3 right-[max(0.6rem,env(safe-area-inset-right))] sm:right-3 z-20 flex flex-col items-end gap-1.5 sm:gap-2">
-                    {!streetHud.isDriving ? (
-                      <>
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => engineRef.current?.triggerStreetPunch()}
-                            className="min-h-[44px] px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 hover:brightness-110 active:scale-95 text-white border-2 border-pink-200 text-xs sm:text-sm font-extrabold shadow-xl cursor-pointer whitespace-nowrap shrink-0"
-                          >
-                            👊 Fight
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => engineRef.current?.triggerStreetVehicleAction()}
-                            onMouseDown={(e) => e.stopPropagation()}
-                            className={`min-h-[44px] px-3.5 py-2.5 rounded-xl active:scale-95 text-white border-2 text-xs sm:text-sm font-extrabold shadow-xl cursor-pointer whitespace-nowrap shrink-0 ${
-                              streetHud.nearbyVehicle
-                                ? 'bg-gradient-to-r from-cyan-500 to-blue-600 hover:brightness-110 border-cyan-100 animate-pulse'
-                                : 'bg-[#0f172a]/92 hover:bg-slate-800 border-cyan-500/50 text-cyan-200'
-                            }`}
-                          >
-                            {streetHud.nearbyVehicle === 'plane'
-                              ? '✈️ Board Plane'
-                              : streetHud.nearbyVehicle === 'helicopter'
-                                ? '🚁 Board Heli'
-                                : streetHud.nearbyVehicle
-                                  ? `🏍️ Hijack ${
-                                      streetHud.nearbyVehicle === 'car'
-                                        ? 'Car'
-                                        : streetHud.nearbyVehicle === 'sajha_bus'
-                                          ? 'Bus'
-                                          : streetHud.nearbyVehicle === 'safa_tempo'
-                                            ? 'Tempo'
-                                            : streetHud.nearbyVehicle === 'scooter'
-                                              ? 'Scooter'
-                                              : 'Bike'
-                                    }`
-                                  : '🚗 Hijack'}
-                          </button>
-                        </div>
-
+                  {/* 1. Analog Joystick OR Driving Steer + Gas Pad at 'joystick' slot */}
+                  <div
+                    className="pointer-events-auto fixed z-20 flex items-center justify-center touch-none select-none"
+                    style={getTouchSlotStyle('joystick', touchControls.joystickSize)}
+                  >
+                    {streetHud.isDriving && touchControls.drivingMode === 'buttons' ? (
+                      <div className="flex items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={toggleStreetMode}
-                          className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-extrabold border shadow-lg cursor-pointer whitespace-nowrap shrink-0 ${
-                            streetHud.canEnterShop
-                              ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-200 ring-2 ring-emerald-300 animate-bounce'
-                              : 'bg-[#1c120d]/92 hover:bg-[#2c1d15] text-amber-200 border-amber-600/70'
-                          }`}
-                        >
-                          🏪 Back to Pasal
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <div className="flex items-center gap-1.5 sm:gap-2">
-                          <button
-                            type="button"
-                            onClick={() => engineRef.current?.triggerStreetHorn()}
-                            className="min-h-[42px] px-2.5 sm:px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-[#140e0b] border-2 border-amber-100 text-[11px] sm:text-xs font-extrabold shadow-lg cursor-pointer whitespace-nowrap shrink-0"
-                          >
-                            📢 Horn
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => engineRef.current?.triggerStreetVehicleAction()}
-                            onMouseDown={(e) => e.stopPropagation()}
-                            className="min-h-[42px] px-2.5 sm:px-3 py-1.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:brightness-110 active:scale-95 text-white border-2 border-cyan-100 text-[11px] sm:text-xs font-extrabold shadow-lg cursor-pointer whitespace-nowrap shrink-0"
-                          >
-                            🚪 Exit Ride
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={toggleStreetMode}
-                            className={`min-h-[42px] px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-extrabold border shadow-lg cursor-pointer whitespace-nowrap shrink-0 ${
-                              streetHud.canEnterShop
-                                ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-200 ring-2 ring-emerald-300'
-                                : 'bg-[#1c120d]/92 hover:bg-[#2c1d15] text-amber-200 border-amber-600/70'
-                            }`}
-                          >
-                            🏪 Pasal
-                          </button>
-                        </div>
-
-                        {/* Brake / Reverse Pedal Only (no Accelerator button) */}
-                        <button
-                          type="button"
-                          aria-label="Brake and reverse"
+                          aria-label="Steer left"
                           onPointerDown={(e) => {
                             e.preventDefault();
                             e.stopPropagation();
                             e.currentTarget.setPointerCapture(e.pointerId);
-                            brakePointerRef.current = e.pointerId;
-                            brakeHeldRef.current = true;
-                            setBrakeHeldUi(true);
+                            steerLeftRef.current = e.pointerId;
+                            setSteerLeftUi(true);
                             pushCombinedStreetInput();
                           }}
                           onPointerUp={(e) => {
-                            if (brakePointerRef.current !== e.pointerId) return;
-                            brakePointerRef.current = null;
-                            brakeHeldRef.current = false;
-                            setBrakeHeldUi(false);
+                            if (steerLeftRef.current !== e.pointerId) return;
+                            steerLeftRef.current = null;
+                            setSteerLeftUi(false);
                             pushCombinedStreetInput();
                           }}
                           onPointerCancel={(e) => {
-                            if (brakePointerRef.current !== e.pointerId) return;
-                            brakePointerRef.current = null;
-                            brakeHeldRef.current = false;
-                            setBrakeHeldUi(false);
+                            if (steerLeftRef.current !== e.pointerId) return;
+                            steerLeftRef.current = null;
+                            setSteerLeftUi(false);
                             pushCombinedStreetInput();
                           }}
                           onLostPointerCapture={() => {
-                            brakePointerRef.current = null;
-                            brakeHeldRef.current = false;
-                            setBrakeHeldUi(false);
+                            steerLeftRef.current = null;
+                            setSteerLeftUi(false);
                             pushCombinedStreetInput();
                           }}
-                          className={`min-w-[82px] min-h-[56px] sm:min-w-[92px] sm:min-h-[62px] px-4 py-2 rounded-2xl border-2 flex flex-col items-center justify-center gap-0.5 text-xs sm:text-sm font-extrabold shadow-xl touch-none select-none cursor-pointer transition-transform ${
-                            brakeHeldUi
-                              ? 'bg-red-600 border-red-100 text-white translate-y-0.5 scale-95 shadow-inner'
-                              : 'bg-[#2b0f14]/94 hover:bg-[#3f161d] border-rose-400/85 text-rose-100'
+                          className={`min-w-[52px] min-h-[52px] rounded-2xl border-2 flex items-center justify-center shadow-xl touch-none select-none cursor-pointer transition-transform ${
+                            steerLeftUi
+                              ? 'bg-cyan-500 border-white text-[#08121f] scale-95'
+                              : 'bg-[#090d16]/85 border-cyan-400/80 text-cyan-100'
                           }`}
                         >
-                          <span className="text-base sm:text-lg leading-none">🛑</span>
-                          <span className="whitespace-nowrap leading-none">Brake</span>
+                          <ChevronLeft className="w-7 h-7" />
                         </button>
-                      </>
+
+                        <button
+                          type="button"
+                          aria-label="Accelerate"
+                          onPointerDown={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            e.currentTarget.setPointerCapture(e.pointerId);
+                            gasRef.current = e.pointerId;
+                            setGasHeldUi(true);
+                            pushCombinedStreetInput();
+                          }}
+                          onPointerUp={(e) => {
+                            if (gasRef.current !== e.pointerId) return;
+                            gasRef.current = null;
+                            setGasHeldUi(false);
+                            pushCombinedStreetInput();
+                          }}
+                          onPointerCancel={(e) => {
+                            if (gasRef.current !== e.pointerId) return;
+                            gasRef.current = null;
+                            setGasHeldUi(false);
+                            pushCombinedStreetInput();
+                          }}
+                          onLostPointerCapture={() => {
+                            gasRef.current = null;
+                            setGasHeldUi(false);
+                            pushCombinedStreetInput();
+                          }}
+                          className={`min-w-[52px] min-h-[52px] px-2 rounded-2xl border-2 flex flex-col items-center justify-center text-[11px] font-extrabold shadow-xl touch-none select-none cursor-pointer transition-transform ${
+                            gasHeldUi
+                              ? 'bg-emerald-500 border-white text-[#041d12] scale-95'
+                              : 'bg-[#0b251c]/88 border-emerald-400/80 text-emerald-100'
+                          }`}
+                        >
+                          <span className="text-base leading-none">⛽</span>
+                          <span className="leading-none mt-0.5">Go</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          aria-label="Steer right"
+                          onPointerDown={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            e.currentTarget.setPointerCapture(e.pointerId);
+                            steerRightRef.current = e.pointerId;
+                            setSteerRightUi(true);
+                            pushCombinedStreetInput();
+                          }}
+                          onPointerUp={(e) => {
+                            if (steerRightRef.current !== e.pointerId) return;
+                            steerRightRef.current = null;
+                            setSteerRightUi(false);
+                            pushCombinedStreetInput();
+                          }}
+                          onPointerCancel={(e) => {
+                            if (steerRightRef.current !== e.pointerId) return;
+                            steerRightRef.current = null;
+                            setSteerRightUi(false);
+                            pushCombinedStreetInput();
+                          }}
+                          onLostPointerCapture={() => {
+                            steerRightRef.current = null;
+                            setSteerRightUi(false);
+                            pushCombinedStreetInput();
+                          }}
+                          className={`min-w-[52px] min-h-[52px] rounded-2xl border-2 flex items-center justify-center shadow-xl touch-none select-none cursor-pointer transition-transform ${
+                            steerRightUi
+                              ? 'bg-cyan-500 border-white text-[#08121f] scale-95'
+                              : 'bg-[#090d16]/85 border-cyan-400/80 text-cyan-100'
+                          }`}
+                        >
+                          <ChevronRight className="w-7 h-7" />
+                        </button>
+                      </div>
+                    ) : (
+                      <div
+                        onPointerDown={(e) => {
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                          joyActiveRef.current = e.pointerId;
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          joyCenterRef.current = {
+                            x: rect.left + rect.width / 2,
+                            y: rect.top + rect.height / 2,
+                          };
+                        }}
+                        onPointerMove={(e) => {
+                          if (joyActiveRef.current !== e.pointerId) return;
+                          const dx = e.clientX - joyCenterRef.current.x;
+                          const dy = e.clientY - joyCenterRef.current.y;
+                          const maxR = 28 * touchControls.joystickSize;
+                          const dist = Math.hypot(dx, dy);
+                          const clamped = Math.min(maxR, dist);
+                          const nx = dist > 1 ? (dx / dist) * (clamped / maxR) : 0;
+                          const ny = dist > 1 ? -(dy / dist) * (clamped / maxR) : 0;
+                          joyVecRef.current = { x: nx, y: ny };
+                          setJoyKnob({ x: nx * 28, y: -ny * 28 });
+                          pushCombinedStreetInput();
+                        }}
+                        onPointerUp={(e) => {
+                          if (joyActiveRef.current !== e.pointerId) return;
+                          joyActiveRef.current = null;
+                          joyVecRef.current = { x: 0, y: 0 };
+                          setJoyKnob({ x: 0, y: 0 });
+                          pushCombinedStreetInput();
+                        }}
+                        onPointerCancel={() => {
+                          joyActiveRef.current = null;
+                          joyVecRef.current = { x: 0, y: 0 };
+                          setJoyKnob({ x: 0, y: 0 });
+                          pushCombinedStreetInput();
+                        }}
+                        className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-[#090d16]/72 border-2 border-cyan-400/75 shadow-[0_0_16px_rgba(34,211,238,0.25)] touch-none select-none flex items-center justify-center"
+                      >
+                        <div
+                          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-gradient-to-br from-cyan-400 to-pink-500 border-2 border-white shadow-lg pointer-events-none"
+                          style={{ transform: `translate(${joyKnob.x}px, ${joyKnob.y}px)` }}
+                        />
+                      </div>
                     )}
                   </div>
+
+                  {/* 2. Primary Action: Fight (on foot) / Horn (driving) */}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      streetHud.isDriving
+                        ? engineRef.current?.triggerStreetHorn()
+                        : engineRef.current?.triggerStreetPunch()
+                    }
+                    style={getTouchSlotStyle('primaryAction', touchControls.buttonSize)}
+                    className={`pointer-events-auto fixed z-20 active:scale-95 border-2 font-extrabold shadow-xl cursor-pointer whitespace-nowrap touch-none select-none ${
+                      streetHud.isDriving
+                        ? 'min-h-[44px] px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#140e0b] border-amber-100 text-xs sm:text-sm'
+                        : 'min-h-[44px] px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 hover:brightness-110 text-white border-pink-200 text-xs sm:text-sm'
+                    }`}
+                  >
+                    {streetHud.isDriving ? '📢 Horn' : '👊 Fight'}
+                  </button>
+
+                  {/* 3. Vehicle Action: Hijack / Board Plane / Exit Ride */}
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.triggerStreetVehicleAction()}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    style={getTouchSlotStyle('vehicleAction', touchControls.buttonSize)}
+                    className={`pointer-events-auto fixed z-20 min-h-[44px] px-3 sm:px-3.5 py-2 sm:py-2.5 rounded-xl active:scale-95 text-white border-2 text-xs sm:text-sm font-extrabold shadow-xl cursor-pointer whitespace-nowrap touch-none select-none ${
+                      streetHud.isDriving
+                        ? 'bg-gradient-to-r from-cyan-500 to-blue-600 hover:brightness-110 border-cyan-100'
+                        : streetHud.nearbyVehicle
+                          ? 'bg-gradient-to-r from-cyan-500 to-blue-600 hover:brightness-110 border-cyan-100 animate-pulse'
+                          : 'bg-[#0f172a]/92 hover:bg-slate-800 border-cyan-500/50 text-cyan-200'
+                    }`}
+                  >
+                    {streetHud.isDriving
+                      ? '🚪 Exit Ride'
+                      : streetHud.nearbyVehicle === 'plane'
+                        ? '✈️ Board Plane'
+                        : streetHud.nearbyVehicle === 'helicopter'
+                          ? '🚁 Board Heli'
+                          : streetHud.nearbyVehicle
+                            ? `🏍️ Hijack ${
+                                streetHud.nearbyVehicle === 'car'
+                                  ? 'Car'
+                                  : streetHud.nearbyVehicle === 'sajha_bus'
+                                    ? 'Bus'
+                                    : streetHud.nearbyVehicle === 'safa_tempo'
+                                      ? 'Tempo'
+                                      : streetHud.nearbyVehicle === 'scooter'
+                                        ? 'Scooter'
+                                        : 'Bike'
+                              }`
+                            : '🚗 Hijack'}
+                  </button>
+
+                  {/* 4. Back to Pasal Action */}
+                  {!streetHud.isDriving && (
+                    <button
+                      type="button"
+                      onClick={toggleStreetMode}
+                      style={getTouchSlotStyle('shopAction', touchControls.buttonSize)}
+                      className={`pointer-events-auto fixed z-20 min-h-[42px] px-3 py-1.5 rounded-lg text-xs font-extrabold border shadow-lg cursor-pointer whitespace-nowrap touch-none select-none ${
+                        streetHud.canEnterShop
+                          ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-200 ring-2 ring-emerald-300 animate-bounce'
+                          : 'bg-[#1c120d]/92 hover:bg-[#2c1d15] text-amber-200 border-amber-600/70'
+                      }`}
+                    >
+                      🏪 Back to Pasal
+                    </button>
+                  )}
+
+                  {/* 5. Brake / Reverse Pedal when driving (plus compact Pasal return pill above) */}
+                  {streetHud.isDriving && (
+                    <button
+                      type="button"
+                      aria-label="Brake and reverse"
+                      style={getTouchSlotStyle('brakeAction', touchControls.buttonSize)}
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                        brakePointerRef.current = e.pointerId;
+                        brakeHeldRef.current = true;
+                        setBrakeHeldUi(true);
+                        pushCombinedStreetInput();
+                      }}
+                      onPointerUp={(e) => {
+                        if (brakePointerRef.current !== e.pointerId) return;
+                        brakePointerRef.current = null;
+                        brakeHeldRef.current = false;
+                        setBrakeHeldUi(false);
+                        pushCombinedStreetInput();
+                      }}
+                      onPointerCancel={(e) => {
+                        if (brakePointerRef.current !== e.pointerId) return;
+                        brakePointerRef.current = null;
+                        brakeHeldRef.current = false;
+                        setBrakeHeldUi(false);
+                        pushCombinedStreetInput();
+                      }}
+                      onLostPointerCapture={() => {
+                        brakePointerRef.current = null;
+                        brakeHeldRef.current = false;
+                        setBrakeHeldUi(false);
+                        pushCombinedStreetInput();
+                      }}
+                      className={`pointer-events-auto fixed z-20 min-w-[80px] min-h-[54px] sm:min-w-[90px] sm:min-h-[60px] px-3.5 py-2 rounded-2xl border-2 flex flex-col items-center justify-center gap-0.5 text-xs sm:text-sm font-extrabold shadow-xl touch-none select-none cursor-pointer transition-colors ${
+                        brakeHeldUi
+                          ? 'bg-red-600 border-red-100 text-white shadow-inner'
+                          : 'bg-[#2b0f14]/94 hover:bg-[#3f161d] border-rose-400/85 text-rose-100'
+                      }`}
+                    >
+                      <span className="text-base sm:text-lg leading-none">🛑</span>
+                      <span className="whitespace-nowrap leading-none">Brake</span>
+                    </button>
+                  )}
                 </>
               )}
             </>

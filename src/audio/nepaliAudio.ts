@@ -140,7 +140,7 @@ class NepaliAudioEngine {
   private rainStopTimer: number | null = null;
 
   // Dynamic continuous vehicle engine sound
-  private engineKind: 'scooter' | 'motorbike' | 'safa_tempo' | 'sajha_bus' | 'car' | 'plane' | 'helicopter' | null = null;
+  private engineKind: 'scooter' | 'motorbike' | 'safa_tempo' | 'sajha_bus' | 'car' | 'police_car' | 'plane' | 'helicopter' | null = null;
   private engineOsc1: OscillatorNode | null = null;
   private engineOsc2: OscillatorNode | null = null;
   private engineTurbineGain: GainNode | null = null;
@@ -153,6 +153,15 @@ class NepaliAudioEngine {
   private engineMasterGain: GainNode | null = null;
   private lastAirBrakeAt = 0;
   private lastSirenAt = 0;
+  private lastCrashSfxAt = 0;
+  private lastIgniteSfxAt = 0;
+
+  // Concurrent overhead Police Helicopter pursuit rotor wash loop
+  private policeChopperActive = false;
+  private policeChopperOsc: OscillatorNode | null = null;
+  private policeChopperNoise: AudioBufferSourceNode | null = null;
+  private policeChopperFilter: BiquadFilterNode | null = null;
+  private policeChopperGain: GainNode | null = null;
 
   // Broadcast dynamics soft-limiter so boosted AI voice & game SFX never clip
   private masterCompressor: DynamicsCompressorNode | null = null;
@@ -193,6 +202,7 @@ class NepaliAudioEngine {
               this.wantRainAmbiance = keepWant;
             }
             this.stopVehicleEngineImmediate();
+            this.stopPoliceChopperAudioImmediate();
             this.stopSkyBirdsTimerOnly();
           } else {
             if (this.wantFolkMusic && !this.musicMuted) {
@@ -329,6 +339,7 @@ class NepaliAudioEngine {
     if (sfxMuted) {
       this.setCookingSizzle(false);
       this.stopVehicleEngineImmediate();
+      this.stopPoliceChopperAudioImmediate();
       this.stopSkyBirdsTimerOnly();
       const keepWantRain = this.wantRainAmbiance;
       this.stopRainNodesOnly();
@@ -1789,6 +1800,99 @@ class NepaliAudioEngine {
     this.engineKind = null;
   }
 
+  private stopPoliceChopperAudioImmediate() {
+    this.policeChopperActive = false;
+    for (const src of [this.policeChopperOsc, this.policeChopperNoise]) {
+      if (!src) continue;
+      try {
+        src.stop();
+        src.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+    for (const node of [this.policeChopperFilter, this.policeChopperGain]) {
+      if (!node) continue;
+      try {
+        node.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+    this.policeChopperOsc = null;
+    this.policeChopperNoise = null;
+    this.policeChopperFilter = null;
+    this.policeChopperGain = null;
+  }
+
+  public setPoliceChopperAudio(active: boolean, distanceRatio = 0.7) {
+    if (!active || this.sfxMuted) {
+      if (this.policeChopperActive) {
+        this.stopPoliceChopperAudioImmediate();
+      }
+      return;
+    }
+
+    const ctx = this.ensureContext();
+    if (!ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const prox = Math.max(0.18, Math.min(1, distanceRatio));
+
+    if (!this.policeChopperActive) {
+      this.stopPoliceChopperAudioImmediate();
+      this.policeChopperActive = true;
+
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(28, now);
+
+      const nLen = Math.floor(ctx.sampleRate * 1.6);
+      const nBuf = ctx.createBuffer(1, nLen, ctx.sampleRate);
+      const nd = nBuf.getChannelData(0);
+      let b0 = 0;
+      for (let i = 0; i < nLen; i++) {
+        const w = Math.random() * 2 - 1;
+        b0 = 0.94 * b0 + w * 0.06;
+        const chop = 0.45 + 0.55 * Math.sin((i / ctx.sampleRate) * Math.PI * 2 * 13.8);
+        nd[i] = b0 * 1.5 * chop;
+      }
+      const noise = ctx.createBufferSource();
+      noise.buffer = nBuf;
+      noise.loop = true;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(280, now);
+      filter.Q.setValueAtTime(1.1, now);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+
+      const oscG = ctx.createGain();
+      oscG.gain.setValueAtTime(0.28, now);
+
+      osc.connect(oscG);
+      oscG.connect(filter);
+      noise.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.getMasterOut(ctx));
+
+      osc.start(now);
+      noise.start(now);
+
+      this.policeChopperOsc = osc;
+      this.policeChopperNoise = noise;
+      this.policeChopperFilter = filter;
+      this.policeChopperGain = gain;
+    }
+
+    if (this.policeChopperFilter && this.policeChopperGain && this.policeChopperOsc) {
+      this.policeChopperOsc.frequency.setTargetAtTime(27 + prox * 5, now, 0.1);
+      this.policeChopperFilter.frequency.setTargetAtTime(220 + prox * 280, now, 0.1);
+      this.policeChopperGain.gain.setTargetAtTime(0.032 + prox * 0.085, now, 0.12);
+    }
+  }
+
   private playAirBrakeHiss(ctx: AudioContext, heavyBus: boolean) {
     const nowMs = performance.now();
     if (nowMs - this.lastAirBrakeAt < 1100) return;
@@ -1823,7 +1927,7 @@ class NepaliAudioEngine {
   }
 
   public updateVehicleEngine(
-    kind: 'scooter' | 'motorbike' | 'safa_tempo' | 'sajha_bus' | 'car' | 'plane' | 'helicopter' | null,
+    kind: 'scooter' | 'motorbike' | 'safa_tempo' | 'sajha_bus' | 'car' | 'police_car' | 'plane' | 'helicopter' | null,
     speedRatio: number,
     isBraking = false,
     active = true,
@@ -1876,13 +1980,13 @@ class NepaliAudioEngine {
         filter.Q.setValueAtTime(2.3, now);
         lfo.type = 'sine';
         lfoGain.gain.setValueAtTime(0.022, now);
-      } else if (kind === 'car') {
+      } else if (kind === 'car' || kind === 'police_car') {
         osc1.type = 'triangle';
         osc2.type = 'sawtooth';
-        osc2Gain.gain.setValueAtTime(0.32, now);
-        filter.Q.setValueAtTime(1.2, now);
+        osc2Gain.gain.setValueAtTime(kind === 'police_car' ? 0.36 : 0.32, now);
+        filter.Q.setValueAtTime(kind === 'police_car' ? 1.45 : 1.2, now);
         lfo.type = 'sine';
-        lfoGain.gain.setValueAtTime(0.012, now);
+        lfoGain.gain.setValueAtTime(0.014, now);
       } else if (kind === 'helicopter') {
         // Authentic rescue helicopter: deep turboshaft thump + blade-slap chopper pulse + rotor wash
         osc1.type = 'sawtooth';
@@ -2030,12 +2134,13 @@ class NepaliAudioEngine {
       lfoFreq = 11 + r * 26;
       cutoff = 230 + r * 820;
       targetGain = 0.068 + r * 0.068;
-    } else if (kind === 'car') {
-      f1 = 48 + r * 92;
-      f2 = 96 + r * 184;
+    } else if (kind === 'car' || kind === 'police_car') {
+      const policeBoost = kind === 'police_car' ? 1.1 : 1.0;
+      f1 = (48 + r * 92) * policeBoost;
+      f2 = (96 + r * 184) * policeBoost;
       lfoFreq = 16 + r * 26;
-      cutoff = 250 + r * 760;
-      targetGain = 0.05 + r * 0.064;
+      cutoff = 260 + r * 800;
+      targetGain = 0.052 + r * 0.066;
     } else if (kind === 'helicopter') {
       const airLoad = altitudeM > 0.25 ? Math.min(1, altitudeM / 12) * 0.22 : 0;
       f1 = 27 + r * 14 + airLoad * 8;
@@ -2111,11 +2216,36 @@ class NepaliAudioEngine {
     osc.stop(now + 0.46);
   }
 
-  public playVehicleHorn(kind: 'scooter' | 'motorbike' | 'safa_tempo' | 'sajha_bus' | 'car' | 'plane' | 'helicopter') {
+  public playVehicleHorn(kind: 'scooter' | 'motorbike' | 'safa_tempo' | 'sajha_bus' | 'car' | 'police_car' | 'plane' | 'helicopter') {
     const ctx = this.ensureContext();
     if (!ctx || this.sfxMuted) return;
     const now = ctx.currentTime;
     const out = this.getMasterOut(ctx);
+
+    if (kind === 'police_car') {
+      // Tactical Police Interceptor dual-burst yelp chirp
+      [0, 0.21].forEach((offset, idx) => {
+        const start = now + offset;
+        const osc = ctx.createOscillator();
+        const bp = ctx.createBiquadFilter();
+        const g = ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(idx === 0 ? 640 : 840, start);
+        osc.frequency.exponentialRampToValueAtTime(idx === 0 ? 980 : 620, start + 0.16);
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(1150, start);
+        bp.Q.setValueAtTime(1.1, start);
+        g.gain.setValueAtTime(0.0001, start);
+        g.gain.linearRampToValueAtTime(0.18, start + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.0001, start + 0.18);
+        osc.connect(bp);
+        bp.connect(g);
+        g.connect(out);
+        osc.start(start);
+        osc.stop(start + 0.2);
+      });
+      return;
+    }
 
     if (kind === 'helicopter') {
       // Rescue Helicopter twin-pulse PA horn / rescue beacon tone
@@ -2336,6 +2466,173 @@ class NepaliAudioEngine {
         });
       });
     }
+  }
+
+  public playVehicleCrash(intensity = 0.65) {
+    const ctx = this.ensureContext();
+    if (!ctx || this.sfxMuted) return;
+    const nowMs = performance.now();
+    if (nowMs - this.lastCrashSfxAt < 180) return;
+    this.lastCrashSfxAt = nowMs;
+
+    const now = ctx.currentTime;
+    const out = this.getMasterOut(ctx);
+    const power = Math.max(0.2, Math.min(1.25, intensity));
+
+    // Heavy chassis impact thump
+    const thump = ctx.createOscillator();
+    const thumpG = ctx.createGain();
+    thump.type = 'triangle';
+    thump.frequency.setValueAtTime(115 + power * 45, now);
+    thump.frequency.exponentialRampToValueAtTime(34, now + 0.19);
+    thumpG.gain.setValueAtTime(0.0001, now);
+    thumpG.gain.linearRampToValueAtTime(0.28 * power, now + 0.012);
+    thumpG.gain.exponentialRampToValueAtTime(0.0001, now + 0.21);
+    thump.connect(thumpG);
+    thumpG.connect(out);
+    thump.start(now);
+    thump.stop(now + 0.23);
+
+    // Metallic crunch / scrape noise burst
+    const dur = 0.16 + power * 0.12;
+    const len = Math.floor(ctx.sampleRate * dur);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      d[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.32));
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buf;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(920 + power * 480, now);
+    bp.frequency.exponentialRampToValueAtTime(420, now + dur);
+    bp.Q.setValueAtTime(1.2, now);
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.24 * power, now);
+    ng.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    noise.connect(bp);
+    bp.connect(ng);
+    ng.connect(out);
+    noise.start(now);
+  }
+
+  public playFireIgnite() {
+    const ctx = this.ensureContext();
+    if (!ctx || this.sfxMuted) return;
+    const nowMs = performance.now();
+    if (nowMs - this.lastIgniteSfxAt < 650) return;
+    this.lastIgniteSfxAt = nowMs;
+
+    const now = ctx.currentTime;
+    const out = this.getMasterOut(ctx);
+    const dur = 0.55;
+    const len = Math.floor(ctx.sampleRate * dur);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    let b0 = 0;
+    for (let i = 0; i < len; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.88 * b0 + white * 0.12;
+      const crackle = Math.random() < 0.025 ? white * 0.9 : 0;
+      const env = Math.sin(Math.min(1, i / (len * 0.18)) * (Math.PI / 2)) * Math.exp(-i / (len * 0.55));
+      d[i] = (b0 * 1.6 + crackle) * env;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(640, now);
+    bp.frequency.exponentialRampToValueAtTime(1680, now + 0.18);
+    bp.frequency.exponentialRampToValueAtTime(520, now + dur);
+    bp.Q.setValueAtTime(0.75, now);
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.24, now + 0.05);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(out);
+    src.start(now);
+  }
+
+  public playVehicleExplosion(distanceRatio = 1.0) {
+    const ctx = this.ensureContext();
+    if (!ctx || this.sfxMuted) return;
+    const now = ctx.currentTime;
+    const out = this.getMasterOut(ctx);
+    const atten = Math.max(0.16, Math.min(1.0, distanceRatio));
+
+    // 1. Sub-bass shockwave boom
+    const sub = ctx.createOscillator();
+    const subG = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(118, now);
+    sub.frequency.exponentialRampToValueAtTime(24, now + 0.58);
+    subG.gain.setValueAtTime(0.0001, now);
+    subG.gain.linearRampToValueAtTime(0.46 * atten, now + 0.018);
+    subG.gain.exponentialRampToValueAtTime(0.0001, now + 0.65);
+    sub.connect(subG);
+    subG.connect(out);
+    sub.start(now);
+    sub.stop(now + 0.68);
+
+    // 2. Heavy rumble blast roar tail (filtered brown-white noise)
+    const roarDur = 1.45;
+    const rLen = Math.floor(ctx.sampleRate * roarDur);
+    const rBuf = ctx.createBuffer(1, rLen, ctx.sampleRate);
+    const rd = rBuf.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < rLen; i++) {
+      const white = Math.random() * 2 - 1;
+      last = (last + 0.09 * white) / 1.09;
+      const env = Math.exp(-i / (rLen * 0.34));
+      rd[i] = (last * 2.6 + white * 0.25) * env;
+    }
+    const rSrc = ctx.createBufferSource();
+    rSrc.buffer = rBuf;
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(1350 * (0.45 + 0.55 * atten), now);
+    lp.frequency.exponentialRampToValueAtTime(140, now + roarDur);
+
+    const rg = ctx.createGain();
+    rg.gain.setValueAtTime(0.001, now);
+    rg.gain.linearRampToValueAtTime(0.42 * atten, now + 0.025);
+    rg.gain.exponentialRampToValueAtTime(0.0001, now + roarDur);
+
+    rSrc.connect(lp);
+    lp.connect(rg);
+    rg.connect(out);
+    rSrc.start(now);
+
+    // 3. Staggered shrapnel / fiery debris crackles
+    [0.09, 0.22, 0.38].forEach((offset, idx) => {
+      const start = now + offset;
+      const pLen = Math.floor(ctx.sampleRate * 0.09);
+      const pBuf = ctx.createBuffer(1, pLen, ctx.sampleRate);
+      const pd = pBuf.getChannelData(0);
+      for (let i = 0; i < pLen; i++) {
+        pd[i] = (Math.random() * 2 - 1) * Math.exp(-i / (pLen * 0.28));
+      }
+      const pSrc = ctx.createBufferSource();
+      pSrc.buffer = pBuf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1450 - idx * 240, start);
+      bp.Q.setValueAtTime(1.5, start);
+      const pg = ctx.createGain();
+      pg.gain.setValueAtTime(0.14 * atten, start);
+      pg.gain.exponentialRampToValueAtTime(0.0001, start + 0.09);
+      pSrc.connect(bp);
+      bp.connect(pg);
+      pg.connect(out);
+      pSrc.start(start);
+    });
   }
 }
 

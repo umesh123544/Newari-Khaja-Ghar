@@ -248,6 +248,7 @@ interface PauseModalProps {
   ownerName?: string;
   onResume: () => void;
   onOpenBazaar: () => void;
+  onOpenSettings?: () => void;
   onExitToTitle: () => void;
   onResetProgress: () => void;
 }
@@ -260,6 +261,7 @@ export function PauseModal({
   ownerName = 'साहुजी',
   onResume,
   onOpenBazaar,
+  onOpenSettings,
   onExitToTitle,
   onResetProgress,
 }: PauseModalProps) {
@@ -291,7 +293,7 @@ export function PauseModal({
           </div>
         </div>
 
-        {/* Clean 2x2 Action Grid without unnecessary icons */}
+        {/* Clean Action Grid */}
         <div className="p-4 sm:p-5 grid grid-cols-2 gap-2.5 w-full bg-[#fbf6ee]">
           <button
             onClick={onResume}
@@ -305,6 +307,14 @@ export function PauseModal({
           >
             बजार पसल · Shop
           </button>
+          {onOpenSettings && (
+            <button
+              onClick={onOpenSettings}
+              className="col-span-2 py-2.5 px-3 rounded-xl bg-[#f3e7d1] hover:bg-[#ead7b7] border border-[#d5ba91] text-[#3b200f] text-xs sm:text-sm font-extrabold transition-colors cursor-pointer shadow-xs"
+            >
+              ⚙️ सेटिङ (मोबाइल स्मूथ र जॉयस्टिक) · Settings
+            </button>
+          )}
           <button
             onClick={onExitToTitle}
             className="py-3 px-3 rounded-xl bg-[#fffdf8] hover:bg-[#f6ead4] border border-[#d5ba91] text-[#4a2a14] text-xs sm:text-sm font-bold transition-colors cursor-pointer shadow-xs"

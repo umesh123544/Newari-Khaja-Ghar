@@ -3383,7 +3383,7 @@ export function createRectangularJhingatiRoof(
 
 export function createPoliceOfficerMesh(maxAniso = 4): CustomerRig {
   const group = new THREE.Group();
-  group.add(createContactShadow(0.28, 0.24, 0.55));
+  group.add(createContactShadow(0.29, 0.25, 0.58));
 
   const skinBumpTex = makeSkinBumpTexture();
   const skinHex = '#d59a70';
@@ -3403,21 +3403,48 @@ export function createPoliceOfficerMesh(maxAniso = 4): CustomerRig {
     map: makeGarmentTexture('#0f172a', 'formal', maxAniso),
     roughness: 0.82,
   });
+  const tacticalVestMat = new THREE.MeshStandardMaterial({
+    color: 0x0f172a,
+    roughness: 0.68,
+    metalness: 0.14,
+  });
+  const neonReflectMat = new THREE.MeshStandardMaterial({
+    color: 0xd9f99d,
+    emissive: 0x84cc16,
+    emissiveIntensity: 0.25,
+    roughness: 0.34,
+  });
+  const silverReflectMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    roughness: 0.18,
+    metalness: 0.78,
+  });
   const leatherMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.36 });
-  const shoeMat = new THREE.MeshStandardMaterial({ color: 0x09090b, roughness: 0.32 });
+  const shoeMat = new THREE.MeshStandardMaterial({ color: 0x09090b, roughness: 0.28, metalness: 0.18 });
   const brassMat = new THREE.MeshStandardMaterial({
     color: 0xfbbf24,
     roughness: 0.22,
     metalness: 0.9,
   });
+  const chromeMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    roughness: 0.14,
+    metalness: 0.94,
+  });
+  const sunglassMat = new THREE.MeshPhysicalMaterial({
+    color: 0x090d16,
+    roughness: 0.08,
+    metalness: 0.75,
+    clearcoat: 1.0,
+  });
   const crimsonMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.62 });
 
   const legProfile = [
     new THREE.Vector2(0, 0),
-    new THREE.Vector2(0.054, 0.02),
-    new THREE.Vector2(0.06, 0.24),
-    new THREE.Vector2(0.07, 0.42),
-    new THREE.Vector2(0.08, 0.62),
+    new THREE.Vector2(0.056, 0.02),
+    new THREE.Vector2(0.064, 0.24),
+    new THREE.Vector2(0.072, 0.42),
+    new THREE.Vector2(0.082, 0.62),
     new THREE.Vector2(0, 0.62),
   ];
   const legGeo = new THREE.LatheGeometry(legProfile, 14);
@@ -3429,48 +3456,70 @@ export function createPoliceOfficerMesh(maxAniso = 4): CustomerRig {
     legMesh.position.y = -0.62;
     legPivot.add(legMesh);
 
-    const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.011, 8, 14), pantsMat);
+    // Side navy trouser stripe & knee guard pad
+    const trouserStripe = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.5, 0.028), crimsonMat);
+    trouserStripe.position.set(xPos < 0 ? -0.068 : 0.068, -0.32, 0);
+    legPivot.add(trouserStripe);
+
+    const kneePad = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.095, 0.032), tacticalVestMat);
+    kneePad.position.set(0, -0.32, 0.065);
+    legPivot.add(kneePad);
+
+    // High-ankle patrol boot + laced cuff + rugged lug sole
+    const bootShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.056, 0.14, 12), shoeMat);
+    bootShaft.position.set(0, -0.56, 0.008);
+    legPivot.add(bootShaft);
+
+    const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.057, 0.011, 8, 14), leatherMat);
     cuff.rotation.x = Math.PI / 2;
-    cuff.position.y = -0.58;
+    cuff.position.set(0, -0.5, 0.008);
     legPivot.add(cuff);
 
-    const bootSole = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.032, 0.22), shoeMat);
-    bootSole.position.set(0, -0.646, 0.036);
+    const bootSole = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.036, 0.23), leatherMat);
+    bootSole.position.set(0, -0.648, 0.038);
     legPivot.add(bootSole);
 
-    const bootUpper = new THREE.Mesh(new THREE.CapsuleGeometry(0.05, 0.1, 6, 10), shoeMat);
+    const bootUpper = new THREE.Mesh(new THREE.CapsuleGeometry(0.052, 0.105, 6, 10), shoeMat);
     bootUpper.rotation.x = Math.PI / 2;
-    bootUpper.position.set(0, -0.616, 0.032);
+    bootUpper.position.set(0, -0.616, 0.034);
     legPivot.add(bootUpper);
 
     return legPivot;
   };
 
-  const leftLeg = makeLeg(-0.105);
-  const rightLeg = makeLeg(0.105);
+  const leftLeg = makeLeg(-0.108);
+  const rightLeg = makeLeg(0.108);
   group.add(leftLeg, rightLeg);
 
-  const hip = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.168, 0.125, 14), pantsMat);
+  const hip = new THREE.Mesh(new THREE.CylinderGeometry(0.184, 0.17, 0.13, 14), pantsMat);
   hip.scale.set(1.06, 1, 0.68);
   hip.position.y = 0.67;
   group.add(hip);
 
-  // Wide Sam Browne Police Duty Belt + Brass Buckle + Radio Pouch
-  const belt = new THREE.Mesh(new THREE.TorusGeometry(0.178, 0.02, 8, 22), leatherMat);
+  // Wide Sam Browne Police Duty Belt + Brass Buckle + Holster + Handcuff & Radio Pouches
+  const belt = new THREE.Mesh(new THREE.TorusGeometry(0.182, 0.022, 8, 22), leatherMat);
   belt.rotation.x = Math.PI / 2;
   belt.scale.set(1.07, 0.72, 1.35);
   belt.position.y = 0.72;
   group.add(belt);
 
-  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.034, 0.016), brassMat);
-  buckle.position.set(0, 0.72, 0.132);
+  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.038, 0.018), brassMat);
+  buckle.position.set(0, 0.72, 0.136);
   group.add(buckle);
 
-  const holster = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.12, 0.085), leatherMat);
-  holster.position.set(-0.195, 0.68, 0.02);
+  const holster = new THREE.Mesh(new THREE.BoxGeometry(0.054, 0.125, 0.09), leatherMat);
+  holster.position.set(-0.2, 0.68, 0.02);
   group.add(holster);
 
-  // Tailored Officer Tunic Torso
+  const cuffCase = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.088, 0.072), leatherMat);
+  cuffCase.position.set(0.198, 0.69, 0.04);
+  group.add(cuffCase);
+
+  const magPouch = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.084, 0.045), leatherMat);
+  magPouch.position.set(0.125, 0.705, 0.126);
+  group.add(magPouch);
+
+  // Tailored Officer Tunic Torso + Tactical Chest Vest + Reflective Patrol Striping
   const torsoProfile = [
     new THREE.Vector2(0, 0),
     new THREE.Vector2(0.168, 0.02),
@@ -3485,65 +3534,120 @@ export function createPoliceOfficerMesh(maxAniso = 4): CustomerRig {
   torsoMesh.position.y = 0.705;
   group.add(torsoMesh);
 
-  // Diagonal Sam Browne cross-chest strap
+  // Tailored Police Tactical Chest Vest & High-Vis Reflective Trim
+  const vestPanel = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, 0.255), tacticalVestMat);
+  vestPanel.position.set(0, 0.99, 0.005);
+  group.add(vestPanel);
+
+  [0.86, 1.07].forEach((sy) => {
+    const frontReflect = new THREE.Mesh(new THREE.BoxGeometry(0.326, 0.026, 0.262), silverReflectMat);
+    frontReflect.position.set(0, sy, 0.005);
+    group.add(frontReflect);
+  });
+  [-0.095, 0.095].forEach((rx) => {
+    const vertTrim = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.28, 0.264), neonReflectMat);
+    vertTrim.position.set(rx, 0.99, 0.005);
+    group.add(vertTrim);
+  });
+
+  // Back "POLICE" high-contrast placard
+  const backPlacard = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.24, 0.075),
+    new THREE.MeshBasicMaterial({
+      map: makeSignTexture('NEPAL POLICE', '#0f172a', '#d9f99d', maxAniso),
+    })
+  );
+  backPlacard.rotation.y = Math.PI;
+  backPlacard.position.set(0, 1.08, -0.128);
+  group.add(backPlacard);
+
+  // Diagonal Sam Browne cross-chest strap + Crimson whistle lanyard cord
   const crossStrapCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(-0.15, 1.21, -0.02),
-    new THREE.Vector3(-0.02, 1.0, 0.138),
+    new THREE.Vector3(-0.02, 1.0, 0.145),
     new THREE.Vector3(0.14, 0.74, 0.08),
   ]);
   group.add(new THREE.Mesh(new THREE.TubeGeometry(crossStrapCurve, 14, 0.014, 6, false), leatherMat));
 
-  // Brass chest badge, button placket, and shoulder epaulettes
-  const badge = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.01, 6), brassMat);
+  const lanyardCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.13, 1.22, 0.02),
+    new THREE.Vector3(-0.1, 1.12, 0.138),
+    new THREE.Vector3(-0.06, 1.02, 0.14),
+  ]);
+  group.add(new THREE.Mesh(new THREE.TubeGeometry(lanyardCurve, 10, 0.007, 6, false), crimsonMat));
+
+  // Brass Nepal Police Shield Crest, Chest Nameplate & Shoulder Walkie-Talkie Radio
+  const badge = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.012, 6), brassMat);
   badge.rotation.x = Math.PI / 2;
-  badge.position.set(-0.075, 1.08, 0.135);
+  badge.position.set(-0.075, 1.11, 0.14);
   group.add(badge);
 
-  [0.82, 0.92, 1.02, 1.12].forEach((by) => {
-    const btn = new THREE.Mesh(new THREE.SphereGeometry(0.009, 8, 6), brassMat);
-    btn.position.set(0, by, 0.135);
-    group.add(btn);
-  });
+  const nameTag = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.022, 0.012), chromeMat);
+  nameTag.position.set(0.08, 1.09, 0.14);
+  group.add(nameTag);
 
-  [-0.145, 0.145].forEach((ex) => {
-    const epaulette = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.016, 0.055), tunicMat);
-    epaulette.position.set(ex, 1.215, 0);
+  const radioBody = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.078, 0.032), tacticalVestMat);
+  radioBody.position.set(-0.125, 1.13, 0.132);
+  group.add(radioBody);
+  const radioAnt = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.006, 0.12, 6), leatherMat);
+  radioAnt.position.set(-0.14, 1.22, 0.132);
+  group.add(radioAnt);
+
+  [-0.148, 0.148].forEach((ex) => {
+    const epaulette = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.018, 0.058), tunicMat);
+    epaulette.position.set(ex, 1.218, 0);
     epaulette.rotation.z = ex < 0 ? 0.18 : -0.18;
     group.add(epaulette);
-    const pip = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.01, 8), brassMat);
-    pip.position.set(ex * 1.06, 1.226, 0);
-    group.add(pip);
+    [-0.016, 0.016].forEach((pOff) => {
+      const pip = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.01, 6), brassMat);
+      pip.position.set(ex * 1.05 + pOff * 0.5, 1.23, 0);
+      group.add(pip);
+    });
   });
 
-  // Arms + Wooden Police Lathi Baton in Right Hand!
+  // Arms + Police Patch + Wooden/Brass-Tipped Lathi Baton in Right Hand!
   const makeArm = (xPos: number, isRight: boolean) => {
     const armPivot = new THREE.Group();
     armPivot.position.set(xPos, 1.135, 0);
 
-    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.052, 10, 10), tunicMat);
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.054, 10, 10), tunicMat);
     armPivot.add(cap);
-    const sleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.047, 0.19, 6, 10), tunicMat);
+    const sleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.19, 6, 10), tunicMat);
     sleeve.position.y = -0.135;
     armPivot.add(sleeve);
-    const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.16, 6, 10), tunicMat);
+
+    // Shoulder Nepal Police Crimson Arm Patch
+    const armPatch = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.055, 0.048), crimsonMat);
+    armPatch.position.set(isRight ? 0.048 : -0.048, -0.075, 0);
+    armPivot.add(armPatch);
+
+    const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.043, 0.16, 6, 10), tunicMat);
     forearm.position.y = -0.335;
     armPivot.add(forearm);
 
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.036, 10, 8), skinMat);
-    hand.position.set(0, -0.45, 0.008);
+    const cuffWatch = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.022, 10), leatherMat);
+    cuffWatch.position.y = -0.415;
+    armPivot.add(cuffWatch);
+
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.037, 10, 8), skinMat);
+    hand.position.set(0, -0.455, 0.008);
     armPivot.add(hand);
 
     if (isRight) {
-      // Police Lathi Baton gripped forward for striking!
+      // Steel-capped Nepal Police Lathi Baton + Handle Strap
       const lathi = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.017, 0.021, 0.68, 10),
-        new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.52 })
+        new THREE.CylinderGeometry(0.017, 0.022, 0.72, 10),
+        new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.5 })
       );
       lathi.rotation.x = Math.PI * 0.45;
-      lathi.position.set(0, -0.455, 0.25);
+      lathi.position.set(0, -0.455, 0.26);
       armPivot.add(lathi);
+      const ferrule = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.06, 10), chromeMat);
+      ferrule.rotation.x = Math.PI * 0.45;
+      ferrule.position.set(0, -0.495, 0.58);
+      armPivot.add(ferrule);
       const handleWrap = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.022, 0.022, 0.14, 10),
+        new THREE.CylinderGeometry(0.024, 0.024, 0.15, 10),
         leatherMat
       );
       handleWrap.rotation.x = Math.PI * 0.45;
@@ -3554,17 +3658,21 @@ export function createPoliceOfficerMesh(maxAniso = 4): CustomerRig {
     return armPivot;
   };
 
-  const leftArm = makeArm(-0.214, false);
-  const rightArm = makeArm(0.214, true);
+  const leftArm = makeArm(-0.218, false);
+  const rightArm = makeArm(0.218, true);
   group.add(leftArm, rightArm);
 
-  // Anatomical Neck & Head
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.072, 0.115, 14), skinMat);
-  neck.position.y = 1.255;
+  // Shirt Collar & Necktie + Anatomical Neck & Head
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.1, 0.042, 14), tunicMat);
+  collar.position.y = 1.235;
+  group.add(collar);
+
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.072, 0.115, 14), skinMat);
+  neck.position.y = 1.265;
   group.add(neck);
 
   const head = new THREE.Group();
-  head.position.y = 1.4;
+  head.position.y = 1.405;
   const faceTex = makeFaceTexture(
     skinHex,
     { browHex: '#18181b', mustache: true, tika: false, mood: 'angry' },
@@ -3585,39 +3693,75 @@ export function createPoliceOfficerMesh(maxAniso = 4): CustomerRig {
   noseTip.position.set(0, -0.018, 0.14);
   head.add(noseTip);
 
-  // Peaked Nepal Police Officer Cap (Navy Crown + Crimson Band + Shiny Visor + Brass Crest)
+  [-0.138, 0.138].forEach((ex) => {
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.024, 8, 8), skinMat);
+    ear.scale.set(0.45, 1.15, 0.72);
+    ear.position.set(ex, -0.01, 0);
+    head.add(ear);
+  });
+
+  // Patrol Officer Aviator Sunglasses
+  [-0.043, 0.043].forEach((gx) => {
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.038, 0.009), chromeMat);
+    frame.position.set(gx, 0.018, 0.132);
+    frame.rotation.y = gx > 0 ? -0.14 : 0.14;
+    head.add(frame);
+
+    const lens = new THREE.Mesh(new THREE.BoxGeometry(0.054, 0.032, 0.011), sunglassMat);
+    lens.position.set(gx, 0.018, 0.134);
+    lens.rotation.y = gx > 0 ? -0.14 : 0.14;
+    head.add(lens);
+
+    const templeArm = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.004, 0.115), chromeMat);
+    templeArm.position.set(gx > 0 ? 0.072 : -0.072, 0.02, 0.082);
+    templeArm.rotation.y = gx > 0 ? 0.4 : -0.4;
+    head.add(templeArm);
+  });
+  const aviBridge = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.004, 0.006), chromeMat);
+  aviBridge.position.set(0, 0.022, 0.14);
+  head.add(aviBridge);
+
+  // Peaked Nepal Police Officer Cap (Navy Crown + Crimson Band + Gold Piping + Patent Visor + Khukuri Crest)
   const capCrown = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.168, 0.142, 0.095, 22),
+    new THREE.CylinderGeometry(0.172, 0.144, 0.096, 22),
     tunicMat
   );
-  capCrown.position.set(0, 0.12, -0.004);
+  capCrown.position.set(0, 0.122, -0.004);
   capCrown.rotation.x = -0.08;
   head.add(capCrown);
 
   const capBand = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.144, 0.144, 0.036, 22),
+    new THREE.CylinderGeometry(0.146, 0.146, 0.038, 22),
     crimsonMat
   );
-  capBand.position.set(0, 0.084, -0.002);
+  capBand.position.set(0, 0.086, -0.002);
   head.add(capBand);
 
+  const capGoldCord = new THREE.Mesh(
+    new THREE.TorusGeometry(0.145, 0.0055, 6, 22),
+    brassMat
+  );
+  capGoldCord.rotation.x = Math.PI / 2;
+  capGoldCord.position.set(0, 0.07, 0.002);
+  head.add(capGoldCord);
+
   const capVisor = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.165, 0.165, 0.014, 18, 1, false, -Math.PI * 0.36, Math.PI * 0.72),
+    new THREE.CylinderGeometry(0.168, 0.168, 0.015, 18, 1, false, -Math.PI * 0.36, Math.PI * 0.72),
     leatherMat
   );
-  capVisor.position.set(0, 0.068, 0.065);
-  capVisor.rotation.x = 0.24;
+  capVisor.position.set(0, 0.068, 0.066);
+  capVisor.rotation.x = 0.25;
   head.add(capVisor);
 
-  const capCrest = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 8), brassMat);
-  capCrest.scale.set(0.85, 1.15, 0.45);
-  capCrest.position.set(0, 0.115, 0.155);
+  const capCrest = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.01, 8), brassMat);
+  capCrest.rotation.x = Math.PI / 2;
+  capCrest.position.set(0, 0.12, 0.156);
   head.add(capCrest);
 
   group.add(head);
 
   const anchor = new THREE.Object3D();
-  anchor.position.set(0, 1.75, 0);
+  anchor.position.set(0, 1.76, 0);
   group.add(anchor);
 
   return { group, leftLeg, rightLeg, leftArm, rightArm, head, anchor, skullMat };
@@ -3974,7 +4118,15 @@ function createDetailedHelmetMesh(
 }
 
 export function createVehicleMesh(
-  kind: 'scooter' | 'sajha_bus' | 'safa_tempo' | 'motorbike' | 'car' | 'plane' | 'helicopter',
+  kind:
+    | 'scooter'
+    | 'sajha_bus'
+    | 'safa_tempo'
+    | 'motorbike'
+    | 'car'
+    | 'police_car'
+    | 'plane'
+    | 'helicopter',
   maxAniso = 4
 ): THREE.Group {
   const g = new THREE.Group();
@@ -5714,6 +5866,365 @@ export function createVehicleMesh(
       [0.75, -0.525],
     ].forEach(([wx, wz]) => {
       g.add(makeWheel(wx, 0.26, wz, 0.26, 0.165, true));
+    });
+
+    return g;
+  }
+
+  if (kind === 'police_car') {
+    // ============================================================================
+    // ULTRA-DETAILED NEPAL POLICE INTERCEPTOR CRUISER (नेपाल प्रहरी · POLICE 100)
+    // ============================================================================
+    g.add(createContactShadow(1.48, 0.78, 0.6));
+
+    const policeWhiteMat = new THREE.MeshPhysicalMaterial({
+      color: 0xf8fafc,
+      roughness: 0.16,
+      metalness: 0.18,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.06,
+    });
+    const policeNavyMat = new THREE.MeshPhysicalMaterial({
+      color: 0x172554,
+      roughness: 0.18,
+      metalness: 0.38,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.08,
+    });
+    const policeRedAccentMat = new THREE.MeshStandardMaterial({
+      color: 0xdc2626,
+      roughness: 0.34,
+    });
+    const bumperTrimMat = new THREE.MeshStandardMaterial({
+      color: 0x141418,
+      roughness: 0.78,
+      metalness: 0.25,
+    });
+    const chromeMat = new THREE.MeshStandardMaterial({
+      color: 0xf1f5f9,
+      roughness: 0.12,
+      metalness: 0.96,
+    });
+    const dashMat = new THREE.MeshStandardMaterial({
+      color: 0x171e2b,
+      roughness: 0.68,
+    });
+    const leatherSeatMat = new THREE.MeshStandardMaterial({
+      color: 0x18181b,
+      roughness: 0.7,
+    });
+    const drlMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      emissive: 0xe0f2fe,
+      emissiveIntensity: 2.0,
+    });
+    const policeRedLampMat = new THREE.MeshStandardMaterial({
+      color: 0xef4444,
+      emissive: 0xdc2626,
+      emissiveIntensity: 2.4,
+      roughness: 0.15,
+    });
+    const policeBlueLampMat = new THREE.MeshStandardMaterial({
+      color: 0x3b82f6,
+      emissive: 0x2563eb,
+      emissiveIntensity: 2.4,
+      roughness: 0.15,
+    });
+    const policeWhiteLampMat = new THREE.MeshStandardMaterial({
+      color: 0xf8fafc,
+      emissive: 0xe0f2fe,
+      emissiveIntensity: 1.4,
+      roughness: 0.15,
+    });
+    g.userData.policeRedMat = policeRedLampMat;
+    g.userData.policeBlueMat = policeBlueLampMat;
+    g.userData.policeWhiteMat = policeWhiteLampMat;
+
+    // 1. Sculpted Cruiser Chassis (Two-Tone White Doors + Deep Police Navy Trim)
+    const bodyShape = new THREE.Shape();
+    bodyShape.moveTo(-1.22, 0.24);
+    bodyShape.lineTo(1.2, 0.24);
+    bodyShape.lineTo(1.26, 0.44);
+    bodyShape.quadraticCurveTo(1.28, 0.6, 1.09, 0.67);
+    bodyShape.lineTo(0.47, 0.76);
+    bodyShape.lineTo(-0.8, 0.77);
+    bodyShape.lineTo(-1.18, 0.71);
+    bodyShape.lineTo(-1.26, 0.47);
+    bodyShape.closePath();
+
+    const bodyGeo = new THREE.ExtrudeGeometry(bodyShape, {
+      depth: 1.08,
+      bevelEnabled: true,
+      bevelThickness: 0.045,
+      bevelSize: 0.032,
+      bevelSegments: 3,
+    });
+    bodyGeo.translate(0, 0, -0.54);
+    g.add(new THREE.Mesh(bodyGeo, policeWhiteMat));
+
+    // Police Navy Hood + Trunk Lid Panels + Side Cruiser Stripes + Decals
+    const navyHood = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.055, 0.98), policeNavyMat);
+    navyHood.position.set(0.84, 0.69, 0);
+    navyHood.rotation.z = -0.14;
+    g.add(navyHood);
+
+    const navyTrunk = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.05, 0.98), policeNavyMat);
+    navyTrunk.position.set(-1.0, 0.735, 0);
+    navyTrunk.rotation.z = 0.08;
+    g.add(navyTrunk);
+
+    const hoodBadgeTex = makeSignTexture('NEPAL POLICE · 100', '#172554', '#facc15', maxAniso);
+    const hoodDecal = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.56, 0.28),
+      new THREE.MeshBasicMaterial({ map: hoodBadgeTex })
+    );
+    hoodDecal.rotation.x = -Math.PI / 2;
+    hoodDecal.rotation.z = -Math.PI / 2;
+    hoodDecal.position.set(0.85, 0.725, 0);
+    g.add(hoodDecal);
+
+    const doorBadgeTex = makeSignTexture('नेपाल प्रहरी · POLICE 100', '#1e3a8a', '#ffffff', maxAniso);
+    [-1, 1].forEach((side) => {
+      const sz = side * 0.566;
+      const navySill = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.14, 0.06), policeNavyMat);
+      navySill.position.set(0, 0.29, sz);
+      g.add(navySill);
+
+      const redStripe = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.055, 0.024), policeRedAccentMat);
+      redStripe.position.set(-0.02, 0.52, sz + side * 0.01);
+      g.add(redStripe);
+
+      const blueStripe = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.042, 0.024), policeNavyMat);
+      blueStripe.position.set(-0.02, 0.465, sz + side * 0.01);
+      g.add(blueStripe);
+
+      const sidePlacard = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.95, 0.17),
+        new THREE.MeshBasicMaterial({ map: doorBadgeTex })
+      );
+      sidePlacard.rotation.y = side > 0 ? 0 : Math.PI;
+      sidePlacard.position.set(-0.04, 0.625, sz + side * 0.022);
+      g.add(sidePlacard);
+
+      [0.77, -0.77].forEach((wx) => {
+        const arch = new THREE.Mesh(
+          new THREE.TorusGeometry(0.3, 0.032, 8, 16, Math.PI),
+          policeNavyMat
+        );
+        arch.position.set(wx, 0.27, side * 0.562);
+        g.add(arch);
+      });
+    });
+
+    // Heavy Tubular Steel Front Ramming Push-Bar / Bullbar + Twin Pursuit Spotlights
+    const pushBarMain = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.26, 0.72), bumperTrimMat);
+    pushBarMain.position.set(1.31, 0.42, 0);
+    g.add(pushBarMain);
+    [-0.22, 0.22].forEach((pz) => {
+      const upright = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.34, 0.055), bumperTrimMat);
+      upright.position.set(1.31, 0.42, pz);
+      g.add(upright);
+      const auxPod = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.05, 10), headlightMat);
+      auxPod.rotation.z = Math.PI / 2;
+      auxPod.position.set(1.34, 0.53, pz * 0.7);
+      g.add(auxPod);
+    });
+
+    // Rear Bumper, Trunk Spoiler & Twin Chrome Exhausts
+    const rearBumper = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 1.14), bumperTrimMat);
+    rearBumper.position.set(-1.21, 0.29, 0);
+    g.add(rearBumper);
+    const spoiler = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.036, 1.06), policeNavyMat);
+    spoiler.position.set(-1.17, 0.75, 0);
+    spoiler.rotation.z = -0.18;
+    g.add(spoiler);
+
+    // 2. Police Cabin Interior (MDT Radar Terminal, Prisoner Partition Cage, Steering, Seats)
+    const cabinFloor = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.04, 0.98), dashMat);
+    cabinFloor.position.set(-0.12, 0.46, 0);
+    g.add(cabinFloor);
+    const dashboard = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, 0.96), dashMat);
+    dashboard.position.set(0.36, 0.7, 0);
+    g.add(dashboard);
+
+    const mdtArm = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.16, 0.04), bumperTrimMat);
+    mdtArm.position.set(0.18, 0.78, 0.02);
+    g.add(mdtArm);
+    const mdtScreen = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.18, 0.12),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+    );
+    mdtScreen.rotation.y = -Math.PI / 2;
+    mdtScreen.position.set(0.155, 0.87, 0.02);
+    g.add(mdtScreen);
+
+    const steerRim = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.016, 8, 16), bumperTrimMat);
+    steerRim.rotation.y = Math.PI / 2;
+    steerRim.rotation.x = 0.52;
+    steerRim.position.set(0.22, 0.82, -0.24);
+    g.add(steerRim);
+
+    [-0.24, 0.24].forEach((sz) => {
+      const seatBase = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.09, 0.34), leatherSeatMat);
+      seatBase.position.set(0.02, 0.52, sz);
+      g.add(seatBase);
+      const seatBack = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.4, 0.32), leatherSeatMat);
+      seatBack.position.set(-0.12, 0.71, sz);
+      seatBack.rotation.z = 0.14;
+      g.add(seatBack);
+    });
+    const rearBench = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.11, 0.9), leatherSeatMat);
+    rearBench.position.set(-0.48, 0.53, 0);
+    g.add(rearBench);
+    // Security partition screen behind front seats
+    const dividerFrame = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.36, 0.86), bumperTrimMat);
+    dividerFrame.position.set(-0.24, 0.92, 0);
+    g.add(dividerFrame);
+
+    // Roof + Pillars + Windshields + Flashing Emergency Lightbar + Long VHF Whip Antenna
+    const carRoof = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.055, 0.92), policeWhiteMat);
+    carRoof.position.set(-0.18, 1.18, 0);
+    g.add(carRoof);
+
+    const barRack = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.032, 0.86), bumperTrimMat);
+    barRack.position.set(-0.1, 1.225, 0);
+    g.add(barRack);
+    const redBeaconPod = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.085, 0.31), policeRedLampMat);
+    redBeaconPod.position.set(-0.1, 1.275, -0.26);
+    g.add(redBeaconPod);
+    const whiteSirenSpeaker = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.085, 0.21), policeWhiteLampMat);
+    whiteSirenSpeaker.position.set(-0.1, 1.275, 0);
+    g.add(whiteSirenSpeaker);
+    const blueBeaconPod = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.085, 0.31), policeBlueLampMat);
+    blueBeaconPod.position.set(-0.1, 1.275, 0.26);
+    g.add(blueBeaconPod);
+
+    const whipBase = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.024, 0.05, 8), bumperTrimMat);
+    whipBase.position.set(-1.08, 0.77, -0.4);
+    g.add(whipBase);
+    const whipMast = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.009, 0.68, 6), chromeMat);
+    whipMast.position.set(-1.12, 1.11, -0.4);
+    whipMast.rotation.z = 0.12;
+    g.add(whipMast);
+
+    [-0.45, 0.45].forEach((pz) => {
+      addLimbSegment(
+        g,
+        new THREE.Vector3(0.46, 0.74, pz),
+        new THREE.Vector3(0.24, 1.17, pz * 0.96),
+        0.028,
+        bumperTrimMat
+      );
+      addLimbSegment(
+        g,
+        new THREE.Vector3(-0.16, 0.74, pz),
+        new THREE.Vector3(-0.16, 1.17, pz * 0.96),
+        0.026,
+        bumperTrimMat
+      );
+      addLimbSegment(
+        g,
+        new THREE.Vector3(-0.84, 0.74, pz),
+        new THREE.Vector3(-0.62, 1.17, pz * 0.96),
+        0.032,
+        policeWhiteMat
+      );
+    });
+
+    const carWindshield = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.49, 0.87), visorGlassMat);
+    carWindshield.position.set(0.35, 0.955, 0);
+    carWindshield.rotation.z = 0.454;
+    g.add(carWindshield);
+
+    const carRearGlass = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.49, 0.86), visorGlassMat);
+    carRearGlass.position.set(-0.73, 0.955, 0);
+    carRearGlass.rotation.z = -0.473;
+    g.add(carRearGlass);
+
+    const pSideWinShape = new THREE.Shape();
+    pSideWinShape.moveTo(-0.82, 0.75);
+    pSideWinShape.lineTo(0.44, 0.75);
+    pSideWinShape.lineTo(0.24, 1.165);
+    pSideWinShape.lineTo(-0.6, 1.165);
+    pSideWinShape.closePath();
+    const pSideWinGeo = new THREE.ExtrudeGeometry(pSideWinShape, { depth: 0.012, bevelEnabled: false });
+    pSideWinGeo.translate(0, 0, -0.006);
+    [-0.442, 0.442].forEach((gz) => {
+      const sideWindow = new THREE.Mesh(pSideWinGeo, glassMat);
+      sideWindow.position.set(0, 0, gz);
+      sideWindow.rotation.x = gz > 0 ? -0.042 : 0.042;
+      g.add(sideWindow);
+    });
+
+    // Headlights, Wing Mirrors & Taillights
+    [-0.57, 0.57].forEach((mz) => {
+      const mirrorCasing = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.075, 0.12), policeNavyMat);
+      mirrorCasing.position.set(0.28, 0.77, mz * 1.06);
+      g.add(mirrorCasing);
+    });
+    [-0.4, 0.4].forEach((hz) => {
+      const hl = new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 10), headlightMat);
+      hl.position.set(1.24, 0.55, hz);
+      g.add(hl);
+      const drl = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.016, 0.2), drlMat);
+      drl.position.set(1.25, 0.5, hz);
+      g.add(drl);
+      const tail = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.09, 0.24), tailLightMat);
+      tail.position.set(-1.24, 0.58, hz * 0.94);
+      g.add(tail);
+    });
+
+    // Official Nepal Government Police License Plates (बा १ झ १००)
+    const pPlateTex = makeLicensePlateTexture('बा १ झ १००', '#dc2626', '#ffffff', maxAniso);
+    const pPlateMat = new THREE.MeshBasicMaterial({ map: pPlateTex });
+    const pPlateFront = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 0.095), pPlateMat);
+    pPlateFront.rotation.y = Math.PI / 2;
+    pPlateFront.position.set(1.355, 0.33, 0);
+    g.add(pPlateFront);
+    const pPlateRear = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 0.095), pPlateMat);
+    pPlateRear.rotation.y = -Math.PI / 2;
+    pPlateRear.position.set(-1.3, 0.45, 0);
+    g.add(pPlateRear);
+
+    // Uniformed Nepal Police Officer Driver inside Patrol Car (hidden when parked or hijacked!)
+    const npcRiderGroup = new THREE.Group();
+    g.add(npcRiderGroup);
+    g.userData.npcRiderGroup = npcRiderGroup;
+    g.userData.vehicleKind = kind;
+    g.userData.driverSeat = { x: 0.02, y: 0.78, z: -0.24, pose: 'car' };
+
+    const pUniformMat = new THREE.MeshStandardMaterial({
+      map: makeGarmentTexture('#1e3a8a', 'formal', maxAniso),
+      roughness: 0.7,
+    });
+    const pDriverTorso = new THREE.Mesh(new THREE.CapsuleGeometry(0.105, 0.21, 6, 8), pUniformMat);
+    pDriverTorso.position.set(0.01, 0.76, -0.24);
+    npcRiderGroup.add(pDriverTorso);
+    const pDriverHead = makeRealisticHead('#d29368', {
+      mustache: true,
+      mood: 'angry',
+      hairHex: 0x18181b,
+      scale: 0.82,
+    });
+    pDriverHead.position.set(0.02, 0.97, -0.24);
+    npcRiderGroup.add(pDriverHead);
+    const pCapCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.095, 0.065, 14), pUniformMat);
+    pCapCrown.position.set(0.02, 1.07, -0.24);
+    npcRiderGroup.add(pCapCrown);
+    const pCapBand = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.097, 0.097, 0.024, 14),
+      policeRedAccentMat
+    );
+    pCapBand.position.set(0.02, 1.045, -0.24);
+    npcRiderGroup.add(pCapBand);
+
+    [
+      [-0.77, 0.545],
+      [0.77, 0.545],
+      [-0.77, -0.545],
+      [0.77, -0.545],
+    ].forEach(([wx, wz]) => {
+      g.add(makeWheel(wx, 0.27, wz, 0.27, 0.17, true));
     });
 
     return g;
@@ -8486,4 +8997,388 @@ export function createHeroCharacterMesh(maxAniso = 4): HeroRig {
     rightLeg,
     anchor,
   };
+}
+
+export function createPoliceHelicopterMesh(maxAniso = 4): THREE.Group {
+  const g = new THREE.Group();
+  const propellers: THREE.Object3D[] = [];
+  g.userData.propellers = propellers;
+
+  const hullMat = new THREE.MeshPhysicalMaterial({
+    color: 0x0f172a,
+    roughness: 0.2,
+    metalness: 0.38,
+    clearcoat: 0.96,
+    clearcoatRoughness: 0.08,
+  });
+  const whiteStripeMat = new THREE.MeshPhysicalMaterial({
+    color: 0xf8fafc,
+    roughness: 0.18,
+    clearcoat: 0.92,
+  });
+  const crimsonMat = new THREE.MeshStandardMaterial({
+    color: 0xdc2626,
+    roughness: 0.28,
+  });
+  const navyMat = new THREE.MeshStandardMaterial({
+    color: 0x1e3a8a,
+    roughness: 0.34,
+    metalness: 0.35,
+  });
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: 0x3f3f46,
+    roughness: 0.42,
+    metalness: 0.72,
+  });
+  const aluminumMat = new THREE.MeshStandardMaterial({
+    color: 0xd4d4d8,
+    roughness: 0.28,
+    metalness: 0.82,
+  });
+  const bladeMat = new THREE.MeshStandardMaterial({
+    color: 0x18181b,
+    roughness: 0.36,
+    metalness: 0.5,
+  });
+  const bladeTipMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.35 });
+  const visorMat = new THREE.MeshPhysicalMaterial({
+    color: 0x0f172a,
+    roughness: 0.06,
+    metalness: 0.35,
+    clearcoat: 1.0,
+    transparent: true,
+    opacity: 0.45,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const redStrobeMat = new THREE.MeshStandardMaterial({
+    color: 0xef4444,
+    emissive: 0xef4444,
+    emissiveIntensity: 2.8,
+  });
+  const blueStrobeMat = new THREE.MeshStandardMaterial({
+    color: 0x3b82f6,
+    emissive: 0x2563eb,
+    emissiveIntensity: 2.8,
+  });
+  const searchLensMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: 0xe0f2fe,
+    emissiveIntensity: 3.4,
+  });
+  g.userData.policeRedMat = redStrobeMat;
+  g.userData.policeBlueMat = blueStrobeMat;
+
+  // 1. Tactical Skid Gear + Boarding Step Rails
+  [-0.68, 0.68].forEach((sz) => {
+    const skid = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.6, 10), steelMat);
+    skid.rotation.z = Math.PI / 2;
+    skid.position.set(0.1, 0.05, sz);
+    g.add(skid);
+    const toe = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.038, 0.42, 10), steelMat);
+    toe.rotation.z = -Math.PI * 0.32;
+    toe.position.set(1.5, 0.17, sz);
+    g.add(toe);
+    const stepBoard = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.032, 0.14), aluminumMat);
+    stepBoard.position.set(-0.08, 0.28, sz * 1.05);
+    g.add(stepBoard);
+    addLimbSegment(
+      g,
+      new THREE.Vector3(0.74, 0.05, sz),
+      new THREE.Vector3(0.64, 0.54, sz * 0.62),
+      0.03,
+      steelMat
+    );
+    addLimbSegment(
+      g,
+      new THREE.Vector3(-0.56, 0.05, sz),
+      new THREE.Vector3(-0.5, 0.54, sz * 0.62),
+      0.03,
+      steelMat
+    );
+  });
+
+  // 2. Sculpted Tactical Airframe + Police Livery Placards + Canopy
+  const cabinShape = new THREE.Shape();
+  cabinShape.moveTo(-1.08, 0.5);
+  cabinShape.lineTo(0.92, 0.46);
+  cabinShape.quadraticCurveTo(1.68, 0.52, 1.64, 0.9);
+  cabinShape.quadraticCurveTo(1.24, 1.48, 0.66, 1.66);
+  cabinShape.lineTo(-0.96, 1.68);
+  cabinShape.lineTo(-1.22, 1.08);
+  cabinShape.closePath();
+
+  const cabinGeo = new THREE.ExtrudeGeometry(cabinShape, {
+    depth: 1.04,
+    bevelEnabled: true,
+    bevelThickness: 0.09,
+    bevelSize: 0.07,
+    bevelSegments: 4,
+  });
+  cabinGeo.translate(0, 0, -0.52);
+  g.add(new THREE.Mesh(cabinGeo, hullMat));
+
+  const policeAirTex = makeSignTexture('नेपाल प्रहरी · POLICE AIR', '#1e3a8a', '#fef08a', maxAniso);
+  [-0.59, 0.59].forEach((fz) => {
+    const zSign = fz > 0 ? 1 : -1;
+    const whiteBand = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.1, 0.02), whiteStripeMat);
+    whiteBand.position.set(-0.08, 0.72, fz);
+    g.add(whiteBand);
+    const redBand = new THREE.Mesh(new THREE.BoxGeometry(1.84, 0.048, 0.022), crimsonMat);
+    redBand.position.set(-0.08, 0.64, fz);
+    g.add(redBand);
+
+    const doorWin = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.38), visorMat);
+    doorWin.rotation.y = zSign > 0 ? 0 : Math.PI;
+    doorWin.position.set(-0.18, 1.2, fz + zSign * 0.015);
+    g.add(doorWin);
+
+    const placard = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.95, 0.18),
+      new THREE.MeshBasicMaterial({ map: policeAirTex })
+    );
+    placard.rotation.y = zSign > 0 ? 0 : Math.PI;
+    placard.position.set(-0.28, 0.9, fz + zSign * 0.018);
+    g.add(placard);
+  });
+
+  const canopy = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.72, 0.98), visorMat);
+  canopy.position.set(1.22, 1.3, 0);
+  canopy.rotation.z = 0.64;
+  g.add(canopy);
+
+  // Two Uniformed Police Flight Officers inside Cockpit
+  [-0.18, 0.18].forEach((pz) => {
+    const pTorso = new THREE.Mesh(new THREE.CapsuleGeometry(0.08, 0.16, 6, 8), navyMat);
+    pTorso.position.set(0.62, 0.96, pz);
+    g.add(pTorso);
+    const pHelmet = new THREE.Mesh(new THREE.SphereGeometry(0.095, 10, 10), whiteStripeMat);
+    pHelmet.position.set(0.64, 1.18, pz);
+    g.add(pHelmet);
+    const pVisor = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.045, 0.12), steelMat);
+    pVisor.position.set(0.71, 1.18, pz);
+    g.add(pVisor);
+  });
+
+  // 3. Belly Searchlight Pod + Tactical Red/Blue Strobe Bar
+  const lightBarPod = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.08, 0.42), steelMat);
+  lightBarPod.position.set(0.55, 0.43, 0);
+  g.add(lightBarPod);
+  const redPod = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), redStrobeMat);
+  redPod.position.set(0.55, 0.42, -0.22);
+  g.add(redPod);
+  const bluePod = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), blueStrobeMat);
+  bluePod.position.set(0.55, 0.42, 0.22);
+  g.add(bluePod);
+
+  const searchPod = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 12), steelMat);
+  searchPod.position.set(1.48, 0.36, 0);
+  g.add(searchPod);
+  const searchLens = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.04, 10), searchLensMat);
+  searchLens.rotation.x = Math.PI * 0.18;
+  searchLens.position.set(1.52, 0.29, 0);
+  g.add(searchLens);
+
+  // 4. Twin Turbine Cowling + Main Rotor & Tail Rotor
+  const cowling = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.36, 0.68), navyMat);
+  cowling.position.set(-0.26, 1.82, 0);
+  g.add(cowling);
+
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.088, 0.36, 12), aluminumMat);
+  mast.position.set(0.06, 2.1, 0);
+  g.add(mast);
+
+  const mainRotor = new THREE.Group();
+  mainRotor.position.set(0.06, 2.26, 0);
+  mainRotor.userData.rotorAxis = 'y';
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 0.11, 14), steelMat);
+  mainRotor.add(hub);
+  for (let b = 0; b < 4; b++) {
+    const holder = new THREE.Group();
+    holder.rotation.y = (b * Math.PI) / 2;
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.024, 0.135), bladeMat);
+    blade.position.x = 1.06;
+    holder.add(blade);
+    const tip = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.026, 0.13), bladeTipMat);
+    tip.position.x = 2.02;
+    holder.add(tip);
+    mainRotor.add(holder);
+  }
+  g.add(mainRotor);
+  propellers.push(mainRotor);
+
+  const tailBoom = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.2, 1.84, 12), hullMat);
+  tailBoom.rotation.z = Math.PI / 2;
+  tailBoom.position.set(-1.82, 1.3, 0);
+  g.add(tailBoom);
+  const vFin = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.78, 0.075), crimsonMat);
+  vFin.position.set(-2.6, 1.56, 0);
+  vFin.rotation.z = 0.32;
+  g.add(vFin);
+  const hFin = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.045, 1.04), navyMat);
+  hFin.position.set(-2.22, 1.3, 0);
+  g.add(hFin);
+
+  const tailRotor = new THREE.Group();
+  tailRotor.position.set(-2.64, 1.5, 0.11);
+  tailRotor.userData.rotorAxis = 'z';
+  for (let b = 0; b < 4; b++) {
+    const th = new THREE.Group();
+    th.rotation.z = (b * Math.PI) / 2;
+    const tb = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.42, 0.022), bladeMat);
+    tb.position.y = 0.22;
+    th.add(tb);
+    tailRotor.add(th);
+  }
+  g.add(tailRotor);
+  propellers.push(tailRotor);
+
+  return g;
+}
+
+export function createPoliceStationMesh(maxAniso = 4): THREE.Group {
+  const g = new THREE.Group();
+
+  const ivoryWallMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.72 });
+  const navyTrimMat = new THREE.MeshStandardMaterial({
+    color: 0x1e3a8a,
+    roughness: 0.45,
+    metalness: 0.25,
+  });
+  const crimsonTrimMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.5 });
+  const graniteMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.85 });
+  const glassLobbyMat = new THREE.MeshPhysicalMaterial({
+    color: 0x38bdf8,
+    emissive: 0x0284c7,
+    emissiveIntensity: 0.45,
+    roughness: 0.12,
+    metalness: 0.3,
+  });
+  const steelFrameMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.45,
+    metalness: 0.75,
+  });
+  const redBeaconMat = new THREE.MeshStandardMaterial({
+    color: 0xef4444,
+    emissive: 0xdc2626,
+    emissiveIntensity: 2.2,
+  });
+  const blueBeaconMat = new THREE.MeshStandardMaterial({
+    color: 0x3b82f6,
+    emissive: 0x2563eb,
+    emissiveIntensity: 2.2,
+  });
+  g.userData.policeRedMat = redBeaconMat;
+  g.userData.policeBlueMat = blueBeaconMat;
+
+  // 1. Stepped Granite Foundation Plinth & Main Two-Story Station Block
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(8.0, 0.24, 4.4), graniteMat);
+  plinth.position.set(0, 0.12, 0.15);
+  g.add(plinth);
+
+  const mainBody = new THREE.Mesh(new THREE.BoxGeometry(7.4, 4.5, 3.6), ivoryWallMat);
+  mainBody.position.set(0, 2.45, 0);
+  g.add(mainBody);
+
+  // Lower Navy Police Wainscoting & Mid Crimson-Blue Official Band
+  const lowerSkirt = new THREE.Mesh(new THREE.BoxGeometry(7.48, 1.1, 3.68), navyTrimMat);
+  lowerSkirt.position.set(0, 0.72, 0);
+  g.add(lowerSkirt);
+
+  const redStripe = new THREE.Mesh(new THREE.BoxGeometry(7.52, 0.16, 3.72), crimsonTrimMat);
+  redStripe.position.set(0, 2.48, 0);
+  g.add(redStripe);
+  const blueStripe = new THREE.Mesh(new THREE.BoxGeometry(7.52, 0.18, 3.72), navyTrimMat);
+  blueStripe.position.set(0, 2.66, 0);
+  g.add(blueStripe);
+
+  // Rooftop Parapet Crown & Penthouse Dispatch Box
+  const roofCornice = new THREE.Mesh(new THREE.BoxGeometry(7.72, 0.3, 3.92), navyTrimMat);
+  roofCornice.position.set(0, 4.78, 0);
+  g.add(roofCornice);
+
+  const dispatchBox = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.92, 1.8), ivoryWallMat);
+  dispatchBox.position.set(0, 5.36, -0.2);
+  g.add(dispatchBox);
+
+  // Glowing Red & Blue Police Station Roof Beacons + Radio Mast + Nepal Flag
+  const redDome = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.34, 12), redBeaconMat);
+  redDome.position.set(-1.1, 5.1, 1.55);
+  g.add(redDome);
+  const blueDome = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.34, 12), blueBeaconMat);
+  blueDome.position.set(1.1, 5.1, 1.55);
+  g.add(blueDome);
+
+  const radioTower = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.08, 2.1, 8), steelFrameMat);
+  radioTower.position.set(-2.3, 5.9, -0.2);
+  g.add(radioTower);
+  const dish = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.1, 0.14, 12), ivoryWallMat);
+  dish.rotation.x = Math.PI * 0.35;
+  dish.position.set(-2.3, 6.75, 0.08);
+  g.add(dish);
+
+  const flagPole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 2.3, 8), steelFrameMat);
+  flagPole.position.set(2.35, 6.0, 0.2);
+  g.add(flagPole);
+  const flagShape = new THREE.Shape();
+  flagShape.moveTo(0, 0);
+  flagShape.lineTo(0.85, 0);
+  flagShape.lineTo(0.32, 0.45);
+  flagShape.lineTo(0.75, 0.45);
+  flagShape.lineTo(0, 0.95);
+  flagShape.closePath();
+  const flagMesh = new THREE.Mesh(
+    new THREE.ShapeGeometry(flagShape),
+    new THREE.MeshStandardMaterial({ color: 0xdc2626, side: THREE.DoubleSide, roughness: 0.6 })
+  );
+  flagMesh.position.set(2.38, 6.15, 0.2);
+  g.add(flagMesh);
+
+  // 2. Front Entry Portico Canopy + Pillars + Double Glass Doors + Security Windows
+  const porticoRoof = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.24, 1.25), navyTrimMat);
+  porticoRoof.position.set(0, 2.42, 2.22);
+  g.add(porticoRoof);
+  [-1.4, 1.4].forEach((px) => {
+    const col = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 2.3, 12), ivoryWallMat);
+    col.position.set(px, 1.26, 2.65);
+    g.add(col);
+  });
+
+  const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(2.1, 2.0, 0.14), steelFrameMat);
+  doorFrame.position.set(0, 1.18, 1.82);
+  g.add(doorFrame);
+  const lobbyGlass = new THREE.Mesh(new THREE.PlaneGeometry(1.88, 1.82), glassLobbyMat);
+  lobbyGlass.position.set(0, 1.18, 1.9);
+  g.add(lobbyGlass);
+
+  // Upper & Lower Barred Duty Room Windows
+  [-2.45, -1.55, 1.55, 2.45].forEach((wx) => {
+    const upWinFrame = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.98, 0.12), steelFrameMat);
+    upWinFrame.position.set(wx, 3.65, 1.8);
+    g.add(upWinFrame);
+    const upWin = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 0.86), glassLobbyMat);
+    upWin.position.set(wx, 3.65, 1.87);
+    g.add(upWin);
+  });
+  [-2.4, 2.4].forEach((wx) => {
+    const loWinFrame = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.92, 0.12), steelFrameMat);
+    loWinFrame.position.set(wx, 1.62, 1.8);
+    g.add(loWinFrame);
+    const loWin = new THREE.Mesh(new THREE.PlaneGeometry(0.84, 0.82), glassLobbyMat);
+    loWin.position.set(wx, 1.62, 1.87);
+    g.add(loWin);
+  });
+
+  // 3. Illuminated Illuminated Front Signboard ("नेपाल प्रहरी कार्यालय · POLICE OFFICE 100")
+  const signBoard = new THREE.Mesh(
+    new THREE.PlaneGeometry(6.3, 0.72),
+    new THREE.MeshBasicMaterial({
+      map: makeSignTexture('नेपाल प्रहरी कार्यालय · POLICE OFFICE 100', '#172554', '#fef08a', maxAniso),
+    })
+  );
+  signBoard.position.set(0, 2.75, 2.87);
+  g.add(signBoard);
+
+  return g;
 }

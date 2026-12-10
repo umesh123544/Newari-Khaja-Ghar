@@ -2,10 +2,13 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { nepaliAudio } from '../audio/nepaliAudio';
 import type { CustomerArchetypeId } from '../game/data';
+import type { CrowdDensityLevel } from '../game/settings';
 import {
   createCustomerMesh,
   createHeroCharacterMesh,
+  createPoliceHelicopterMesh,
   createPoliceOfficerMesh,
+  createPoliceStationMesh,
   createRealisticTree,
   createRectangularJhingatiRoof,
   createVehicleMesh,
@@ -40,6 +43,7 @@ export type VehicleKind =
   | 'safa_tempo'
   | 'sajha_bus'
   | 'car'
+  | 'police_car'
   | 'plane'
   | 'helicopter';
 
@@ -49,7 +53,10 @@ export interface StreetRadarData {
   heroRotY: number;
   vehicles: { x: number; z: number; kind: VehicleKind; isPlayer: boolean }[];
   npcs: { x: number; z: number; angry: boolean; isPolice?: boolean }[];
+  policeChopper?: { x: number; z: number } | null;
 }
+
+export type VehicleDamageStage = 'healthy' | 'smoking' | 'burning' | 'wrecked';
 
 export interface StreetHudSnapshot {
   mode: PlayMode;
@@ -58,6 +65,9 @@ export interface StreetHudSnapshot {
   wantedStars: number;
   isDriving: boolean;
   drivingVehicle: VehicleKind | null;
+  drivingVehicleHp: number;
+  drivingVehicleMaxHp: number;
+  drivingVehicleStage: VehicleDamageStage | null;
   nearbyVehicle: VehicleKind | null;
   canEnterShop: boolean;
   comboHits: number;
@@ -93,6 +103,15 @@ interface AreaObstacleRect {
   maxZ: number;
 }
 
+interface VehicleBodyMatSnapshot {
+  mat: THREE.MeshStandardMaterial;
+  colorHex: number;
+  emissiveHex: number;
+  emissiveIntensity: number;
+  roughness: number;
+  metalness: number;
+}
+
 interface ManagedVehicle {
   id: string;
   kind: VehicleKind;
@@ -106,7 +125,7 @@ interface ManagedVehicle {
   };
   wheels: THREE.Object3D[];
   propellers: THREE.Object3D[];
-  state: 'traffic' | 'parked' | 'player';
+  state: 'traffic' | 'parked' | 'player' | 'wrecked' | 'police_chase';
   trafficAxis: 'x' | 'z';
   trafficMin: number;
   trafficMax: number;
@@ -129,8 +148,31 @@ interface ManagedVehicle {
   centerOffset: number;
   terrainRoll: number;
   wasTraffic: boolean;
+  homeX: number;
+  homeZ: number;
+  homeRotY: number;
   stunTimer: number;
   crashCooldown: number;
+  hp: number;
+  maxHp: number;
+  damageStage: VehicleDamageStage;
+  burnTimer: number;
+  wreckTimer: number;
+  lastDamagedAt: number;
+  lastPlayerHitAt: number;
+  smokeAccum: number;
+  fireAccum: number;
+  knockVx: number;
+  knockVz: number;
+  prevAltitude: number;
+  prevSpeed: number;
+  bodyMats: VehicleBodyMatSnapshot[];
+  densityCulled?: boolean;
+  isPolicePursuit?: boolean;
+  policeRedMat?: THREE.MeshStandardMaterial;
+  policeBlueMat?: THREE.MeshStandardMaterial;
+  policeWhiteMat?: THREE.MeshStandardMaterial;
+  dismountCooldown?: number;
 }
 
 interface ManagedNpc {
@@ -164,7 +206,11 @@ interface ManagedNpc {
   payoutAwarded: boolean;
   isEjectedTemp: boolean;
   isPolice?: boolean;
+  stationGuard?: boolean;
+  homeX?: number;
+  homeZ?: number;
   visible: boolean;
+  densityCulled?: boolean;
 }
 
 interface StreetSandboxCallbacks {
@@ -251,6 +297,16 @@ function getVehicleStats(kind: VehicleKind) {
         halfWid: 0.6,
         centerOffset: 0,
       };
+    case 'police_car':
+      return {
+        maxSpeed: 16.0,
+        reverseSpeed: 4.8,
+        accel: 13.8,
+        turnRate: 2.55,
+        halfLen: 1.32,
+        halfWid: 0.62,
+        centerOffset: 0,
+      };
     case 'plane':
       return {
         maxSpeed: 26.0,
@@ -272,6 +328,70 @@ function getVehicleStats(kind: VehicleKind) {
         centerOffset: -0.45,
       };
   }
+}
+
+function getVehicleMaxHp(kind: VehicleKind): number {
+  switch (kind) {
+    case 'scooter':
+      return 70;
+    case 'motorbike':
+      return 85;
+    case 'safa_tempo':
+      return 115;
+    case 'car':
+      return 140;
+    case 'police_car':
+      return 175;
+    case 'helicopter':
+      return 155;
+    case 'plane':
+      return 180;
+    case 'sajha_bus':
+      return 215;
+  }
+}
+
+function collectVehicleBodyMats(
+  root: THREE.Object3D,
+  npcRiderGroup: THREE.Object3D | null
+): VehicleBodyMatSnapshot[] {
+  const seen = new Set<THREE.Material>();
+  const out: VehicleBodyMatSnapshot[] = [];
+  root.traverse((ch) => {
+    if (npcRiderGroup && (ch === npcRiderGroup || isDescendantOf(ch, npcRiderGroup))) {
+      return;
+    }
+    if (!(ch instanceof THREE.Mesh)) return;
+    const mats = Array.isArray(ch.material) ? ch.material : [ch.material];
+    for (const m of mats) {
+      if (
+        !(m instanceof THREE.MeshStandardMaterial) ||
+        m.transparent ||
+        seen.has(m)
+      ) {
+        continue;
+      }
+      seen.add(m);
+      out.push({
+        mat: m,
+        colorHex: m.color.getHex(),
+        emissiveHex: m.emissive.getHex(),
+        emissiveIntensity: m.emissiveIntensity,
+        roughness: m.roughness,
+        metalness: m.metalness,
+      });
+    }
+  });
+  return out;
+}
+
+function isDescendantOf(node: THREE.Object3D, ancestor: THREE.Object3D): boolean {
+  let cur: THREE.Object3D | null = node.parent;
+  while (cur) {
+    if (cur === ancestor) return true;
+    cur = cur.parent;
+  }
+  return false;
 }
 
 /**
@@ -336,6 +456,8 @@ function getVehicleMass(kind: VehicleKind): number {
       return 2.4;
     case 'car':
       return 3.1;
+    case 'police_car':
+      return 3.5;
     case 'sajha_bus':
       return 4.8;
     case 'plane':
@@ -474,6 +596,48 @@ export class StreetSandbox {
   }[] = [];
   private bloodPoolCursor = 0;
 
+  // Pre-allocated fire, smoke, spark plumes & explosion shockwave pools (Zero-GC)
+  private plumeParticles: {
+    mesh: THREE.Mesh;
+    mat: THREE.MeshBasicMaterial;
+    active: boolean;
+    kind: 'smoke' | 'flame' | 'spark';
+    x: number;
+    y: number;
+    z: number;
+    vx: number;
+    vy: number;
+    vz: number;
+    age: number;
+    maxAge: number;
+    startScale: number;
+    endScale: number;
+    baseOpacity: number;
+  }[] = [];
+  private plumeCursor = 0;
+
+  private explosionBursts: {
+    active: boolean;
+    age: number;
+    duration: number;
+    maxRadius: number;
+    x: number;
+    y: number;
+    z: number;
+    fireball: THREE.Mesh;
+    fireballMat: THREE.MeshBasicMaterial;
+    core: THREE.Mesh;
+    coreMat: THREE.MeshBasicMaterial;
+    ring: THREE.Mesh;
+    ringMat: THREE.MeshBasicMaterial;
+    light: THREE.PointLight;
+  }[] = [];
+  private explosionCursor = 0;
+
+  private simTime = 0;
+  private camShakeTimer = 0;
+  private camShakeIntensity = 0;
+
   // Player & Sandbox State
   private mode: PlayMode = 'shop';
   private heroX = -1.65;
@@ -521,6 +685,32 @@ export class StreetSandbox {
   private lastPoliceSpeakAt = 0;
   private shopCustomerPositions: { x: number; z: number }[] = [];
   private shopCustomerCount = 0;
+  private steeringSensitivity = 1.0;
+  private activeDensity: CrowdDensityLevel = 'high';
+  private policeOfficeBeacons: {
+    red: THREE.MeshStandardMaterial;
+    blue: THREE.MeshStandardMaterial;
+  } | null = null;
+  private policeChopper: {
+    group: THREE.Group;
+    propellers: THREE.Object3D[];
+    redMat: THREE.MeshStandardMaterial | null;
+    blueMat: THREE.MeshStandardMaterial | null;
+    beamMesh: THREE.Mesh;
+    beamMat: THREE.MeshBasicMaterial;
+    spotDisc: THREE.Mesh;
+    spotMat: THREE.MeshBasicMaterial;
+    active: boolean;
+    x: number;
+    y: number;
+    z: number;
+    vx: number;
+    vz: number;
+    rotY: number;
+    orbitAngle: number;
+    fireCooldown: number;
+    lastSpawnAt: number;
+  } | null = null;
 
   constructor(
     scene: THREE.Scene,
@@ -553,12 +743,14 @@ export class StreetSandbox {
         z: 0,
         pose: 'bike',
       };
+      const npcRider = (v.group.userData.npcRiderGroup as THREE.Object3D) ?? null;
+      const vMaxHp = getVehicleMaxHp(kind);
       v.group.rotation.order = 'YXZ';
       this.vehicles.push({
         id: `traffic_${idx}_${kind}`,
         kind,
         group: v.group,
-        npcRiderGroup: (v.group.userData.npcRiderGroup as THREE.Object3D) ?? null,
+        npcRiderGroup: npcRider,
         driverSeat: seat,
         wheels: (v.group.userData.wheels as THREE.Object3D[]) ?? [],
         propellers: (v.group.userData.propellers as THREE.Object3D[]) ?? [],
@@ -578,8 +770,25 @@ export class StreetSandbox {
         pitch: 0,
         terrainRoll: 0,
         wasTraffic: true,
+        homeX: v.x,
+        homeZ: v.z,
+        homeRotY: v.speed >= 0 ? 0 : Math.PI,
         stunTimer: 0,
         crashCooldown: 0,
+        hp: vMaxHp,
+        maxHp: vMaxHp,
+        damageStage: 'healthy',
+        burnTimer: 0,
+        wreckTimer: 0,
+        lastDamagedAt: -99,
+        lastPlayerHitAt: -99,
+        smokeAccum: 0,
+        fireAccum: 0,
+        knockVx: 0,
+        knockVz: 0,
+        prevAltitude: 0,
+        prevSpeed: v.speed,
+        bodyMats: collectVehicleBodyMats(v.group, npcRider),
         ...stats,
       });
     });
@@ -776,10 +985,109 @@ export class StreetSandbox {
       });
     }
 
+    this.initVehicleFireAndBlastPools();
     this.buildSkyBirdFlocks();
     this.initPolicePool();
 
     this.emitHud(true);
+  }
+
+  private initVehicleFireAndBlastPools() {
+    const plumeGeo = new THREE.SphereGeometry(0.24, 7, 5);
+    const plumeCount = 96;
+    for (let i = 0; i < plumeCount; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xff7a18,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(plumeGeo, mat);
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      this.scene.add(mesh);
+      this.bonusObjects.push(mesh);
+      this.plumeParticles.push({
+        mesh,
+        mat,
+        active: false,
+        kind: 'smoke',
+        x: 0,
+        y: 0,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        age: 0,
+        maxAge: 1,
+        startScale: 0.4,
+        endScale: 1.5,
+        baseOpacity: 0.85,
+      });
+    }
+
+    const fireballGeo = new THREE.SphereGeometry(1, 14, 10);
+    const coreGeo = new THREE.SphereGeometry(0.62, 12, 8);
+    const ringGeo = new THREE.RingGeometry(0.76, 1.0, 26);
+    ringGeo.rotateX(-Math.PI / 2);
+
+    for (let i = 0; i < 4; i++) {
+      const fireballMat = new THREE.MeshBasicMaterial({
+        color: 0xff6b1a,
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const fireball = new THREE.Mesh(fireballGeo, fireballMat);
+      fireball.visible = false;
+      fireball.frustumCulled = false;
+
+      const coreMat = new THREE.MeshBasicMaterial({
+        color: 0xfff7cc,
+        transparent: true,
+        opacity: 0.98,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const core = new THREE.Mesh(coreGeo, coreMat);
+      core.visible = false;
+      core.frustumCulled = false;
+
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0xfbbf24,
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.visible = false;
+      ring.frustumCulled = false;
+
+      const light = new THREE.PointLight(0xff7b29, 0, 24, 1.8);
+      light.position.set(0, -40, 0);
+
+      this.scene.add(fireball, core, ring, light);
+      this.bonusObjects.push(fireball, core, ring, light);
+      this.explosionBursts.push({
+        active: false,
+        age: 0,
+        duration: 0.85,
+        maxRadius: 6.5,
+        x: 0,
+        y: 0,
+        z: 0,
+        fireball,
+        fireballMat,
+        core,
+        coreMat,
+        ring,
+        ringMat,
+        light,
+      });
+    }
   }
 
   private buildSkyBirdFlocks() {
@@ -1088,11 +1396,13 @@ export class StreetSandbox {
     this.scene.add(mesh);
     this.bonusObjects.push(mesh);
     const stats = getVehicleStats(kind);
+    const vMaxHp = getVehicleMaxHp(kind);
+    const npcRider = (mesh.userData.npcRiderGroup as THREE.Object3D) ?? null;
     this.vehicles.push({
       id,
       kind,
       group: mesh,
-      npcRiderGroup: (mesh.userData.npcRiderGroup as THREE.Object3D) ?? null,
+      npcRiderGroup: npcRider,
       driverSeat: (mesh.userData.driverSeat as ManagedVehicle['driverSeat']) ?? {
         x: -0.2,
         y: 0.65,
@@ -1117,8 +1427,25 @@ export class StreetSandbox {
       pitch: 0,
       terrainRoll: 0,
       wasTraffic: false,
+      homeX: x,
+      homeZ: z,
+      homeRotY: rotY,
       stunTimer: 0,
       crashCooldown: 0,
+      hp: vMaxHp,
+      maxHp: vMaxHp,
+      damageStage: 'healthy',
+      burnTimer: 0,
+      wreckTimer: 0,
+      lastDamagedAt: -99,
+      lastPlayerHitAt: -99,
+      smokeAccum: 0,
+      fireAccum: 0,
+      knockVx: 0,
+      knockVz: 0,
+      prevAltitude: 0,
+      prevSpeed: 0,
+      bodyMats: collectVehicleBodyMats(mesh, npcRider),
       ...stats,
     });
   }
@@ -1149,11 +1476,13 @@ export class StreetSandbox {
     this.scene.add(mesh);
     this.bonusObjects.push(mesh);
     const stats = getVehicleStats(kind);
+    const vMaxHp = getVehicleMaxHp(kind);
+    const npcRider = (mesh.userData.npcRiderGroup as THREE.Object3D) ?? null;
     this.vehicles.push({
       id,
       kind,
       group: mesh,
-      npcRiderGroup: (mesh.userData.npcRiderGroup as THREE.Object3D) ?? null,
+      npcRiderGroup: npcRider,
       driverSeat: (mesh.userData.driverSeat as ManagedVehicle['driverSeat']) ?? {
         x: -0.2,
         y: 0.65,
@@ -1178,8 +1507,25 @@ export class StreetSandbox {
       pitch: 0,
       terrainRoll: 0,
       wasTraffic: true,
+      homeX: startX,
+      homeZ: startZ,
+      homeRotY: rotY,
       stunTimer: 0,
       crashCooldown: 0,
+      hp: vMaxHp,
+      maxHp: vMaxHp,
+      damageStage: 'healthy',
+      burnTimer: 0,
+      wreckTimer: 0,
+      lastDamagedAt: -99,
+      lastPlayerHitAt: -99,
+      smokeAccum: 0,
+      fireAccum: 0,
+      knockVx: 0,
+      knockVz: 0,
+      prevAltitude: 0,
+      prevSpeed: speed,
+      bodyMats: collectVehicleBodyMats(mesh, npcRider),
       ...stats,
     });
   }
@@ -2218,6 +2564,48 @@ export class StreetSandbox {
     this.shopCustomerCount = count;
   }
 
+  public applyPerformanceSettings(density: CrowdDensityLevel, steeringSensitivity: number) {
+    this.steeringSensitivity = THREE.MathUtils.clamp(steeringSensitivity, 0.5, 1.8);
+    if (this.activeDensity === density) return;
+    this.activeDensity = density;
+
+    const maxTraffic = density === 'low' ? 4 : density === 'normal' ? 8 : Infinity;
+    let trafficShown = 0;
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const v = this.vehicles[i];
+      if (v.state === 'traffic') {
+        const show = trafficShown < maxTraffic;
+        if (show) trafficShown += 1;
+        v.densityCulled = !show;
+        v.group.visible = show;
+      } else {
+        v.densityCulled = false;
+        v.group.visible = true;
+      }
+    }
+
+    const maxPeds = density === 'low' ? 4 : density === 'normal' ? 8 : Infinity;
+    let pedsShown = 0;
+    for (let i = 0; i < this.npcs.length; i++) {
+      const npc = this.npcs[i];
+      if (npc.isPolice || npc.isEjectedTemp) continue;
+      if (npc.angryTimer > 0 || npc.koTimer > 0 || npc.isDead) {
+        npc.densityCulled = false;
+        continue;
+      }
+      const show = pedsShown < maxPeds;
+      if (show) pedsShown += 1;
+      npc.densityCulled = !show;
+      npc.visible = show;
+      npc.rig.group.visible = show;
+    }
+
+    const maxBirds = density === 'low' ? 4 : density === 'normal' ? 8 : this.skyBirds.length;
+    for (let i = 0; i < this.skyBirds.length; i++) {
+      this.skyBirds[i].group.visible = i < maxBirds;
+    }
+  }
+
   private pushEvent(text: string) {
     this.eventSeq += 1;
     this.eventText = text;
@@ -2291,14 +2679,22 @@ export class StreetSandbox {
     }
 
     for (const v of this.vehicles) {
-      v.stunTimer = 0;
-      v.crashCooldown = 0;
-      if (v.wasTraffic) {
-        v.state = 'traffic';
-        v.speed = v.baseSpeed;
-        if (v.npcRiderGroup) v.npcRiderGroup.visible = true;
-      }
+      this.restoreVehicleFromWreck(v, true);
     }
+
+    for (const p of this.plumeParticles) {
+      p.active = false;
+      p.mesh.visible = false;
+    }
+    for (const b of this.explosionBursts) {
+      b.active = false;
+      b.fireball.visible = false;
+      b.core.visible = false;
+      b.ring.visible = false;
+      b.light.intensity = 0;
+    }
+    this.camShakeTimer = 0;
+    this.camShakeIntensity = 0;
 
     this.mode = 'shop';
     nepaliAudio.updateVehicleEngine(null, 0, false, false);
@@ -2343,7 +2739,8 @@ export class StreetSandbox {
       this.heroRig.group.visible = false;
       this.heroRig.group.scale.setScalar(1);
       if (this.drivingVehicle) {
-        this.drivingVehicle.state = 'parked';
+        this.drivingVehicle.state =
+          this.drivingVehicle.damageStage === 'wrecked' ? 'wrecked' : 'parked';
         this.drivingVehicle.speed = 0;
         this.drivingVehicle.altitude = 0;
         this.drivingVehicle.pitch = 0;
@@ -2351,6 +2748,10 @@ export class StreetSandbox {
         this.drivingVehicle.group.rotation.x = 0;
         this.drivingVehicle = null;
       }
+      for (const b of this.explosionBursts) {
+        b.light.intensity = 0;
+      }
+      this.camShakeTimer = 0;
       for (const npc of this.npcs) {
         if (npc.isPolice) {
           npc.visible = false;
@@ -2442,6 +2843,11 @@ export class StreetSandbox {
     const target = this.vehicles.find((v) => v.id === vehicleId && v.state !== 'player');
     if (!target) return;
 
+    if (target.state === 'wrecked' || target.damageStage === 'wrecked') {
+      this.pushEvent('🔥 Gaadi blast bhayeko chha — kehi ber ma thik hunchha!');
+      return;
+    }
+
     const edgeDist = this.getVehicleEdgeDistance(target, this.heroX, this.heroZ);
     if (edgeDist > 5.5) {
       this.pushEvent(`🏃‍♂️ ${this.labelForVehicle(target.kind)} ko najik jaanu hos!`);
@@ -2456,18 +2862,22 @@ export class StreetSandbox {
 
     if (this.drivingVehicle) {
       const v = this.drivingVehicle;
-      if ((v.kind === 'plane' || v.kind === 'helicopter') && v.altitude > 1.2) {
+      const emergencyBail = v.damageStage === 'burning' || v.damageStage === 'wrecked';
+      if ((v.kind === 'plane' || v.kind === 'helicopter') && v.altitude > 1.2 && !emergencyBail) {
         this.pushEvent('🛬 Bhumi ma land garera utranuhos!');
         return;
       }
       nepaliAudio.updateVehicleEngine(null, 0, false, false);
-      v.state = 'parked';
-      v.speed = 0;
-      v.altitude = 0;
-      v.pitch = 0;
-      v.roll = 0;
-      v.group.rotation.x = 0;
-      const sideOffset = v.halfWid + 0.55;
+      const bailedMidAir = v.altitude > 2.5 && emergencyBail;
+      v.state = v.damageStage === 'wrecked' ? 'wrecked' : 'parked';
+      if (!bailedMidAir) {
+        v.speed = 0;
+        v.altitude = 0;
+        v.pitch = 0;
+        v.roll = 0;
+        v.group.rotation.x = 0;
+      }
+      const sideOffset = v.halfWid + 0.75;
       const exitX = v.x - Math.sin(v.rotY) * sideOffset;
       const exitZ = v.z - Math.cos(v.rotY) * sideOffset;
       const resolved = this.resolveHeroCollision(exitX, exitZ);
@@ -2477,6 +2887,9 @@ export class StreetSandbox {
       this.heroRotY = clampAngle(v.rotY + Math.PI / 2);
       this.heroRig.group.scale.setScalar(1);
       this.drivingVehicle = null;
+      if (bailedMidAir) {
+        this.pushEvent('🪂 Aago lagyo! Emergency Jump!');
+      }
       this.emitHud(true);
       return;
     }
@@ -2484,6 +2897,10 @@ export class StreetSandbox {
     const target = explicitTarget ?? this.findNearestVehicle(3.6);
     if (!target) {
       this.pushEvent('🚗 Gaadi ko najik jaanu hos! (Walk closer)');
+      return;
+    }
+    if (target.state === 'wrecked' || target.damageStage === 'wrecked') {
+      this.pushEvent('🔥 Gaadi blast bhayeko chha — kehi ber ma thik hunchha!');
       return;
     }
 
@@ -2800,7 +3217,14 @@ export class StreetSandbox {
     let best: ManagedVehicle | null = null;
     let bestDist = maxEdgeDist;
     for (const v of this.vehicles) {
-      if (v.state === 'player') continue;
+      if (
+        v.state === 'player' ||
+        v.state === 'wrecked' ||
+        v.damageStage === 'wrecked' ||
+        v.densityCulled
+      ) {
+        continue;
+      }
       const d = this.getVehicleEdgeDistance(v, this.heroX, this.heroZ);
       if (d <= bestDist) {
         best = v;
@@ -3242,6 +3666,8 @@ export class StreetSandbox {
     camera: THREE.PerspectiveCamera,
     orbitTarget: THREE.Vector3
   ) {
+    this.simTime += dt;
+
     if (this.eventClearTimer > 0) {
       this.eventClearTimer -= dt;
       if (this.eventClearTimer <= 0) {
@@ -3263,6 +3689,7 @@ export class StreetSandbox {
     }
 
     this.updateBloodFx(dt);
+    this.updateFireAndExplosionFx(dt);
 
     if (this.respawnLockTimer > 0) {
       this.respawnLockTimer = Math.max(0, this.respawnLockTimer - dt);
@@ -3289,6 +3716,7 @@ export class StreetSandbox {
     // Animate detailed articulated soaring sky birds above Kathmandu Valley, hills & airport
     for (let i = 0; i < this.skyBirds.length; i++) {
       const b = this.skyBirds[i];
+      if (!b.group.visible) continue;
       b.phase += b.angularSpeed * dt;
       b.flapPhase += b.flapSpeed * dt;
       const x = b.cx + Math.cos(b.phase) * b.rx;
@@ -3387,6 +3815,14 @@ export class StreetSandbox {
       _camGoal.set(camX, Math.max(0.85, camY), camZ);
       orbitTarget.lerp(_camTargetGoal, Math.min(1, dt * 11));
       camera.position.lerp(_camGoal, Math.min(1, dt * 9.5));
+      if (this.camShakeTimer > 0) {
+        this.camShakeTimer = Math.max(0, this.camShakeTimer - dt);
+        const fade = Math.min(1, this.camShakeTimer / 0.48);
+        const amp = this.camShakeIntensity * fade;
+        camera.position.x += Math.sin(this.simTime * 54) * amp;
+        camera.position.y += Math.cos(this.simTime * 67) * amp * 0.72;
+        camera.position.z += Math.sin(this.simTime * 43 + 1.3) * amp;
+      }
       camera.lookAt(orbitTarget);
     }
 
@@ -3417,11 +3853,25 @@ export class StreetSandbox {
       this.heroRig.group.visible = true;
       if (this.bloodDrops[0]) this.bloodDrops[0].mesh.visible = true;
       if (this.bloodPools[0]) this.bloodPools[0].mesh.visible = true;
+      if (this.plumeParticles[0]) this.plumeParticles[0].mesh.visible = true;
+      if (this.explosionBursts[0]) {
+        this.explosionBursts[0].fireball.visible = true;
+        this.explosionBursts[0].core.visible = true;
+        this.explosionBursts[0].ring.visible = true;
+      }
       this.impactGroup.visible = true;
     } else {
       this.heroRig.group.visible = this.mode === 'street';
       if (this.bloodDrops[0] && !this.bloodDrops[0].active) this.bloodDrops[0].mesh.visible = false;
       if (this.bloodPools[0] && !this.bloodPools[0].active) this.bloodPools[0].mesh.visible = false;
+      if (this.plumeParticles[0] && !this.plumeParticles[0].active) {
+        this.plumeParticles[0].mesh.visible = false;
+      }
+      if (this.explosionBursts[0] && !this.explosionBursts[0].active) {
+        this.explosionBursts[0].fireball.visible = false;
+        this.explosionBursts[0].core.visible = false;
+        this.explosionBursts[0].ring.visible = false;
+      }
       if (this.impactTimer <= 0) {
         this.impactGroup.visible = false;
       }
@@ -3699,12 +4149,571 @@ export class StreetSandbox {
     }
   }
 
+  private spawnPlume(
+    kind: 'smoke' | 'flame' | 'spark',
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    startScale: number,
+    endScale: number,
+    maxAge: number,
+    colorHex?: number,
+    baseOpacity?: number
+  ) {
+    const slot = this.plumeParticles[this.plumeCursor];
+    this.plumeCursor = (this.plumeCursor + 1) % this.plumeParticles.length;
+
+    slot.active = true;
+    slot.kind = kind;
+    slot.x = x;
+    slot.y = y;
+    slot.z = z;
+    slot.vx = vx;
+    slot.vy = vy;
+    slot.vz = vz;
+    slot.age = 0;
+    slot.maxAge = maxAge;
+    slot.startScale = startScale;
+    slot.endScale = endScale;
+    slot.baseOpacity =
+      baseOpacity ?? (kind === 'smoke' ? 0.56 : kind === 'flame' ? 0.92 : 0.96);
+
+    if (colorHex !== undefined) {
+      slot.mat.color.setHex(colorHex);
+    } else if (kind === 'smoke') {
+      slot.mat.color.setHex(0x334155);
+    } else if (kind === 'flame') {
+      slot.mat.color.setHex(Math.random() < 0.45 ? 0xfacc15 : 0xf97316);
+    } else {
+      slot.mat.color.setHex(0xfef08a);
+    }
+    slot.mat.opacity = slot.baseOpacity;
+    slot.mesh.position.set(x, y, z);
+    slot.mesh.scale.setScalar(startScale);
+    slot.mesh.visible = true;
+  }
+
+  private updateFireAndExplosionFx(dt: number) {
+    for (let i = 0; i < this.plumeParticles.length; i++) {
+      const p = this.plumeParticles[i];
+      if (!p.active) continue;
+      p.age += dt;
+      if (p.age >= p.maxAge) {
+        p.active = false;
+        p.mesh.visible = false;
+        continue;
+      }
+      const t = p.age / p.maxAge;
+      if (p.kind === 'spark') {
+        p.vy -= 14.0 * dt;
+      } else if (p.kind === 'smoke') {
+        p.vx *= Math.max(0, 1 - dt * 1.4);
+        p.vz *= Math.max(0, 1 - dt * 1.4);
+        p.vy += 0.55 * dt;
+      } else {
+        p.vy += 1.4 * dt;
+      }
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+      p.mesh.position.set(p.x, p.y, p.z);
+      const scale = THREE.MathUtils.lerp(p.startScale, p.endScale, t);
+      p.mesh.scale.setScalar(scale);
+      p.mat.opacity = p.baseOpacity * (1 - t * t);
+    }
+
+    for (let i = 0; i < this.explosionBursts.length; i++) {
+      const b = this.explosionBursts[i];
+      if (!b.active) continue;
+      b.age += dt;
+      if (b.age >= b.duration) {
+        b.active = false;
+        b.fireball.visible = false;
+        b.core.visible = false;
+        b.ring.visible = false;
+        b.light.intensity = 0;
+        continue;
+      }
+      const t = b.age / b.duration;
+      const easeOut = 1 - Math.pow(1 - t, 3);
+
+      const fbScale = Math.max(0.4, b.maxRadius * 0.58 * easeOut);
+      b.fireball.position.set(b.x, b.y + fbScale * 0.42, b.z);
+      b.fireball.scale.set(fbScale, fbScale * 1.12, fbScale);
+      b.fireballMat.opacity = Math.max(0, 0.92 * (1 - t));
+
+      const coreFade = Math.max(0, 1 - t * 2.1);
+      if (coreFade > 0.01) {
+        b.core.visible = true;
+        const cScale = Math.max(0.3, b.maxRadius * 0.36 * (0.45 + t * 0.95));
+        b.core.position.set(b.x, b.y + cScale * 0.35, b.z);
+        b.core.scale.setScalar(cScale);
+        b.coreMat.opacity = 0.96 * coreFade;
+      } else {
+        b.core.visible = false;
+      }
+
+      const ringScale = Math.max(0.5, b.maxRadius * (0.32 + easeOut * 1.15));
+      b.ring.position.set(b.x, getSurfaceHeight(b.x, b.z) + 0.08, b.z);
+      b.ring.scale.setScalar(ringScale);
+      b.ringMat.opacity = Math.max(0, 0.85 * (1 - t));
+
+      b.light.position.set(b.x, b.y + 1.8, b.z);
+      b.light.intensity = Math.max(0, 14.0 * Math.pow(1 - t, 2.2));
+    }
+  }
+
+  private getEngineSmokeWorldPos(v: ManagedVehicle): { x: number; y: number; z: number } {
+    const fx = Math.cos(v.rotY);
+    const fz = -Math.sin(v.rotY);
+    const hoodOffset =
+      v.kind === 'sajha_bus'
+        ? v.halfLen * 0.52
+        : v.kind === 'car'
+          ? v.halfLen * 0.58
+          : v.kind === 'plane' || v.kind === 'helicopter'
+            ? 0.3
+            : v.halfLen * 0.25;
+    const baseY =
+      getSurfaceHeight(v.x, v.z) +
+      v.altitude +
+      (v.kind === 'sajha_bus' ? 1.45 : v.kind === 'car' || v.kind === 'safa_tempo' ? 0.95 : 0.72);
+    return {
+      x: v.x + fx * (v.centerOffset + hoodOffset),
+      y: baseY,
+      z: v.z + fz * (v.centerOffset + hoodOffset),
+    };
+  }
+
+  private charVehicleMaterials(v: ManagedVehicle) {
+    for (const snap of v.bodyMats) {
+      snap.mat.color.setHex(snap.colorHex).multiplyScalar(0.16);
+      snap.mat.emissive.setHex(0x1f0a03);
+      snap.mat.emissiveIntensity = 0.14;
+      snap.mat.roughness = 0.94;
+      snap.mat.metalness = 0.1;
+    }
+  }
+
+  private canRestoreVehicleAt(v: ManagedVehicle): boolean {
+    if (Math.hypot(this.heroX - v.homeX, this.heroZ - v.homeZ) < v.halfLen + 2.6) {
+      return false;
+    }
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const ov = this.vehicles[i];
+      if (ov === v || ov.densityCulled || ov.altitude > 1.8) continue;
+      if (Math.hypot(ov.x - v.homeX, ov.z - v.homeZ) < v.halfLen + ov.halfLen + 1.4) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private restoreVehicleFromWreck(v: ManagedVehicle, immediate = false) {
+    for (const snap of v.bodyMats) {
+      snap.mat.color.setHex(snap.colorHex);
+      snap.mat.emissive.setHex(snap.emissiveHex);
+      snap.mat.emissiveIntensity = snap.emissiveIntensity;
+      snap.mat.roughness = snap.roughness;
+      snap.mat.metalness = snap.metalness;
+    }
+    v.hp = v.maxHp;
+    v.damageStage = 'healthy';
+    v.burnTimer = 0;
+    v.wreckTimer = 0;
+    v.lastDamagedAt = 0;
+    v.lastPlayerHitAt = 0;
+    v.smokeAccum = 0;
+    v.fireAccum = 0;
+    v.knockVx = 0;
+    v.knockVz = 0;
+    v.stunTimer = 0;
+    v.crashCooldown = 0;
+    v.x = v.homeX;
+    v.z = v.homeZ;
+    v.rotY = v.homeRotY;
+    v.altitude = 0;
+    v.prevAltitude = 0;
+    v.pitch = 0;
+    v.roll = 0;
+    v.state = v.wasTraffic ? 'traffic' : 'parked';
+    v.speed = v.wasTraffic ? v.baseSpeed : 0;
+    v.prevSpeed = v.speed;
+    if (v.npcRiderGroup) {
+      v.npcRiderGroup.visible = v.wasTraffic;
+    }
+    const pose = sampleVehicleTerrainPose(v.x, v.z, v.rotY, v.halfLen, v.halfWid);
+    v.terrainRoll = pose.roll;
+    v.group.rotation.order = 'YXZ';
+    v.group.position.set(v.x, pose.groundY, v.z);
+    v.group.rotation.set(pose.roll, v.rotY, pose.pitch);
+
+    if (!immediate && this.mode === 'street') {
+      const dist = Math.hypot(this.heroX - v.homeX, this.heroZ - v.homeZ);
+      if (dist < 22) {
+        for (let i = 0; i < 6; i++) {
+          const ang = (i * Math.PI * 2) / 6;
+          this.spawnPlume(
+            'smoke',
+            v.x + Math.cos(ang) * 0.9,
+            pose.groundY + 0.65,
+            v.z + Math.sin(ang) * 0.9,
+            Math.cos(ang) * 0.9,
+            1.1,
+            Math.sin(ang) * 0.9,
+            0.45,
+            1.25,
+            0.65,
+            0xe2e8f0,
+            0.45
+          );
+        }
+      }
+    }
+  }
+
+  private igniteVehicle(v: ManagedVehicle, burnSeconds = 3.4) {
+    if (v.damageStage === 'wrecked') return;
+    const wasBurning = v.damageStage === 'burning';
+    v.damageStage = 'burning';
+    v.burnTimer = wasBurning ? Math.min(v.burnTimer, burnSeconds) : burnSeconds;
+    v.fireAccum = 0.08;
+
+    if (!wasBurning) {
+      nepaliAudio.playFireIgnite();
+      if (v.state === 'player') {
+        this.pushEvent('🔥 Aago lagyo! Chhito baahira niskanu hos!');
+      } else if (Math.hypot(this.heroX - v.x, this.heroZ - v.z) < 28) {
+        this.pushEvent(`🔥 ${this.labelForVehicle(v.kind)} ma aago lagyo!`);
+      }
+    }
+
+    // Panic & bail out NPC driver when traffic catches fire
+    if (v.state === 'traffic' && v.npcRiderGroup && v.npcRiderGroup.visible) {
+      v.npcRiderGroup.visible = false;
+      this.spawnEjectedDriver(v);
+      v.state = 'parked';
+      v.stunTimer = Math.max(v.stunTimer, 2.0);
+    }
+  }
+
+  private applyVehicleDamage(
+    v: ManagedVehicle,
+    amount: number,
+    causedByPlayer: boolean,
+    source: 'collision' | 'blast',
+    impX?: number,
+    impZ?: number
+  ) {
+    if (v.damageStage === 'wrecked' || v.state === 'wrecked' || amount <= 0) return;
+
+    v.hp = Math.max(0, v.hp - amount);
+    v.lastDamagedAt = this.simTime;
+    if (causedByPlayer) {
+      v.lastPlayerHitAt = this.simTime;
+    }
+
+    const smokeThreshold = v.maxHp * 0.68;
+    const burnThreshold = v.maxHp * 0.36;
+
+    if (source === 'blast' && v.hp <= burnThreshold) {
+      if (v.damageStage === 'burning') {
+        v.burnTimer = Math.min(v.burnTimer, 0.38);
+      } else {
+        // Stagger chain-reaction blasts slightly so multiple cars erupt sequentially
+        v.hp = Math.max(v.hp, Math.min(burnThreshold * 0.8, 18));
+        this.igniteVehicle(v, 0.75 + Math.random() * 0.55);
+      }
+      return;
+    }
+
+    if (v.hp <= 0) {
+      if (v.damageStage === 'burning') {
+        this.triggerVehicleExplosion(v);
+      } else {
+        this.igniteVehicle(v, 0.32);
+      }
+      return;
+    }
+
+    if (v.hp <= burnThreshold) {
+      this.igniteVehicle(v, 3.4);
+    } else if (v.hp <= smokeThreshold && v.damageStage === 'healthy') {
+      v.damageStage = 'smoking';
+      if (v.state === 'player') {
+        this.pushEvent('💨 Engine batta dhuwa aayo!');
+      }
+      if (impX !== undefined && impZ !== undefined) {
+        const iy = getSurfaceHeight(impX, impZ) + v.altitude + 0.75;
+        for (let s = 0; s < 4; s++) {
+          this.spawnPlume(
+            'spark',
+            impX,
+            iy,
+            impZ,
+            (Math.random() - 0.5) * 5.2,
+            2.4 + Math.random() * 2.5,
+            (Math.random() - 0.5) * 5.2,
+            0.22,
+            0.08,
+            0.42
+          );
+        }
+      }
+    }
+  }
+
+  private triggerVehicleExplosion(v: ManagedVehicle) {
+    if (v.damageStage === 'wrecked' || v.state === 'wrecked') return;
+
+    const bx = v.x;
+    const bz = v.z;
+    const by = getSurfaceHeight(bx, bz) + v.altitude;
+    const blastRadius =
+      v.kind === 'scooter' || v.kind === 'motorbike'
+        ? 7.8
+        : v.kind === 'safa_tempo' || v.kind === 'car'
+          ? 9.6
+          : 11.8;
+
+    const playerCaused =
+      v.state === 'player' ||
+      (v.lastPlayerHitAt > 0 && this.simTime - v.lastPlayerHitAt <= 14.0);
+
+    // 1. Eject Hero immediately if driving/riding inside the exploding vehicle
+    if (this.drivingVehicle === v) {
+      nepaliAudio.updateVehicleEngine(null, 0, false, false);
+      const sideOffset = v.halfWid + 1.5;
+      const exitX = bx - Math.sin(v.rotY) * sideOffset;
+      const exitZ = bz - Math.cos(v.rotY) * sideOffset;
+      const resolved = this.resolveHeroCollision(exitX, exitZ);
+      this.heroX = resolved.x;
+      this.heroZ = resolved.z;
+      this.heroY = getSurfaceHeight(this.heroX, this.heroZ);
+      this.heroRotY = clampAngle(v.rotY + Math.PI / 2);
+      this.heroRig.group.scale.setScalar(1);
+      this.drivingVehicle = null;
+    }
+
+    if (v.npcRiderGroup && v.npcRiderGroup.visible) {
+      v.npcRiderGroup.visible = false;
+    }
+
+    // 2. Enter charred wrecked state with 11.5s auto-recovery timer
+    v.hp = 0;
+    v.damageStage = 'wrecked';
+    v.state = 'wrecked';
+    v.burnTimer = 0;
+    v.wreckTimer = 11.5;
+    v.speed = 0;
+    v.knockVx = 0;
+    v.knockVz = 0;
+    v.altitude = 0;
+    v.pitch = 0;
+    v.roll = 0;
+    this.charVehicleMaterials(v);
+
+    // 3. Fireball, hot core, ground shockwave & flash light (zero-GC pooled)
+    const burst = this.explosionBursts[this.explosionCursor];
+    this.explosionCursor = (this.explosionCursor + 1) % this.explosionBursts.length;
+    burst.active = true;
+    burst.age = 0;
+    burst.duration = 0.92;
+    burst.maxRadius = blastRadius * 0.72;
+    burst.x = bx;
+    burst.y = by + 0.55;
+    burst.z = bz;
+    burst.fireball.visible = true;
+    burst.core.visible = true;
+    burst.ring.visible = true;
+    burst.fireball.scale.setScalar(0.5);
+    burst.core.scale.setScalar(0.35);
+    burst.ring.scale.setScalar(0.5);
+
+    const sparkCount = this.activeDensity === 'low' ? 14 : 24;
+    for (let i = 0; i < sparkCount; i++) {
+      const ang = (i * Math.PI * 2) / sparkCount + (Math.random() - 0.5) * 0.35;
+      const spd = 2.5 + Math.random() * 7.5;
+      const kind: 'flame' | 'smoke' | 'spark' =
+        i % 3 === 0 ? 'smoke' : i % 3 === 1 ? 'flame' : 'spark';
+      this.spawnPlume(
+        kind,
+        bx + Math.cos(ang) * 0.45,
+        by + 0.6 + Math.random() * 0.7,
+        bz + Math.sin(ang) * 0.45,
+        Math.cos(ang) * spd,
+        kind === 'spark' ? 4.2 + Math.random() * 5.2 : 2.2 + Math.random() * 3.8,
+        Math.sin(ang) * spd,
+        kind === 'smoke' ? 0.9 : kind === 'flame' ? 1.15 : 0.35,
+        kind === 'smoke' ? 3.2 : kind === 'flame' ? 2.4 : 0.1,
+        kind === 'smoke' ? 1.7 + Math.random() * 0.7 : 0.65 + Math.random() * 0.35,
+        kind === 'smoke' ? 0x1e293b : undefined,
+        kind === 'smoke' ? 0.72 : 0.95
+      );
+    }
+
+    // 4. Spatial Explosion Sound + Camera Shake + Event Banner
+    const distHero = Math.hypot(this.heroX - bx, this.heroZ - bz);
+    nepaliAudio.playVehicleExplosion(THREE.MathUtils.clamp(distHero / 78, 0, 1));
+    if (distHero < 42) {
+      const shakePower = 0.42 * Math.max(0.15, 1 - distHero / 42);
+      this.camShakeTimer = 0.62;
+      this.camShakeIntensity = Math.max(this.camShakeIntensity, shakePower);
+    }
+    this.pushEvent(`💥 ${this.labelForVehicle(v.kind)} BLAST BHAYO!`);
+
+    // 5. Area-of-Effect Impact: Hero
+    if (this.mode === 'street' && !this.isGameOver && distHero < blastRadius) {
+      const falloff = Math.pow(Math.max(0, 1 - distHero / blastRadius), 1.35);
+      const ux = distHero > 0.08 ? (this.heroX - bx) / distHero : -Math.sin(v.rotY);
+      const uz = distHero > 0.08 ? (this.heroZ - bz) / distHero : -Math.cos(v.rotY);
+      const heroDmg = Math.round(16 + 76 * falloff);
+      this.damageHero(heroDmg, bx, bz);
+      this.heroVx = ux * (4.0 + 7.5 * falloff);
+      this.heroVz = uz * (4.0 + 7.5 * falloff);
+    }
+
+    // 6. Area-of-Effect Impact: Nearby NPCs & Police
+    let hitAnyNpcOrPolice = false;
+    for (let i = 0; i < this.npcs.length; i++) {
+      const npc = this.npcs[i];
+      if (!npc.visible || npc.isDead) continue;
+      const dx = npc.x - bx;
+      const dz = npc.z - bz;
+      const d = Math.hypot(dx, dz);
+      if (d >= blastRadius) continue;
+
+      hitAnyNpcOrPolice = true;
+      const falloff = Math.pow(Math.max(0, 1 - d / blastRadius), 1.35);
+      const ux = d > 0.08 ? dx / d : 0.7;
+      const uz = d > 0.08 ? dz / d : 0.7;
+      npc.vx = ux * (3.2 + 8.2 * falloff);
+      npc.vz = uz * (3.2 + 8.2 * falloff);
+      npc.hp = Math.max(0, npc.hp - Math.round(28 + 95 * falloff));
+      this.spawnBloodSpray(npc.x, npc.y + 1.0, npc.z, ux, uz, 14, 1.35);
+      this.spawnBloodPool(npc.x, npc.z, npc.hp <= 0 ? 1.35 : 0.85);
+
+      if (npc.hp <= 0) {
+        npc.isDead = true;
+        npc.koTimer = 14.0;
+        npc.angryTimer = 0;
+        if (playerCaused && !npc.payoutAwarded) {
+          npc.payoutAwarded = true;
+          this.callbacks.onCashEarned(40, npc.isPolice ? 'Blast Officer Down' : 'Explosion Chaos');
+        }
+      } else {
+        npc.fallTimer = 1.65;
+        npc.stunTimer = 0.85;
+        if (!npc.isPolice) {
+          npc.angryTimer = 6.5;
+        }
+      }
+    }
+
+    if (playerCaused && (hitAnyNpcOrPolice || distHero < blastRadius + 8)) {
+      this.dispatchPoliceChase(bx, bz);
+    }
+
+    // 7. Area-of-Effect Impact: Nearby Vehicles (Knockback + Chain-Reaction Fire/Blast!)
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const ov = this.vehicles[i];
+      if (ov === v || ov.densityCulled || ov.damageStage === 'wrecked' || ov.state === 'wrecked') {
+        continue;
+      }
+      const dx = ov.x - bx;
+      const dz = ov.z - bz;
+      const rawDist = Math.hypot(dx, dz);
+      const effDist = Math.max(0, rawDist - ov.halfLen * 0.42);
+      if (effDist >= blastRadius) continue;
+
+      const falloff = Math.pow(Math.max(0, 1 - effDist / blastRadius), 1.25);
+      const ux = rawDist > 0.08 ? dx / rawDist : 1;
+      const uz = rawDist > 0.08 ? dz / rawDist : 0;
+      const pushMag = (5.5 + 10.5 * falloff) * Math.min(1.25, 1.0 / Math.max(0.45, Math.sqrt(getVehicleMass(ov.kind))));
+      ov.knockVx += ux * pushMag;
+      ov.knockVz += uz * pushMag;
+      ov.stunTimer = Math.max(ov.stunTimer, 1.8);
+      if (ov.state === 'traffic') {
+        ov.speed *= 0.15;
+      }
+      const ovDmg = Math.round(32 + 92 * falloff);
+      this.applyVehicleDamage(ov, ovDmg, playerCaused, 'blast', ov.x, ov.z);
+    }
+
+    this.emitHud(true);
+  }
+
   private updateVehicles(dt: number) {
     // 1. Advance vehicles independently (with traffic ahead/intersection braking!)
     for (let i = 0; i < this.vehicles.length; i++) {
       const v = this.vehicles[i];
+      if (v.densityCulled) continue;
       if (v.stunTimer > 0) v.stunTimer = Math.max(0, v.stunTimer - dt);
       if (v.crashCooldown > 0) v.crashCooldown = Math.max(0, v.crashCooldown - dt);
+
+      // Apply residual radial blast/collision knockback velocity across all grounded vehicles
+      if ((Math.abs(v.knockVx) > 0.06 || Math.abs(v.knockVz) > 0.06) && v.altitude <= 1.2) {
+        const resKnock = this.resolveVehicleCollision(
+          v,
+          v.x + v.knockVx * dt,
+          v.z + v.knockVz * dt
+        );
+        v.x = resKnock.x;
+        v.z = resKnock.z;
+        if (resKnock.hitWall) {
+          v.knockVx *= -0.3;
+          v.knockVz *= -0.3;
+        }
+        const damp = Math.exp(-dt * 4.5);
+        v.knockVx *= damp;
+        v.knockVz *= damp;
+      } else {
+        v.knockVx = 0;
+        v.knockVz = 0;
+      }
+
+      if (v.state === 'wrecked') {
+        const wPose = sampleVehicleTerrainPose(v.x, v.z, v.rotY, v.halfLen, v.halfWid);
+        v.pitch = wPose.pitch;
+        v.roll = wPose.roll;
+        v.group.rotation.order = 'YXZ';
+        v.group.position.set(v.x, wPose.groundY, v.z);
+        v.group.rotation.set(v.roll, v.rotY, v.pitch);
+
+        v.smokeAccum += dt;
+        const wreckSmokeInterval = this.activeDensity === 'low' ? 0.42 : 0.24;
+        if (v.smokeAccum >= wreckSmokeInterval) {
+          v.smokeAccum = 0;
+          const pos = this.getEngineSmokeWorldPos(v);
+          this.spawnPlume(
+            'smoke',
+            pos.x + (Math.random() - 0.5) * 0.45,
+            pos.y + 0.15,
+            pos.z + (Math.random() - 0.5) * 0.45,
+            (Math.random() - 0.5) * 0.5,
+            1.2 + Math.random() * 0.7,
+            (Math.random() - 0.5) * 0.5,
+            0.52,
+            1.85,
+            1.45,
+            0x1e293b,
+            0.48
+          );
+        }
+
+        v.wreckTimer -= dt;
+        if (v.wreckTimer <= 0) {
+          if (this.canRestoreVehicleAt(v)) {
+            this.restoreVehicleFromWreck(v, false);
+          } else {
+            v.wreckTimer = 1.25;
+          }
+        }
+        continue;
+      }
 
       if (v.state === 'traffic') {
         let blocked = false;
@@ -3739,7 +4748,7 @@ export class StreetSandbox {
           for (let j = 0; j < this.vehicles.length; j++) {
             if (i === j) continue;
             const other = this.vehicles[j];
-            if (other.altitude > 1.8) continue;
+            if (other.densityCulled || other.altitude > 1.8) continue;
             const ofx = Math.cos(other.rotY);
             const ofz = -Math.sin(other.rotY);
             const orx = Math.sin(other.rotY);
@@ -3836,8 +4845,10 @@ export class StreetSandbox {
         );
         v.group.rotation.set(v.roll, v.rotY, v.pitch);
       } else if (v.state === 'player') {
+        v.prevAltitude = v.altitude;
+        v.prevSpeed = v.speed;
         const throttle = this.inputY;
-        const steer = this.inputX;
+        const steer = THREE.MathUtils.clamp(this.inputX * this.steeringSensitivity, -1.25, 1.25);
         const isPlane = v.kind === 'plane';
         const isHeli = v.kind === 'helicopter';
         const isAircraft = isPlane || isHeli;
@@ -3889,6 +4900,17 @@ export class StreetSandbox {
           }
         }
 
+        // Detect hard aircraft crash landing on water / steep descent
+        if (isAircraft && v.prevAltitude > 2.2 && v.altitude <= 0.18 && Math.abs(v.speed) > 9.5) {
+          if (v.crashCooldown <= 0) {
+            v.crashCooldown = 0.55;
+            const crashDmg = Math.min(68, Math.round(Math.abs(v.speed) * 3.1));
+            nepaliAudio.playVehicleCrash(THREE.MathUtils.clamp(Math.abs(v.speed) / 16, 0.35, 1.0));
+            this.spawnImpactBurst(v.x, getSurfaceHeight(v.x, v.z) + 0.8, v.z);
+            this.applyVehicleDamage(v, crashDmg, true, 'collision', v.x, v.z);
+          }
+        }
+
         const speedFactor = THREE.MathUtils.clamp(Math.abs(v.speed) / 2.2, 0.35, 1.0);
         const revSign = v.speed >= -0.05 ? 1 : -1;
         const canTurn = isHeli ? v.altitude > 0.2 || Math.abs(v.speed) > 0.15 : Math.abs(v.speed) > 0.18;
@@ -3908,6 +4930,15 @@ export class StreetSandbox {
           v.x = resolved.x;
           v.z = resolved.z;
           if (resolved.hitWall) {
+            const wallSpd = Math.abs(v.speed);
+            if (wallSpd > 2.2 && v.crashCooldown <= 0) {
+              v.crashCooldown = 0.42;
+              const mult = v.kind === 'sajha_bus' ? 4.8 : 6.2;
+              const wallDmg = Math.min(82, (wallSpd - 1.8) * mult);
+              nepaliAudio.playVehicleCrash(THREE.MathUtils.clamp((wallSpd - 1.8) / 14, 0.22, 1.0));
+              this.spawnImpactBurst(v.x, getSurfaceHeight(v.x, v.z) + v.altitude + 0.75, v.z);
+              this.applyVehicleDamage(v, wallDmg, true, 'collision', v.x, v.z);
+            }
             v.speed *= -0.25;
           }
         }
@@ -4045,14 +5076,100 @@ export class StreetSandbox {
           wheel.rotation.z -= distMoved / r;
         }
       }
+
+      // Emit progressive engine smoke, fire flames & burn countdown toward explosion
+      if (v.damageStage === 'smoking') {
+        // Light radiator overheat slowly self-cools if untouched for 8s and above 52% HP
+        if (v.hp > v.maxHp * 0.52 && this.simTime - v.lastDamagedAt > 8.0) {
+          v.hp = Math.min(v.maxHp, v.hp + dt * 2.2);
+          if (v.hp > v.maxHp * 0.68) {
+            v.damageStage = 'healthy';
+          }
+        }
+        v.smokeAccum += dt;
+        const smokeInterval = this.activeDensity === 'low' ? 0.22 : 0.13;
+        if (v.smokeAccum >= smokeInterval) {
+          v.smokeAccum = 0;
+          const pos = this.getEngineSmokeWorldPos(v);
+          this.spawnPlume(
+            'smoke',
+            pos.x + (Math.random() - 0.5) * 0.24,
+            pos.y,
+            pos.z + (Math.random() - 0.5) * 0.24,
+            (Math.random() - 0.5) * 0.45,
+            1.6 + Math.random() * 0.7,
+            (Math.random() - 0.5) * 0.45,
+            0.38,
+            1.35,
+            1.05,
+            0x94a3b8,
+            0.52
+          );
+        }
+      } else if (v.damageStage === 'burning') {
+        v.burnTimer -= dt;
+        v.fireAccum += dt;
+        const fireInterval = this.activeDensity === 'low' ? 0.11 : 0.065;
+        if (v.fireAccum >= fireInterval) {
+          v.fireAccum = 0;
+          const pos = this.getEngineSmokeWorldPos(v);
+          this.spawnPlume(
+            'flame',
+            pos.x + (Math.random() - 0.5) * 0.45,
+            pos.y + Math.random() * 0.18,
+            pos.z + (Math.random() - 0.5) * 0.45,
+            (Math.random() - 0.5) * 0.8,
+            2.4 + Math.random() * 1.4,
+            (Math.random() - 0.5) * 0.8,
+            0.56,
+            1.45,
+            0.46
+          );
+          if (Math.random() < 0.7) {
+            this.spawnPlume(
+              'smoke',
+              pos.x + (Math.random() - 0.5) * 0.4,
+              pos.y + 0.45,
+              pos.z + (Math.random() - 0.5) * 0.4,
+              (Math.random() - 0.5) * 0.7,
+              2.6 + Math.random() * 1.1,
+              (Math.random() - 0.5) * 0.7,
+              0.55,
+              2.15,
+              1.35,
+              0x1e293b,
+              0.68
+            );
+          }
+          if (Math.random() < 0.35) {
+            this.spawnPlume(
+              'spark',
+              pos.x,
+              pos.y + 0.2,
+              pos.z,
+              (Math.random() - 0.5) * 4.5,
+              3.2 + Math.random() * 2.8,
+              (Math.random() - 0.5) * 4.5,
+              0.24,
+              0.08,
+              0.42
+            );
+          }
+        }
+        if (v.burnTimer <= 0) {
+          this.triggerVehicleExplosion(v);
+        }
+      }
     }
 
     // 2. Solid 3-Pass Exact 2D SAT Oriented Bounding Box (OBB) Vehicle-to-Vehicle Resolution
     for (let pass = 0; pass < 3; pass++) {
       for (let i = 0; i < this.vehicles.length; i++) {
         const a = this.vehicles[i];
+        if (a.densityCulled) continue;
         for (let j = i + 1; j < this.vehicles.length; j++) {
           const b = this.vehicles[j];
+          if (b.densityCulled) continue;
           // Airborne vehicles only collide if overlapping vertically
           if (Math.abs(a.altitude - b.altitude) > 2.1) continue;
 
@@ -4066,10 +5183,10 @@ export class StreetSandbox {
           let shareA = mB / totalM;
           let shareB = mA / totalM;
 
-          if (a.state === 'parked' && b.state === 'traffic') {
+          if ((a.state === 'parked' || a.state === 'wrecked') && b.state === 'traffic') {
             shareA = 0.25;
             shareB = 0.75;
-          } else if (b.state === 'parked' && a.state === 'traffic') {
+          } else if ((b.state === 'parked' || b.state === 'wrecked') && a.state === 'traffic') {
             shareA = 0.75;
             shareB = 0.25;
           }
@@ -4113,8 +5230,38 @@ export class StreetSandbox {
           b.group.position.set(b.x, poseB.groundY + b.altitude, b.z);
 
           if (pass === 0) {
-            const impactSpd = Math.abs(a.speed) + Math.abs(b.speed);
+            const impactSpd =
+              Math.abs(a.speed) +
+              Math.abs(b.speed) +
+              Math.hypot(a.knockVx - b.knockVx, a.knockVz - b.knockVz) * 0.45;
             const involvesPlayer = a.state === 'player' || b.state === 'player';
+
+            if (impactSpd > 2.4 && (a.crashCooldown <= 0 || b.crashCooldown <= 0)) {
+              a.crashCooldown = 0.45;
+              b.crashCooldown = 0.45;
+              const baseDmg = (impactSpd - 1.8) * 5.2;
+              const dmgA = Math.min(80, baseDmg * (0.42 + 1.15 * (mB / totalM)));
+              const dmgB = Math.min(80, baseDmg * (0.42 + 1.15 * (mA / totalM)));
+              const impX = (a.x + b.x) * 0.5;
+              const impZ = (a.z + b.z) * 0.5;
+
+              const kick = Math.min(6.5, impactSpd * 0.42);
+              a.knockVx -= hit.nx * kick * shareA;
+              a.knockVz -= hit.nz * kick * shareA;
+              b.knockVx += hit.nx * kick * shareB;
+              b.knockVz += hit.nz * kick * shareB;
+
+              this.spawnImpactBurst(impX, getSurfaceHeight(impX, impZ) + 0.75, impZ);
+              nepaliAudio.playVehicleCrash(THREE.MathUtils.clamp(impactSpd / 14, 0.22, 1.0));
+              this.applyVehicleDamage(a, dmgA, involvesPlayer, 'collision', impX, impZ);
+              this.applyVehicleDamage(b, dmgB, involvesPlayer, 'collision', impX, impZ);
+
+              if (involvesPlayer && impactSpd > 5.2) {
+                const otherV = a.state === 'player' ? b : a;
+                nepaliAudio.playVehicleHorn(otherV.kind);
+                this.pushEvent('💥 Gaadi Thokiyo!');
+              }
+            }
 
             if (involvesPlayer) {
               const playerV = a.state === 'player' ? a : b;
@@ -4131,18 +5278,6 @@ export class StreetSandbox {
 
               otherV.stunTimer = 1.65;
               otherV.speed *= 0.1;
-
-              if (impactSpd > 1.8 && otherV.crashCooldown <= 0) {
-                otherV.crashCooldown = 0.65;
-                const impX = (a.x + b.x) * 0.5;
-                const impZ = (a.z + b.z) * 0.5;
-                this.spawnImpactBurst(impX, getSurfaceHeight(impX, impZ) + 0.75, impZ);
-                nepaliAudio.playPunchHit(impactSpd > 4.6);
-                nepaliAudio.playVehicleHorn(otherV.kind);
-                if (impactSpd > 5.8) {
-                  this.pushEvent('💥 Gaadi Thokiyo!');
-                }
-              }
             } else {
               a.stunTimer = Math.max(a.stunTimer, 0.95);
               b.stunTimer = Math.max(b.stunTimer, 0.95);
@@ -4578,7 +5713,8 @@ export class StreetSandbox {
       this.heroVx = 0;
       this.heroVz = 0;
       if (this.drivingVehicle) {
-        this.drivingVehicle.state = 'parked';
+        this.drivingVehicle.state =
+          this.drivingVehicle.damageStage === 'wrecked' ? 'wrecked' : 'parked';
         this.drivingVehicle.speed = 0;
         this.drivingVehicle = null;
       }
@@ -4599,14 +5735,16 @@ export class StreetSandbox {
   }
 
   public getSnapshot(): StreetHudSnapshot {
-    const vehiclesRadar = this.vehicles.map((v) => ({
-      x: Math.round(v.x * 10) / 10,
-      z: Math.round(v.z * 10) / 10,
-      kind: v.kind,
-      isPlayer: v.state === 'player',
-    }));
+    const vehiclesRadar = this.vehicles
+      .filter((v) => !v.densityCulled)
+      .map((v) => ({
+        x: Math.round(v.x * 10) / 10,
+        z: Math.round(v.z * 10) / 10,
+        kind: v.kind,
+        isPlayer: v.state === 'player',
+      }));
     const npcsRadar = this.npcs
-      .filter((n) => n.visible && n.koTimer <= 0 && !n.isDead)
+      .filter((n) => n.visible && !n.densityCulled && n.koTimer <= 0 && !n.isDead)
       .map((n) => ({
         x: Math.round(n.x * 10) / 10,
         z: Math.round(n.z * 10) / 10,
@@ -4621,6 +5759,9 @@ export class StreetSandbox {
       wantedStars: this.wantedStars,
       isDriving: Boolean(this.drivingVehicle),
       drivingVehicle: this.drivingVehicle?.kind ?? null,
+      drivingVehicleHp: this.drivingVehicle ? Math.round(this.drivingVehicle.hp) : 100,
+      drivingVehicleMaxHp: this.drivingVehicle ? this.drivingVehicle.maxHp : 100,
+      drivingVehicleStage: this.drivingVehicle?.damageStage ?? null,
       nearbyVehicle: this.nearbyVehicle?.kind ?? null,
       canEnterShop: this.isNearShopDoor(),
       comboHits: this.comboHits,
@@ -4651,7 +5792,7 @@ export class StreetSandbox {
       snap.mode === 'street'
         ? `|${Math.round(snap.radar.heroX * 2)}|${Math.round(snap.radar.heroZ * 2)}|${Math.round(snap.radar.heroRotY * 6)}`
         : '';
-    const key = `${snap.mode}|${snap.hp}|${snap.isGameOver}|${snap.heroHurtAt}|${snap.wantedStars}|${snap.drivingVehicle}|${snap.nearbyVehicle}|${snap.canEnterShop}|${snap.comboHits}|${snap.speedKmh}|${snap.altitudeM}|${snap.eventId}|${snap.streetName}${posKey}`;
+    const key = `${snap.mode}|${snap.hp}|${snap.isGameOver}|${snap.heroHurtAt}|${snap.wantedStars}|${snap.drivingVehicle}|${snap.drivingVehicleHp}|${snap.drivingVehicleStage}|${snap.nearbyVehicle}|${snap.canEnterShop}|${snap.comboHits}|${snap.speedKmh}|${snap.altitudeM}|${snap.eventId}|${snap.streetName}${posKey}`;
     if (!force && key === this.lastHudKey) return;
     this.lastHudKey = key;
     this.callbacks.onHudUpdate(snap);
