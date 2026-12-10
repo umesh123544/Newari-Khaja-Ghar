@@ -33,6 +33,7 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 
 import {
   AREA_ROADS,
+  getDrivableSurfaceHeight,
   getGodawariStreamCenterX,
   getGodawariStreamHalfWidth,
   getOuterHillTerrainHeight,
@@ -137,15 +138,15 @@ export function getValleyTerrainHeight(x: number, z: number): number {
     }
   }
 
-  // Pin every outer road ribbon precisely onto getOuterHillTerrainHeight so terrain never pokes through road
-  if (roadDist < 2.2) {
+  // Pin outer roadbed terrain cleanly below road surface (incl. bridge approaches) so terrain never pokes through road
+  if (roadDist < 3.6) {
     const outsideCore = Math.max(
-      smoothstep(53.0, 58.0, Math.abs(x)),
-      smoothstep(43.0, 48.0, z),
-      smoothstep(-13.5, -18.0, z)
+      smoothstep(52.5, 57.0, Math.abs(x)),
+      smoothstep(43.0, 47.5, z),
+      smoothstep(-11.0, -15.5, z)
     );
-    const exactRoadY = getOuterHillTerrainHeight(x, z) - 0.06;
-    const roadBlend = (1 - smoothstep(0.4, 2.2, roadDist)) * outsideCore;
+    const exactRoadY = getDrivableSurfaceHeight(x, z) - 0.16;
+    const roadBlend = (1 - smoothstep(0.5, 3.6, roadDist)) * outsideCore;
     h = THREE.MathUtils.lerp(h, exactRoadY, roadBlend);
   }
 
@@ -1223,7 +1224,11 @@ export function buildDistantNepalLandscape(
       bx = -95 + (i / (boulderCount * 0.78)) * 190 + (rand() - 0.5) * 1.6;
       const cz = getRiverCenterZ(bx);
       const hw = getRiverHalfWidth(bx);
-      const isBridgeClear = Math.abs(bx - -46) < 4.8 || Math.abs(bx - 46) < 4.8;
+      const isBridgeClear =
+        Math.abs(bx - -78) < 4.5 ||
+        Math.abs(bx - -46) < 4.8 ||
+        Math.abs(bx - 46) < 4.8 ||
+        Math.abs(bx - 78) < 4.5;
       const isMidstream = !isBridgeClear && i % 5 === 0 && Math.abs(bx) > 3.2;
       const side = rand() > 0.5 ? 1 : -1;
       bz = isMidstream

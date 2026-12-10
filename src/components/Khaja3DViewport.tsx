@@ -1709,7 +1709,10 @@ export function Khaja3DViewport({
                     {streetHud.isDriving && (
                       <span className="ml-2 px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-300/60 text-cyan-200 text-[10px] font-mono-tabular font-bold">
                         {streetHud.speedKmh} km/h
-                        {streetHud.drivingVehicle === 'plane' ? ` · Alt ${streetHud.altitudeM}m` : ''}
+                        {streetHud.drivingVehicle === 'plane' ||
+                        streetHud.drivingVehicle === 'helicopter'
+                          ? ` · Alt ${streetHud.altitudeM}m`
+                          : ''}
                       </span>
                     )}
                   </div>
@@ -1807,19 +1810,21 @@ export function Khaja3DViewport({
                           >
                             {streetHud.nearbyVehicle === 'plane'
                               ? '✈️ Board Plane'
-                              : streetHud.nearbyVehicle
-                                ? `🏍️ Hijack ${
-                                    streetHud.nearbyVehicle === 'car'
-                                      ? 'Car'
-                                      : streetHud.nearbyVehicle === 'sajha_bus'
-                                        ? 'Bus'
-                                        : streetHud.nearbyVehicle === 'safa_tempo'
-                                          ? 'Tempo'
-                                          : streetHud.nearbyVehicle === 'scooter'
-                                            ? 'Scooter'
-                                            : 'Bike'
-                                  }`
-                                : '🚗 Hijack'}
+                              : streetHud.nearbyVehicle === 'helicopter'
+                                ? '🚁 Board Heli'
+                                : streetHud.nearbyVehicle
+                                  ? `🏍️ Hijack ${
+                                      streetHud.nearbyVehicle === 'car'
+                                        ? 'Car'
+                                        : streetHud.nearbyVehicle === 'sajha_bus'
+                                          ? 'Bus'
+                                          : streetHud.nearbyVehicle === 'safa_tempo'
+                                            ? 'Tempo'
+                                            : streetHud.nearbyVehicle === 'scooter'
+                                              ? 'Scooter'
+                                              : 'Bike'
+                                    }`
+                                  : '🚗 Hijack'}
                           </button>
                         </div>
 

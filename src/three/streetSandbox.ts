@@ -5,11 +5,14 @@ import type { CustomerArchetypeId } from '../game/data';
 import {
   createCustomerMesh,
   createHeroCharacterMesh,
+  createPoliceOfficerMesh,
   createRealisticTree,
+  createRectangularJhingatiRoof,
   createVehicleMesh,
   type CustomerRig,
   type HeroRig,
 } from './models';
+import { getValleyTerrainHeight } from './distantLandscape';
 import {
   AREA_BRIDGES,
   AREA_BUILDINGS,
@@ -19,6 +22,7 @@ import {
   getDrivableSurfaceHeight,
   getStreetNameAt,
   isPointInsideBridge,
+  isPointOnAsphaltRoad,
   isWaterHazard,
 } from './streetAreaConfig';
 import {
@@ -30,14 +34,21 @@ import {
 } from './textures';
 
 export type PlayMode = 'shop' | 'street';
-export type VehicleKind = 'scooter' | 'motorbike' | 'safa_tempo' | 'sajha_bus' | 'car' | 'plane';
+export type VehicleKind =
+  | 'scooter'
+  | 'motorbike'
+  | 'safa_tempo'
+  | 'sajha_bus'
+  | 'car'
+  | 'plane'
+  | 'helicopter';
 
 export interface StreetRadarData {
   heroX: number;
   heroZ: number;
   heroRotY: number;
   vehicles: { x: number; z: number; kind: VehicleKind; isPlayer: boolean }[];
-  npcs: { x: number; z: number; angry: boolean }[];
+  npcs: { x: number; z: number; angry: boolean; isPolice?: boolean }[];
 }
 
 export interface StreetHudSnapshot {
@@ -87,7 +98,12 @@ interface ManagedVehicle {
   kind: VehicleKind;
   group: THREE.Group;
   npcRiderGroup: THREE.Object3D | null;
-  driverSeat: { x: number; y: number; z: number; pose: 'bike' | 'tempo' | 'bus' | 'car' | 'plane' };
+  driverSeat: {
+    x: number;
+    y: number;
+    z: number;
+    pose: 'bike' | 'tempo' | 'bus' | 'car' | 'plane' | 'helicopter';
+  };
   wheels: THREE.Object3D[];
   propellers: THREE.Object3D[];
   state: 'traffic' | 'parked' | 'player';
@@ -110,6 +126,8 @@ interface ManagedVehicle {
   turnRate: number;
   halfLen: number;
   halfWid: number;
+  centerOffset: number;
+  terrainRoll: number;
   wasTraffic: boolean;
   stunTimer: number;
   crashCooldown: number;
@@ -145,6 +163,7 @@ interface ManagedNpc {
   bumpCount: number;
   payoutAwarded: boolean;
   isEjectedTemp: boolean;
+  isPolice?: boolean;
   visible: boolean;
 }
 
@@ -162,10 +181,16 @@ const NEU_KHOJNE_LINES: readonly { np: string; ro: string }[] = [
   { np: 'हेरेर हिँड्न जान्दैनस्?! ल ल भिड्!', ro: 'Herera hidna jandainas?! La la bhid!' },
 ];
 
-// Pre-allocated scratch vectors (zero per-frame allocations)
+// Pre-allocated scratch vectors & quaternions (zero per-frame allocations)
 const _camGoal = new THREE.Vector3();
 const _camTargetGoal = new THREE.Vector3();
 const _fwd = new THREE.Vector3();
+const _seatLocalVec = new THREE.Vector3();
+const _seatRotQ = new THREE.Quaternion();
+const _seatYawQ = new THREE.Quaternion().setFromAxisAngle(
+  new THREE.Vector3(0, 1, 0),
+  Math.PI / 2
+);
 
 function clampAngle(a: number): number {
   let out = a;
@@ -182,8 +207,9 @@ function getVehicleStats(kind: VehicleKind) {
         reverseSpeed: 3.4,
         accel: 11.2,
         turnRate: 2.65,
-        halfLen: 0.72,
-        halfWid: 0.34,
+        halfLen: 0.74,
+        halfWid: 0.35,
+        centerOffset: 0,
       };
     case 'motorbike':
       return {
@@ -191,8 +217,9 @@ function getVehicleStats(kind: VehicleKind) {
         reverseSpeed: 3.6,
         accel: 14.5,
         turnRate: 2.8,
-        halfLen: 0.8,
-        halfWid: 0.36,
+        halfLen: 0.84,
+        halfWid: 0.37,
+        centerOffset: 0,
       };
     case 'safa_tempo':
       return {
@@ -202,6 +229,7 @@ function getVehicleStats(kind: VehicleKind) {
         turnRate: 2.15,
         halfLen: 1.08,
         halfWid: 0.56,
+        centerOffset: 0,
       };
     case 'sajha_bus':
       return {
@@ -210,7 +238,8 @@ function getVehicleStats(kind: VehicleKind) {
         accel: 6.2,
         turnRate: 1.45,
         halfLen: 2.08,
-        halfWid: 0.74,
+        halfWid: 0.72,
+        centerOffset: 0,
       };
     case 'car':
       return {
@@ -218,8 +247,9 @@ function getVehicleStats(kind: VehicleKind) {
         reverseSpeed: 4.5,
         accel: 12.2,
         turnRate: 2.35,
-        halfLen: 1.24,
-        halfWid: 0.58,
+        halfLen: 1.28,
+        halfWid: 0.6,
+        centerOffset: 0,
       };
     case 'plane':
       return {
@@ -227,14 +257,73 @@ function getVehicleStats(kind: VehicleKind) {
         reverseSpeed: 3.4,
         accel: 10.5,
         turnRate: 1.55,
-        halfLen: 2.05,
-        halfWid: 0.92,
+        halfLen: 2.25,
+        halfWid: 1.48,
+        centerOffset: 0.08,
+      };
+    case 'helicopter':
+      return {
+        maxSpeed: 18.5,
+        reverseSpeed: 4.5,
+        accel: 11.5,
+        turnRate: 2.2,
+        halfLen: 2.15,
+        halfWid: 0.86,
+        centerOffset: -0.45,
       };
   }
 }
 
+/**
+ * Exact unified ground surface height across central city, arched bridges, hill/jungle roads,
+ * AND raised off-road Dandakanda / Nagarjun / Gokarna / Phulchoki hills so vehicles & NPCs never sink.
+ */
 function getSurfaceHeight(x: number, z: number): number {
-  return getDrivableSurfaceHeight(x, z);
+  const roadY = getDrivableSurfaceHeight(x, z);
+  if (isPointInsideBridge(x, z)) {
+    return roadY;
+  }
+  const terrainY = getValleyTerrainHeight(x, z);
+  if (isPointOnAsphaltRoad(x, z)) {
+    const hillMask = THREE.MathUtils.clamp((roadY + 0.02) / 0.08, 0, 1);
+    return Math.max(roadY + 0.022 * hillMask, terrainY);
+  }
+  return Math.max(roadY, terrainY);
+}
+
+function sampleVehicleTerrainPose(
+  x: number,
+  z: number,
+  rotY: number,
+  halfLen: number,
+  halfWid: number
+): { groundY: number; pitch: number; roll: number } {
+  const fx = Math.cos(rotY);
+  const fz = -Math.sin(rotY);
+  const rx = Math.sin(rotY);
+  const rz = Math.cos(rotY);
+  const spanL = Math.min(1.05, Math.max(0.45, halfLen * 0.72));
+  const spanW = Math.min(0.68, Math.max(0.24, halfWid * 0.82));
+
+  const yCenter = getSurfaceHeight(x, z);
+  const yFL = getSurfaceHeight(x + fx * spanL - rx * spanW, z + fz * spanL - rz * spanW);
+  const yFR = getSurfaceHeight(x + fx * spanL + rx * spanW, z + fz * spanL + rz * spanW);
+  const yRL = getSurfaceHeight(x - fx * spanL - rx * spanW, z - fz * spanL - rz * spanW);
+  const yRR = getSurfaceHeight(x - fx * spanL + rx * spanW, z - fz * spanL + rz * spanW);
+
+  const yAvg = (yFL + yFR + yRL + yRR) * 0.25;
+  const groundY = Math.max(yCenter, yAvg + 0.01);
+  const pitch = THREE.MathUtils.clamp(
+    Math.atan2((yFL + yFR) * 0.5 - (yRL + yRR) * 0.5, spanL * 2),
+    -0.46,
+    0.46
+  );
+  const roll = THREE.MathUtils.clamp(
+    Math.atan2((yFL + yRL) * 0.5 - (yFR + yRR) * 0.5, spanW * 2),
+    -0.38,
+    0.38
+  );
+  return { groundY, pitch, roll };
 }
 
 function getVehicleMass(kind: VehicleKind): number {
@@ -251,6 +340,8 @@ function getVehicleMass(kind: VehicleKind): number {
       return 4.8;
     case 'plane':
       return 5.5;
+    case 'helicopter':
+      return 5.0;
   }
 }
 
@@ -338,6 +429,8 @@ export class StreetSandbox {
     group: THREE.Group;
     leftWing: THREE.Object3D;
     rightWing: THREE.Object3D;
+    leftOuterWing: THREE.Object3D;
+    rightOuterWing: THREE.Object3D;
     cx: number;
     cz: number;
     baseY: number;
@@ -425,6 +518,7 @@ export class StreetSandbox {
   private eventText: string | null = null;
   private eventClearTimer = 0;
   private lastConfrontSpeakAt = 0;
+  private lastPoliceSpeakAt = 0;
   private shopCustomerPositions: { x: number; z: number }[] = [];
   private shopCustomerCount = 0;
 
@@ -482,6 +576,7 @@ export class StreetSandbox {
         steerAngle: 0,
         roll: 0,
         pitch: 0,
+        terrainRoll: 0,
         wasTraffic: true,
         stunTimer: 0,
         crashCooldown: 0,
@@ -503,8 +598,8 @@ export class StreetSandbox {
         z: p.z,
         rotY: p.speed >= 0 ? Math.PI / 2 : -Math.PI / 2,
         patrolAxis: 'x',
-        patrolMin: -44,
-        patrolMax: 44,
+        patrolMin: -42,
+        patrolMax: 42,
         baseSpeed: p.speed,
         patrolCoord: p.z,
         stridePhase: p.stridePhase,
@@ -682,19 +777,141 @@ export class StreetSandbox {
     }
 
     this.buildSkyBirdFlocks();
+    this.initPolicePool();
 
     this.emitHud(true);
   }
 
   private buildSkyBirdFlocks() {
-    const birdBodyGeo = new THREE.ConeGeometry(0.11, 0.56, 6);
-    birdBodyGeo.rotateX(Math.PI / 2);
-    const birdTailGeo = new THREE.BoxGeometry(0.24, 0.025, 0.24);
-    const birdWingGeo = new THREE.BoxGeometry(0.68, 0.024, 0.24);
+    // 1. Streamlined LatheGeometry Avian Torso Profile (head-to-tail along +Z)
+    const torsoPts: THREE.Vector2[] = [
+      new THREE.Vector2(0.004, -0.24),
+      new THREE.Vector2(0.032, -0.2),
+      new THREE.Vector2(0.068, -0.11),
+      new THREE.Vector2(0.098, 0.0),
+      new THREE.Vector2(0.104, 0.09),
+      new THREE.Vector2(0.082, 0.16),
+      new THREE.Vector2(0.044, 0.21),
+      new THREE.Vector2(0.005, 0.24),
+    ];
+    const bodyGeo = new THREE.LatheGeometry(torsoPts, 14);
+    bodyGeo.rotateX(Math.PI / 2);
+    bodyGeo.scale(0.88, 0.84, 1.0);
 
-    const kiteMat = new THREE.MeshStandardMaterial({ color: 0x3f2e21, roughness: 0.78 });
-    const whiteWingMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.68 });
-    const swallowMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.7 });
+    const chestGeo = new THREE.SphereGeometry(0.094, 12, 10);
+    chestGeo.scale(0.86, 0.72, 1.48);
+
+    const neckGeo = new THREE.CylinderGeometry(0.042, 0.064, 0.13, 10);
+    neckGeo.rotateX(Math.PI * 0.34);
+
+    const headGeo = new THREE.SphereGeometry(0.058, 12, 10);
+    headGeo.scale(0.9, 0.88, 1.18);
+
+    // Sculpted Two-Part Hooked Beak + Cere + Eye Ring
+    const upperBeakShape = new THREE.Shape();
+    upperBeakShape.moveTo(0, 0.024);
+    upperBeakShape.quadraticCurveTo(0.075, 0.022, 0.115, -0.018);
+    upperBeakShape.quadraticCurveTo(0.08, -0.004, 0, -0.006);
+    upperBeakShape.closePath();
+    const beakGeo = new THREE.ExtrudeGeometry(upperBeakShape, {
+      depth: 0.026,
+      bevelEnabled: true,
+      bevelThickness: 0.006,
+      bevelSize: 0.005,
+      bevelSegments: 2,
+    });
+    beakGeo.translate(0, 0, -0.013);
+    beakGeo.rotateY(-Math.PI / 2); // Align beak +X onto bird nose +Z
+
+    const cereGeo = new THREE.SphereGeometry(0.026, 8, 8);
+    cereGeo.scale(0.95, 0.85, 0.85);
+    const eyeRingGeo = new THREE.TorusGeometry(0.017, 0.004, 6, 10);
+    eyeRingGeo.rotateY(Math.PI / 2);
+    const eyeGeo = new THREE.SphereGeometry(0.013, 8, 8);
+    const talonGeo = new THREE.CylinderGeometry(0.008, 0.005, 0.11, 6);
+    talonGeo.rotateX(Math.PI * 0.42);
+
+    // Tapered Tail Feather Shape (rounded vane)
+    const tailShape = new THREE.Shape();
+    tailShape.moveTo(0, 0);
+    tailShape.lineTo(-0.028, -0.18);
+    tailShape.quadraticCurveTo(0, -0.27, 0.028, -0.18);
+    tailShape.closePath();
+    const tailFeatherGeo = new THREE.ExtrudeGeometry(tailShape, {
+      depth: 0.008,
+      bevelEnabled: false,
+    });
+    tailFeatherGeo.rotateX(Math.PI / 2);
+
+    // Sculpted Inner Wing Planform (cambered curved leading edge +Z + swept trailing edge -Z)
+    const createInnerWingGeo = (side: -1 | 1): THREE.BufferGeometry => {
+      const s = new THREE.Shape();
+      s.moveTo(0, 0.11);
+      s.quadraticCurveTo(side * 0.18, 0.135, side * 0.36, 0.095);
+      s.lineTo(side * 0.36, -0.095);
+      s.quadraticCurveTo(side * 0.18, -0.125, 0, -0.105);
+      s.closePath();
+      const geo = new THREE.ExtrudeGeometry(s, {
+        depth: 0.018,
+        bevelEnabled: true,
+        bevelThickness: 0.005,
+        bevelSize: 0.004,
+        bevelSegments: 2,
+      });
+      geo.rotateX(Math.PI / 2);
+      return geo;
+    };
+    const leftInnerWingGeo = createInnerWingGeo(-1);
+    const rightInnerWingGeo = createInnerWingGeo(1);
+
+    // Sculpted Tapered Outer Wing Planform
+    const createOuterWingGeo = (side: -1 | 1): THREE.BufferGeometry => {
+      const s = new THREE.Shape();
+      s.moveTo(0, 0.095);
+      s.quadraticCurveTo(side * 0.15, 0.065, side * 0.3, -0.02);
+      s.lineTo(side * 0.25, -0.12);
+      s.quadraticCurveTo(side * 0.1, -0.1, 0, -0.095);
+      s.closePath();
+      const geo = new THREE.ExtrudeGeometry(s, {
+        depth: 0.013,
+        bevelEnabled: true,
+        bevelThickness: 0.003,
+        bevelSize: 0.003,
+        bevelSegments: 1,
+      });
+      geo.rotateX(Math.PI / 2);
+      return geo;
+    };
+    const leftOuterWingGeo = createOuterWingGeo(-1);
+    const rightOuterWingGeo = createOuterWingGeo(1);
+
+    // Individual Splayed Primary Finger Feather Geometry
+    const primaryShape = new THREE.Shape();
+    primaryShape.moveTo(0, 0.018);
+    primaryShape.lineTo(0.18, 0.012);
+    primaryShape.quadraticCurveTo(0.22, 0, 0.18, -0.012);
+    primaryShape.lineTo(0, -0.018);
+    primaryShape.closePath();
+    const primaryFeatherGeo = new THREE.ExtrudeGeometry(primaryShape, {
+      depth: 0.007,
+      bevelEnabled: false,
+    });
+    primaryFeatherGeo.rotateX(Math.PI / 2);
+
+    const covertStripGeo = new THREE.BoxGeometry(0.32, 0.012, 0.075);
+
+    // Rich Natural Avian Plumage Materials
+    const kiteMat = new THREE.MeshStandardMaterial({ color: 0x4b2e1b, roughness: 0.68 });
+    const kiteBellyMat = new THREE.MeshStandardMaterial({ color: 0xd9ba8f, roughness: 0.74 });
+    const whiteWingMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.6 });
+    const whiteBellyMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.68 });
+    const swallowMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.56 });
+    const swallowBellyMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.68 });
+    const beakMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.42 });
+    const cereMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.45 });
+    const eyeRingMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.5 });
+    const eyeMat = new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.14 });
+    const tipAccentMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.72 });
 
     const flockSpecs: {
       cx: number;
@@ -706,48 +923,123 @@ export class StreetSandbox {
       phase: number;
       scale: number;
       mat: THREE.MeshStandardMaterial;
+      bellyMat: THREE.MeshStandardMaterial;
     }[] = [
       // Central Khaja Ghar / Bagmati soaring Himalayan kites & pigeons
-      { cx: -2, cz: 8, baseY: 18.5, rx: 16, rz: 12, speed: 0.28, phase: 0.2, scale: 1.05, mat: kiteMat },
-      { cx: 4, cz: 14, baseY: 20.8, rx: 19, rz: 14, speed: -0.24, phase: 1.4, scale: 1.15, mat: kiteMat },
-      { cx: -6, cz: 10, baseY: 17.2, rx: 13, rz: 11, speed: 0.34, phase: 2.8, scale: 0.85, mat: whiteWingMat },
-      { cx: 8, cz: 4, baseY: 19.0, rx: 14, rz: 10, speed: 0.36, phase: 4.1, scale: 0.88, mat: swallowMat },
-      { cx: 0, cz: 12, baseY: 22.4, rx: 22, rz: 16, speed: -0.21, phase: 5.0, scale: 1.2, mat: kiteMat },
+      { cx: -2, cz: 8, baseY: 18.5, rx: 16, rz: 12, speed: 0.28, phase: 0.2, scale: 1.05, mat: kiteMat, bellyMat: kiteBellyMat },
+      { cx: 4, cz: 14, baseY: 20.8, rx: 19, rz: 14, speed: -0.24, phase: 1.4, scale: 1.15, mat: kiteMat, bellyMat: kiteBellyMat },
+      { cx: -6, cz: 10, baseY: 17.2, rx: 13, rz: 11, speed: 0.34, phase: 2.8, scale: 0.85, mat: whiteWingMat, bellyMat: whiteBellyMat },
+      { cx: 8, cz: 4, baseY: 19.0, rx: 14, rz: 10, speed: 0.36, phase: 4.1, scale: 0.88, mat: swallowMat, bellyMat: swallowBellyMat },
+      { cx: 0, cz: 12, baseY: 22.4, rx: 22, rz: 16, speed: -0.21, phase: 5.0, scale: 1.2, mat: kiteMat, bellyMat: kiteBellyMat },
       // Dandakanda Hills & Jungle ridge eagles
-      { cx: -24, cz: -38, baseY: 25.5, rx: 24, rz: 16, speed: 0.23, phase: 0.6, scale: 1.32, mat: kiteMat },
-      { cx: -10, cz: -42, baseY: 27.5, rx: 20, rz: 15, speed: -0.2, phase: 2.1, scale: 1.28, mat: kiteMat },
-      { cx: 14, cz: -34, baseY: 23.0, rx: 17, rz: 13, speed: 0.31, phase: 3.7, scale: 0.96, mat: whiteWingMat },
-      { cx: -36, cz: -28, baseY: 24.0, rx: 15, rz: 12, speed: -0.29, phase: 4.9, scale: 1.0, mat: swallowMat },
-      // Tribhuvan Airport & Eastern Valley high birds (seen while flying the plane!)
-      { cx: 118, cz: 14, baseY: 24.5, rx: 26, rz: 18, speed: 0.22, phase: 0.9, scale: 1.26, mat: kiteMat },
-      { cx: 134, cz: 22, baseY: 28.0, rx: 22, rz: 20, speed: -0.19, phase: 2.5, scale: 1.35, mat: kiteMat },
-      { cx: 126, cz: -4, baseY: 21.5, rx: 18, rz: 14, speed: 0.32, phase: 4.4, scale: 0.94, mat: whiteWingMat },
-      { cx: 74, cz: 18, baseY: 22.8, rx: 19, rz: 15, speed: -0.26, phase: 1.7, scale: 1.08, mat: swallowMat },
-      { cx: -42, cz: 48, baseY: 23.5, rx: 21, rz: 16, speed: 0.25, phase: 3.3, scale: 1.12, mat: kiteMat },
+      { cx: -24, cz: -38, baseY: 25.5, rx: 24, rz: 16, speed: 0.23, phase: 0.6, scale: 1.32, mat: kiteMat, bellyMat: kiteBellyMat },
+      { cx: -10, cz: -42, baseY: 27.5, rx: 20, rz: 15, speed: -0.2, phase: 2.1, scale: 1.28, mat: kiteMat, bellyMat: kiteBellyMat },
+      { cx: 14, cz: -34, baseY: 23.0, rx: 17, rz: 13, speed: 0.31, phase: 3.7, scale: 0.96, mat: whiteWingMat, bellyMat: whiteBellyMat },
+      { cx: -36, cz: -28, baseY: 24.0, rx: 15, rz: 12, speed: -0.29, phase: 4.9, scale: 1.0, mat: swallowMat, bellyMat: swallowBellyMat },
+      // Tribhuvan Airport & Eastern Valley high birds (seen while flying plane/helicopter)
+      { cx: 118, cz: 14, baseY: 24.5, rx: 26, rz: 18, speed: 0.22, phase: 0.9, scale: 1.26, mat: kiteMat, bellyMat: kiteBellyMat },
+      { cx: 134, cz: 22, baseY: 28.0, rx: 22, rz: 20, speed: -0.19, phase: 2.5, scale: 1.35, mat: kiteMat, bellyMat: kiteBellyMat },
+      { cx: 126, cz: -4, baseY: 21.5, rx: 18, rz: 14, speed: 0.32, phase: 4.4, scale: 0.94, mat: whiteWingMat, bellyMat: whiteBellyMat },
+      { cx: 74, cz: 18, baseY: 22.8, rx: 19, rz: 15, speed: -0.26, phase: 1.7, scale: 1.08, mat: swallowMat, bellyMat: swallowBellyMat },
+      { cx: -42, cz: 48, baseY: 23.5, rx: 21, rz: 16, speed: 0.25, phase: 3.3, scale: 1.12, mat: kiteMat, bellyMat: kiteBellyMat },
     ];
 
     flockSpecs.forEach((spec, idx) => {
       const bird = new THREE.Group();
-      const body = new THREE.Mesh(birdBodyGeo, spec.mat);
+
+      const body = new THREE.Mesh(bodyGeo, spec.mat);
       bird.add(body);
+      const chest = new THREE.Mesh(chestGeo, spec.bellyMat);
+      chest.position.set(0, -0.028, 0.032);
+      bird.add(chest);
 
-      const tail = new THREE.Mesh(birdTailGeo, spec.mat);
-      tail.position.set(0, 0.01, -0.34);
-      bird.add(tail);
+      const neck = new THREE.Mesh(neckGeo, spec.mat);
+      neck.position.set(0, 0.036, 0.195);
+      bird.add(neck);
 
-      const leftPivot = new THREE.Group();
-      leftPivot.position.set(-0.06, 0.02, 0.03);
-      const leftWing = new THREE.Mesh(birdWingGeo, spec.mat);
-      leftWing.position.x = -0.34;
-      leftPivot.add(leftWing);
-      bird.add(leftPivot);
+      const head = new THREE.Mesh(headGeo, spec.mat);
+      head.position.set(0, 0.076, 0.27);
+      bird.add(head);
 
-      const rightPivot = new THREE.Group();
-      rightPivot.position.set(0.06, 0.02, 0.03);
-      const rightWing = new THREE.Mesh(birdWingGeo, spec.mat);
-      rightWing.position.x = 0.34;
-      rightPivot.add(rightWing);
-      bird.add(rightPivot);
+      const cere = new THREE.Mesh(cereGeo, cereMat);
+      cere.position.set(0, 0.074, 0.328);
+      bird.add(cere);
+
+      const beak = new THREE.Mesh(beakGeo, beakMat);
+      beak.position.set(0, 0.068, 0.325);
+      bird.add(beak);
+
+      [-0.044, 0.044].forEach((ex) => {
+        const ring = new THREE.Mesh(eyeRingGeo, eyeRingMat);
+        ring.position.set(ex, 0.092, 0.296);
+        bird.add(ring);
+        const eye = new THREE.Mesh(eyeGeo, eyeMat);
+        eye.position.set(ex * 1.02, 0.092, 0.298);
+        bird.add(eye);
+      });
+
+      // Tucked avian talons beneath rump
+      [-0.024, 0.024].forEach((tx) => {
+        const leg = new THREE.Mesh(talonGeo, cereMat);
+        leg.position.set(tx, -0.056, -0.14);
+        bird.add(leg);
+      });
+
+      // Overlapping 5-Feather Fanned Tail
+      [-0.42, -0.21, 0, 0.21, 0.42].forEach((ang, fIdx) => {
+        const feather = new THREE.Mesh(
+          tailFeatherGeo,
+          fIdx === 2 ? spec.mat : fIdx === 1 || fIdx === 3 ? spec.bellyMat : tipAccentMat
+        );
+        feather.position.set(Math.sin(ang) * 0.03, 0.008 + Math.abs(ang) * 0.006, -0.21);
+        feather.rotation.y = ang;
+        bird.add(feather);
+      });
+
+      const buildWingSide = (side: -1 | 1) => {
+        const pivot = new THREE.Group();
+        pivot.position.set(side * 0.075, 0.028, 0.05);
+
+        const innerMesh = new THREE.Mesh(
+          side < 0 ? leftInnerWingGeo : rightInnerWingGeo,
+          spec.mat
+        );
+        pivot.add(innerMesh);
+
+        const covert = new THREE.Mesh(covertStripGeo, spec.bellyMat);
+        covert.position.set(side * 0.18, 0.012, 0.035);
+        pivot.add(covert);
+
+        const outerPivot = new THREE.Group();
+        outerPivot.position.set(side * 0.35, 0.008, 0.005);
+
+        const outerMesh = new THREE.Mesh(
+          side < 0 ? leftOuterWingGeo : rightOuterWingGeo,
+          spec.mat
+        );
+        outerPivot.add(outerMesh);
+
+        // 5 Individual Splayed Primary Finger Feathers at Wingtip
+        for (let f = 0; f < 5; f++) {
+          const finger = new THREE.Mesh(primaryFeatherGeo, tipAccentMat);
+          const splay = 0.08 + f * 0.14;
+          finger.position.set(side * 0.24, 0.004 * (2 - f), -0.025 - f * 0.016);
+          if (side < 0) {
+            finger.rotation.y = Math.PI - splay;
+          } else {
+            finger.rotation.y = splay;
+          }
+          finger.rotation.z = side * (0.04 + f * 0.018);
+          outerPivot.add(finger);
+        }
+
+        pivot.add(outerPivot);
+        bird.add(pivot);
+        return { pivot, outerPivot };
+      };
+
+      const leftW = buildWingSide(-1);
+      const rightW = buildWingSide(1);
 
       bird.scale.setScalar(spec.scale);
       bird.position.set(
@@ -760,8 +1052,10 @@ export class StreetSandbox {
 
       this.skyBirds.push({
         group: bird,
-        leftWing: leftPivot,
-        rightWing: rightPivot,
+        leftWing: leftW.pivot,
+        rightWing: rightW.pivot,
+        leftOuterWing: leftW.outerPivot,
+        rightOuterWing: rightW.outerPivot,
         cx: spec.cx,
         cz: spec.cz,
         baseY: spec.baseY,
@@ -769,7 +1063,7 @@ export class StreetSandbox {
         rz: spec.rz,
         angularSpeed: spec.speed,
         phase: spec.phase,
-        flapSpeed: 6.2 + (idx % 4) * 1.1,
+        flapSpeed: 5.8 + (idx % 4) * 1.05,
         flapPhase: idx * 0.9,
       });
     });
@@ -821,6 +1115,7 @@ export class StreetSandbox {
       steerAngle: 0,
       roll: 0,
       pitch: 0,
+      terrainRoll: 0,
       wasTraffic: false,
       stunTimer: 0,
       crashCooldown: 0,
@@ -881,6 +1176,7 @@ export class StreetSandbox {
       steerAngle: 0,
       roll: 0,
       pitch: 0,
+      terrainRoll: 0,
       wasTraffic: true,
       stunTimer: 0,
       crashCooldown: 0,
@@ -952,30 +1248,37 @@ export class StreetSandbox {
     this.scene.add(areaGroup);
     this.bonusObjects.push(areaGroup);
 
-    const ewRoadTex = makeRoadTexture(this.maxAniso);
-    ewRoadTex.repeat.set(16, 1);
-    const ewRoadMat = new THREE.MeshStandardMaterial({
-      map: ewRoadTex,
+    const cityRoadTex = makeRoadTexture(this.maxAniso);
+    cityRoadTex.repeat.set(1, 1);
+    const cityRoadMat = new THREE.MeshStandardMaterial({
+      map: cityRoadTex,
       roughness: 0.9,
       metalness: 0.08,
     });
 
-    const nsRoadTex = makeRoadTexture(this.maxAniso);
-    nsRoadTex.repeat.set(8, 1);
-    const nsRoadMat = new THREE.MeshStandardMaterial({
-      map: nsRoadTex,
+    const cityNsRoadMat = new THREE.MeshStandardMaterial({
+      map: cityRoadTex,
       roughness: 0.9,
       metalness: 0.08,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     });
 
     const intersectionMat = new THREE.MeshStandardMaterial({
       color: 0x33373d,
       roughness: 0.92,
       metalness: 0.06,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     const crosswalkMat = new THREE.MeshStandardMaterial({
       color: 0xe5e7eb,
       roughness: 0.72,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     });
     const stoneTex = makeStonePavementTexture(this.maxAniso);
     stoneTex.repeat.set(6, 4);
@@ -985,7 +1288,7 @@ export class StreetSandbox {
     });
     const curbMat = new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.88 });
 
-    // 1. Subdivided Draped Road Ribbons across City, Dandakanda Hills, and Jungle Trails
+    // 1. Subdivided Draped Road Ribbons with World-Locked UVs & Anchored Side Shoulders
     const ewRoads = AREA_ROADS.filter((r) => r.axis === 'x');
     const nsRoads = AREA_ROADS.filter((r) => r.axis === 'z');
 
@@ -999,17 +1302,43 @@ export class StreetSandbox {
     ) => {
       const len = spanEnd - spanStart;
       if (len <= 0.4) return;
-      const segs = Math.max(2, Math.min(48, Math.ceil(len / 3.0)));
-      const geo = new THREE.PlaneGeometry(len, width, segs, 2);
+      const segs = Math.max(2, Math.min(64, Math.ceil(len / 2.2)));
+      const geo = new THREE.PlaneGeometry(len, width, segs, 3);
       geo.rotateX(-Math.PI / 2);
       if (axis === 'z') geo.rotateY(-Math.PI / 2);
       const mid = (spanStart + spanEnd) * 0.5;
       const pos = geo.attributes.position as THREE.BufferAttribute;
+      const uv = geo.attributes.uv as THREE.BufferAttribute;
+      const hw = width * 0.5;
+      const shoulder = 0.28;
+      const cols = segs + 1;
+
       for (let i = 0; i < pos.count; i++) {
-        const wx = (axis === 'x' ? mid : centerCoord) + pos.getX(i);
-        const wz = (axis === 'z' ? mid : centerCoord) + pos.getZ(i);
-        const surfY = getSurfaceHeight(wx, wz);
-        pos.setXYZ(i, wx, surfY + 0.015, wz);
+        const row = Math.floor(i / cols);
+        const origX = (axis === 'x' ? mid : centerCoord) + pos.getX(i);
+        const origZ = (axis === 'z' ? mid : centerCoord) + pos.getZ(i);
+
+        let cross = axis === 'x' ? origZ - centerCoord : origX - centerCoord;
+        if (row === 0) cross = cross >= 0 ? hw + shoulder : -(hw + shoulder);
+        else if (row === 1) cross = cross >= 0 ? hw : -hw;
+        else if (row === 2) cross = cross >= 0 ? hw : -hw;
+        else cross = cross >= 0 ? hw + shoulder : -(hw + shoulder);
+
+        const wx = axis === 'x' ? origX : centerCoord + cross;
+        const wz = axis === 'z' ? origZ : centerCoord + cross;
+
+        const sampleX = axis === 'x' ? wx : centerCoord;
+        const sampleZ = axis === 'z' ? wz : centerCoord;
+        const surfY = getDrivableSurfaceHeight(sampleX, sampleZ);
+        const hillMask = THREE.MathUtils.clamp((surfY + 0.02) / 0.08, 0, 1);
+        const flatLift = axis === 'z' ? 0.002 : 0.0;
+        const roadY = surfY + flatLift * (1 - hillMask) + 0.022 * hillMask;
+        const isSkirt = row === 0 || row === 3;
+        pos.setXYZ(i, wx, isSkirt ? roadY - 0.18 : roadY, wz);
+
+        const uAlong = axis === 'x' ? (wx + 53.5) / 8.0 : wz / 8.0;
+        const vAcross = row === 0 ? 0.02 : row === 1 ? 0.0 : row === 2 ? 1.0 : 0.98;
+        uv.setXY(i, uAlong, vAcross);
       }
       geo.computeVertexNormals();
       const mesh = new THREE.Mesh(geo, mat);
@@ -1017,9 +1346,9 @@ export class StreetSandbox {
       areaGroup.add(mesh);
     };
 
-    const makeMountainRoadMat = (repeatX: number, tintHex: number) => {
+    const makeMountainRoadMat = (tintHex: number) => {
       const t = makeRoadTexture(this.maxAniso);
-      t.repeat.set(repeatX, 1);
+      t.repeat.set(1, 1);
       return new THREE.MeshStandardMaterial({
         map: t,
         color: tintHex,
@@ -1027,8 +1356,8 @@ export class StreetSandbox {
         metalness: 0.05,
       });
     };
-    const hillRoadMat = makeMountainRoadMat(18, 0xd6d3d1);
-    const jungleRoadMat = makeMountainRoadMat(16, 0xc7bfb2);
+    const hillRoadMat = makeMountainRoadMat(0xd6d3d1);
+    const jungleRoadMat = makeMountainRoadMat(0xc7bfb2);
 
     for (const r of AREA_ROADS) {
       const mat =
@@ -1037,35 +1366,49 @@ export class StreetSandbox {
           : r.surface === 'jungle'
             ? jungleRoadMat
             : r.axis === 'x'
-              ? ewRoadMat
-              : nsRoadMat;
+              ? cityRoadMat
+              : cityNsRoadMat;
 
       if (r.id === 'khaja_marg') {
-        // Primary -56..56 center section is already rendered by NewariKhaja3DEngine; add West & East sloped extensions!
-        buildDrapedRoadSpan('x', r.centerCoord, r.start, -55.8, r.width, jungleRoadMat);
-        buildDrapedRoadSpan('x', r.centerCoord, 55.8, r.end, r.width, jungleRoadMat);
+        // Primary -53.5..53.5 center section is rendered by NewariKhaja3DEngine; add West jungle & East jungle->airport spans!
+        buildDrapedRoadSpan('x', r.centerCoord, r.start, -53.5, r.width, jungleRoadMat);
+        buildDrapedRoadSpan('x', r.centerCoord, 53.5, 86.0, r.width, jungleRoadMat);
+        buildDrapedRoadSpan('x', r.centerCoord, 86.0, r.end, r.width, cityRoadMat);
         continue;
       }
 
-      // Split segments cleanly at drivable vehicle bridge spans so road ribbons join bridge approaches seamlessly
-      const bridgeCut = AREA_BRIDGES.find(
+      // Split segments cleanly at ALL drivable vehicle bridge spans along this road
+      const matchingBridges = AREA_BRIDGES.filter(
         (b) =>
           b.style !== 'footbridge' &&
           b.axis === r.axis &&
           Math.abs((b.axis === 'x' ? b.centerZ : b.centerX) - r.centerCoord) < 1.5
-      );
-      if (bridgeCut) {
-        const bCenter = bridgeCut.axis === 'x' ? bridgeCut.centerX : bridgeCut.centerZ;
-        const bStart = bCenter - bridgeCut.length * 0.5;
-        const bEnd = bCenter + bridgeCut.length * 0.5;
-        buildDrapedRoadSpan(r.axis, r.centerCoord, r.start, bStart + 0.25, r.width, mat);
-        buildDrapedRoadSpan(r.axis, r.centerCoord, bEnd - 0.25, r.end, r.width, mat);
+      ).sort((a, b) => {
+        const ca = a.axis === 'x' ? a.centerX : a.centerZ;
+        const cb = b.axis === 'x' ? b.centerX : b.centerZ;
+        return ca - cb;
+      });
+
+      if (matchingBridges.length > 0) {
+        let cursor = r.start;
+        for (const br of matchingBridges) {
+          const bCenter = br.axis === 'x' ? br.centerX : br.centerZ;
+          const bStart = bCenter - br.length * 0.5;
+          const bEnd = bCenter + br.length * 0.5;
+          if (bStart > cursor) {
+            buildDrapedRoadSpan(r.axis, r.centerCoord, cursor, bStart + 0.04, r.width, mat);
+          }
+          cursor = Math.max(cursor, bEnd - 0.04);
+        }
+        if (r.end > cursor) {
+          buildDrapedRoadSpan(r.axis, r.centerCoord, cursor, r.end, r.width, mat);
+        }
       } else {
         buildDrapedRoadSpan(r.axis, r.centerCoord, r.start, r.end, r.width, mat);
       }
     }
 
-    // 1b. Batched Hyper-Detailed 3D Drivable Bridges (Swayambhu Pul, Boudha Pul & Godawari Timber Bridge)
+    // 1b. Batched Hyper-Detailed 3D Drivable Bridges (Swayambhu, Boudha, Nagarjun, Gokarna & Godawari)
     const bridgeDeckMat = new THREE.MeshStandardMaterial({ color: 0x52525b, roughness: 0.86 });
     const bridgeTimberMat = new THREE.MeshStandardMaterial({ color: 0x6b3e21, roughness: 0.8 });
     const bridgeStoneMat = new THREE.MeshStandardMaterial({ color: 0x78716c, roughness: 0.9 });
@@ -1131,7 +1474,7 @@ export class StreetSandbox {
             : new THREE.BoxGeometry(slabLen, 0.22, deckW);
         if (br.axis === 'z') slabGeo.rotateX(-slope);
         else slabGeo.rotateZ(slope);
-        slabGeo.translate(wx, y - 0.1, wz);
+        slabGeo.translate(wx, y - 0.092, wz);
         (isTimber ? brTimberGeos : brDeckGeos).push(slabGeo);
 
         // Bridge edge curb / rail posts along both sides
@@ -1183,21 +1526,56 @@ export class StreetSandbox {
       }
     });
 
-    // 2. Batched Junction Pads & White Zebra Crosswalks (2 draw calls instead of 330+)
+    // 2. Draped Intersection Pads (City + Hill/Jungle) & Visible Zebra Crosswalks
     const junctionGeos: THREE.BufferGeometry[] = [];
-    const stripePositions: [number, number][] = [];
+    const stripeSpecs: { x: number; y: number; z: number; yaw: number }[] = [];
     for (const ew of ewRoads) {
       for (const ns of nsRoads) {
-        const jGeo = new THREE.PlaneGeometry(ns.width + 0.25, ew.width + 0.25);
+        // Check if these two roads actually intersect
+        if (
+          ns.centerCoord < ew.start - 0.5 ||
+          ns.centerCoord > ew.end + 0.5 ||
+          ew.centerCoord < ns.start - 0.5 ||
+          ew.centerCoord > ns.end + 0.5
+        ) {
+          continue;
+        }
+
+        const jw = ns.width + 0.3;
+        const jd = ew.width + 0.3;
+        const jGeo = new THREE.PlaneGeometry(jw, jd, 4, 4);
         jGeo.rotateX(-Math.PI / 2);
-        jGeo.translate(ns.centerCoord, -0.015, ew.centerCoord);
+        const jPos = jGeo.attributes.position as THREE.BufferAttribute;
+        for (let i = 0; i < jPos.count; i++) {
+          const wx = ns.centerCoord + jPos.getX(i);
+          const wz = ew.centerCoord + jPos.getZ(i);
+          const surfY = getDrivableSurfaceHeight(wx, wz);
+          const hillMask = THREE.MathUtils.clamp((surfY + 0.02) / 0.08, 0, 1);
+          const jY = surfY + 0.008 * (1 - hillMask) + 0.028 * hillMask;
+          jPos.setXYZ(i, wx, jY, wz);
+        }
+        jGeo.computeVertexNormals();
         junctionGeos.push(jGeo);
 
-        // Zebra crosswalk bars on North & South approaches of each junction
-        for (const zSign of [-1, 1]) {
-          const cz = ew.centerCoord + zSign * (ew.width * 0.5 + 0.65);
-          for (let s = -2; s <= 2; s++) {
-            stripePositions.push([ns.centerCoord + s * 1.1, cz]);
+        // Zebra crosswalk bars on flat urban street approaches where road continues
+        const centerSurfY = getDrivableSurfaceHeight(ns.centerCoord, ew.centerCoord);
+        if (ew.surface === 'city' && ns.surface === 'city' && centerSurfY <= 0.05) {
+          const cwY = centerSurfY + 0.014;
+          for (const zSign of [-1, 1]) {
+            const cz = ew.centerCoord + zSign * (ew.width * 0.5 + 0.65);
+            if (cz > ns.start + 0.4 && cz < ns.end - 0.4) {
+              for (let s = -2; s <= 2; s++) {
+                stripeSpecs.push({ x: ns.centerCoord + s * 1.1, y: cwY, z: cz, yaw: 0 });
+              }
+            }
+          }
+          for (const xSign of [-1, 1]) {
+            const cx = ns.centerCoord + xSign * (ns.width * 0.5 + 0.65);
+            if (cx > ew.start + 0.4 && cx < ew.end - 0.4) {
+              for (let s = -2; s <= 2; s++) {
+                stripeSpecs.push({ x: cx, y: cwY, z: ew.centerCoord + s * 1.05, yaw: Math.PI / 2 });
+              }
+            }
           }
         }
       }
@@ -1208,13 +1586,14 @@ export class StreetSandbox {
       jMesh.receiveShadow = !this.isSoftwareGl;
       areaGroup.add(jMesh);
     }
-    if (stripePositions.length > 0) {
-      const stripeGeo = new THREE.PlaneGeometry(0.55, 1.15);
+    if (stripeSpecs.length > 0) {
+      const stripeGeo = new THREE.PlaneGeometry(0.54, 1.12);
       stripeGeo.rotateX(-Math.PI / 2);
-      const stripeInst = new THREE.InstancedMesh(stripeGeo, crosswalkMat, stripePositions.length);
+      const stripeInst = new THREE.InstancedMesh(stripeGeo, crosswalkMat, stripeSpecs.length);
       const stDummy = new THREE.Object3D();
-      stripePositions.forEach(([sx, sz], idx) => {
-        stDummy.position.set(sx, -0.011, sz);
+      stripeSpecs.forEach(({ x, y, z, yaw }, idx) => {
+        stDummy.position.set(x, y, z);
+        stDummy.rotation.set(0, yaw, 0);
         stDummy.updateMatrix();
         stripeInst.setMatrixAt(idx, stDummy.matrix);
       });
@@ -1223,20 +1602,24 @@ export class StreetSandbox {
       areaGroup.add(stripeInst);
     }
 
-    // 3. Batched Stone-Paved City Block Plazas & Sidewalk Islands inside Non-Road Blocks
+    // 3. Batched Stone-Paved City Block Plazas & Curbs strictly inside Non-Road Blocks
     const blockPads: { x: number; z: number; w: number; d: number }[] = [
-      // Mid Tier Blocks (between Khaja Marg z=-1.5 and Patan Durbar Rd z=14.6)
-      { x: -34.0, z: 6.55, w: 17.2, d: 16.1 },
-      { x: 0.0, z: 9.0, w: 37.2, d: 11.2 }, // Behind Khaja Ghar & side shops down to Patan Durbar Rd
-      { x: 34.0, z: 6.55, w: 17.2, d: 16.1 },
+      // Mid Tier Blocks (between Khaja Marg sidewalk z=0.6 and Patan Durbar Rd z=14.6)
+      { x: -51.6, z: 7.6, w: 4.4, d: 14.0 },
+      { x: -34.0, z: 7.6, w: 17.2, d: 14.0 },
+      { x: 0.0, z: 9.0, w: 37.2, d: 11.2 }, // Behind Khaja Ghar down to Patan Durbar Rd
+      { x: 34.0, z: 7.6, w: 17.2, d: 14.0 },
+      { x: 51.6, z: 7.6, w: 4.4, d: 14.0 },
       // South Tier Blocks (between Patan Durbar Rd z=21.4 and Ring Rd z=34.6)
+      { x: -51.6, z: 28.0, w: 4.4, d: 13.2 },
       { x: -34.0, z: 28.0, w: 17.2, d: 13.2 },
       { x: 0.0, z: 28.0, w: 37.2, d: 13.2 },
       { x: 34.0, z: 28.0, w: 17.2, d: 13.2 },
-      // Outer District Sidewalk Borders
-      { x: -51.6, z: 16.3, w: 4.4, d: 56.0 },
-      { x: 51.6, z: 16.3, w: 4.4, d: 56.0 },
-      { x: 0.0, z: 43.3, w: 108.0, d: 3.8 },
+      { x: 51.6, z: 28.0, w: 4.4, d: 13.2 },
+      // Outer South Sidewalk Borders (South of Ring Rd z=41.4, split cleanly around Swayambhu & Bhaktapur roads!)
+      { x: -51.6, z: 43.0, w: 4.4, d: 3.2 },
+      { x: 0.0, z: 43.0, w: 85.2, d: 3.2 },
+      { x: 51.6, z: 43.0, w: 4.4, d: 3.2 },
     ];
     const plazaGeos: THREE.BufferGeometry[] = [];
     const curbGeos: THREE.BufferGeometry[] = [];
@@ -1245,9 +1628,15 @@ export class StreetSandbox {
       baseGeo.translate(pad.x, -0.04, pad.z);
       plazaGeos.push(baseGeo);
 
-      const trimGeo = new THREE.BoxGeometry(pad.w + 0.12, 0.04, 0.16);
-      trimGeo.translate(pad.x, 0.005, pad.z + pad.d * 0.5);
-      curbGeos.push(trimGeo);
+      // North & South road-facing curbs (skip Khaja Ghar rear edge z=3.4)
+      if (pad.z !== 9.0) {
+        const curbN = new THREE.BoxGeometry(pad.w, 0.04, 0.16);
+        curbN.translate(pad.x, 0.005, pad.z - pad.d * 0.5 + 0.08);
+        curbGeos.push(curbN);
+      }
+      const curbS = new THREE.BoxGeometry(pad.w, 0.04, 0.16);
+      curbS.translate(pad.x, 0.005, pad.z + pad.d * 0.5 - 0.08);
+      curbGeos.push(curbS);
     }
     const mergedPlazas = mergeGeoList(plazaGeos);
     if (mergedPlazas) {
@@ -1264,6 +1653,7 @@ export class StreetSandbox {
     const winTex = makeNewariWindowTexture(this.maxAniso);
     const winMat = new THREE.MeshStandardMaterial({ map: winTex, roughness: 0.52 });
     const roofMat = new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.78 });
+    const roofTrimMat = new THREE.MeshStandardMaterial({ color: 0x3b1808, roughness: 0.76 });
     const shutterMat = new THREE.MeshStandardMaterial({
       color: 0x94a3b8,
       roughness: 0.5,
@@ -1288,13 +1678,15 @@ export class StreetSandbox {
       }
       bGroup.add(body);
 
-      const roof = new THREE.Mesh(
-        new THREE.ConeGeometry(Math.max(b.w, b.d) * 0.74, 1.0, 4),
-        roofMat
+      const roof = createRectangularJhingatiRoof(
+        b.w,
+        b.d,
+        1.12,
+        roofMat,
+        roofTrimMat,
+        this.maxAniso
       );
-      roof.rotation.y = Math.PI / 4;
-      roof.scale.set(b.w / Math.max(b.w, b.d), 1, (b.d / Math.max(b.w, b.d)) * 0.88);
-      roof.position.set(0, b.h + 0.48, 0);
+      roof.position.set(0, b.h, 0);
       bGroup.add(roof);
 
       const frontZ = b.d * 0.5 + 0.04;
@@ -1786,6 +2178,7 @@ export class StreetSandbox {
     this.spawnStaticVehicle('parked_depot_bus', 'sajha_bus', 34.0, 32.2, 0.0);
     this.spawnStaticVehicle('parked_airport_plane_1', 'plane', 123.0, 11.0, 0.0);
     this.spawnStaticVehicle('parked_runway_plane_2', 'plane', 145.0, 39.0, Math.PI / 2);
+    this.spawnStaticVehicle('parked_airport_helicopter', 'helicopter', 123.5, 31.0, Math.PI * 0.75);
 
     // 8. Live Cruising Traffic Across City Grid, Bridges, Dandakanda Ridge, Airport Blvd & Jungle Loops
     this.spawnAreaTrafficVehicle('traffic_patan_tempo', 'safa_tempo', 'x', -24, 19.6, 3.2, -74, 74);
@@ -1888,7 +2281,7 @@ export class StreetSandbox {
       npc.bumpCount = 0;
       npc.payoutAwarded = false;
       npc.rig.group.rotation.set(0, npc.rotY, 0);
-      if (npc.isEjectedTemp) {
+      if (npc.isEjectedTemp || npc.isPolice) {
         npc.visible = false;
         npc.rig.group.visible = false;
       } else {
@@ -1911,6 +2304,7 @@ export class StreetSandbox {
     nepaliAudio.updateVehicleEngine(null, 0, false, false);
     nepaliAudio.setOutdoorSkyBirds(false);
     this.heroRig.group.visible = false;
+    this.heroRig.group.scale.setScalar(1);
     this.heroRig.group.rotation.set(0, Math.PI * 0.92, 0);
     this.heroX = -1.65;
     this.heroY = 0;
@@ -1930,6 +2324,7 @@ export class StreetSandbox {
     if (nextMode === 'street') {
       // Show hero outside through the carved left Khaja Ghar doorway onto courtyard sidewalk
       this.heroRig.group.visible = true;
+      this.heroRig.group.scale.setScalar(1);
       this.heroRig.group.rotation.set(0, this.heroRotY, 0);
       if (this.heroX > -2.75 && this.heroZ > 0.65 && this.heroZ < 3.0) {
         this.heroX = -3.65;
@@ -1946,6 +2341,7 @@ export class StreetSandbox {
       nepaliAudio.updateVehicleEngine(null, 0, false, false);
       nepaliAudio.setOutdoorSkyBirds(false);
       this.heroRig.group.visible = false;
+      this.heroRig.group.scale.setScalar(1);
       if (this.drivingVehicle) {
         this.drivingVehicle.state = 'parked';
         this.drivingVehicle.speed = 0;
@@ -1954,6 +2350,13 @@ export class StreetSandbox {
         this.drivingVehicle.roll = 0;
         this.drivingVehicle.group.rotation.x = 0;
         this.drivingVehicle = null;
+      }
+      for (const npc of this.npcs) {
+        if (npc.isPolice) {
+          npc.visible = false;
+          npc.rig.group.visible = false;
+          npc.angryTimer = 0;
+        }
       }
       this.heroX = -1.65;
       this.heroZ = 1.98;
@@ -2053,7 +2456,7 @@ export class StreetSandbox {
 
     if (this.drivingVehicle) {
       const v = this.drivingVehicle;
-      if (v.kind === 'plane' && v.altitude > 1.2) {
+      if ((v.kind === 'plane' || v.kind === 'helicopter') && v.altitude > 1.2) {
         this.pushEvent('🛬 Bhumi ma land garera utranuhos!');
         return;
       }
@@ -2072,6 +2475,7 @@ export class StreetSandbox {
       this.heroZ = resolved.z;
       this.heroY = getSurfaceHeight(this.heroX, this.heroZ);
       this.heroRotY = clampAngle(v.rotY + Math.PI / 2);
+      this.heroRig.group.scale.setScalar(1);
       this.drivingVehicle = null;
       this.emitHud(true);
       return;
@@ -2102,7 +2506,9 @@ export class StreetSandbox {
       this.pushEvent(
         target.kind === 'plane'
           ? '✈️ Boarding Nepal Airlines Plane!'
-          : `🏍️ Mounted ${this.labelForVehicle(target.kind)}`
+          : target.kind === 'helicopter'
+            ? '🚁 Boarding Nepal Rescue Helicopter!'
+            : `🏍️ Mounted ${this.labelForVehicle(target.kind)}`
       );
     }
 
@@ -2125,6 +2531,8 @@ export class StreetSandbox {
         return 'Car';
       case 'plane':
         return 'Plane';
+      case 'helicopter':
+        return 'Rescue Helicopter';
     }
   }
 
@@ -2169,7 +2577,147 @@ export class StreetSandbox {
 
   private bumpWanted(delta: number) {
     this.wantedStars = Math.min(5, this.wantedStars + delta);
-    this.wantedDecayTimer = 11.0;
+    this.wantedDecayTimer = Math.max(this.wantedDecayTimer, 22.0);
+  }
+
+  private initPolicePool() {
+    for (let idx = 0; idx < 4; idx++) {
+      const rig = createPoliceOfficerMesh(this.maxAniso);
+      rig.group.visible = false;
+      this.enableShadows(rig.group);
+      this.scene.add(rig.group);
+      this.bonusObjects.push(rig.group);
+      this.npcs.push({
+        id: `police_officer_${idx}`,
+        rig,
+        x: -18 - idx * 2,
+        y: 0,
+        z: 16,
+        rotY: 0,
+        patrolAxis: 'x',
+        patrolMin: -78,
+        patrolMax: 78,
+        baseSpeed: 1.4,
+        patrolCoord: 14,
+        stridePhase: 0,
+        hp: 95,
+        maxHp: 95,
+        vx: 0,
+        vz: 0,
+        stunTimer: 0,
+        koTimer: 0,
+        angryTimer: 0,
+        neuCooldown: 0,
+        calmWalkTimer: 0,
+        isDead: false,
+        attackCooldown: 0,
+        swingTimer: 0,
+        bumpCooldown: 0,
+        fallTimer: 0,
+        bumpCount: 0,
+        payoutAwarded: false,
+        isEjectedTemp: false,
+        isPolice: true,
+        visible: false,
+      });
+    }
+  }
+
+  private dispatchPoliceChase(incidentX: number, incidentZ: number) {
+    this.bumpWanted(1);
+    this.wantedDecayTimer = Math.max(this.wantedDecayTimer, 28.0);
+    nepaliAudio.playPoliceSiren();
+
+    const now = performance.now();
+    if (now - this.lastPoliceSpeakAt > 5600) {
+      this.lastPoliceSpeakAt = now;
+      nepaliAudio.speakNepali(
+        'Nepal Police',
+        'रोक्! नेपाल पुलिस! त्यहीँ उभिइराख!',
+        'Rok! Nepal Police! Tyahin ubhiirakha!',
+        { priority: false }
+      );
+    }
+
+    const desiredCount = Math.min(4, Math.max(2, this.wantedStars + 1));
+    let activeCount = 0;
+    for (const n of this.npcs) {
+      if (n.isPolice && n.visible && !n.isDead && n.koTimer <= 0) {
+        n.angryTimer = 32.0;
+        activeCount += 1;
+      }
+    }
+
+    const anchorX = Number.isFinite(incidentX) ? this.heroX : this.heroX;
+    const anchorZ = Number.isFinite(incidentZ) ? this.heroZ : this.heroZ;
+    let spawnedAny = false;
+
+    for (let idx = 0; idx < this.npcs.length && activeCount < desiredCount; idx++) {
+      const p = this.npcs[idx];
+      if (!p.isPolice || p.visible || p.isDead || p.koTimer > 0) continue;
+
+      let spawnX = THREE.MathUtils.clamp(
+        anchorX + (idx % 2 === 0 ? 15 : -15),
+        STREET_WORLD_BOUNDS.minX + 2,
+        STREET_WORLD_BOUNDS.maxX - 2
+      );
+      let spawnZ = THREE.MathUtils.clamp(
+        anchorZ + (idx < 2 ? 12 : -12),
+        STREET_WORLD_BOUNDS.minZ + 2,
+        STREET_WORLD_BOUNDS.maxZ - 2
+      );
+
+      let foundSpot = false;
+      const radii = [14, 18, 22];
+      for (let rIdx = 0; rIdx < radii.length && !foundSpot; rIdx++) {
+        const rad = radii[rIdx];
+        for (let aIdx = 0; aIdx < 8; aIdx++) {
+          const ang = ((aIdx + idx * 2) * Math.PI * 2) / 8;
+          const cx = THREE.MathUtils.clamp(
+            anchorX + Math.cos(ang) * rad,
+            STREET_WORLD_BOUNDS.minX + 2,
+            STREET_WORLD_BOUNDS.maxX - 2
+          );
+          const cz = THREE.MathUtils.clamp(
+            anchorZ + Math.sin(ang) * rad,
+            STREET_WORLD_BOUNDS.minZ + 2,
+            STREET_WORLD_BOUNDS.maxZ - 2
+          );
+          if (isWaterHazard(cx, cz)) continue;
+          if (this.pushOutOfBuildingObstacles(cx, cz, 0.7, 0.7).hit) continue;
+          spawnX = cx;
+          spawnZ = cz;
+          foundSpot = true;
+          break;
+        }
+      }
+
+      p.x = spawnX;
+      p.z = spawnZ;
+      p.y = getSurfaceHeight(spawnX, spawnZ);
+      p.rotY = Math.atan2(this.heroX - spawnX, this.heroZ - spawnZ);
+      p.hp = p.maxHp;
+      p.isDead = false;
+      p.koTimer = 0;
+      p.fallTimer = 0;
+      p.stunTimer = 0;
+      p.vx = 0;
+      p.vz = 0;
+      p.angryTimer = 32.0;
+      p.attackCooldown = 0.5;
+      p.swingTimer = 0;
+      p.payoutAwarded = false;
+      p.visible = true;
+      p.rig.group.visible = true;
+      p.rig.group.position.set(p.x, p.y, p.z);
+      p.rig.group.rotation.set(0, p.rotY, 0);
+      activeCount += 1;
+      spawnedAny = true;
+    }
+
+    if (spawnedAny) {
+      this.pushEvent('🚓 Nepal Police Chasing! (★ Wanted!)');
+    }
   }
 
   private spawnImpactBurst(x: number, y: number, z: number) {
@@ -2241,7 +2789,7 @@ export class StreetSandbox {
     const dz = pz - v.z;
     const cosR = Math.cos(v.rotY);
     const sinR = Math.sin(v.rotY);
-    const lx = dx * cosR - dz * sinR;
+    const lx = dx * cosR - dz * sinR - v.centerOffset;
     const lz = dx * sinR + dz * cosR;
     const ex = Math.max(0, Math.abs(lx) - v.halfLen);
     const ez = Math.max(0, Math.abs(lz) - v.halfWid);
@@ -2399,12 +2947,12 @@ export class StreetSandbox {
 
     // Solid separation from street vehicles
     for (const v of this.vehicles) {
-      if (v === this.drivingVehicle) continue;
+      if (v === this.drivingVehicle || v.altitude > 1.8) continue;
       const dx = x - v.x;
       const dz = z - v.z;
       const cosR = Math.cos(v.rotY);
       const sinR = Math.sin(v.rotY);
-      const localX = dx * cosR - dz * sinR;
+      const localX = dx * cosR - dz * sinR - v.centerOffset;
       const localZ = dx * sinR + dz * cosR;
       const padL = v.halfLen + PERSON_RADIUS * 0.85;
       const padW = v.halfWid + PERSON_RADIUS * 0.85;
@@ -2418,8 +2966,9 @@ export class StreetSandbox {
         } else {
           adjLZ = localZ >= 0 ? padW : -padW;
         }
-        x = v.x + adjLX * cosR + adjLZ * sinR;
-        z = v.z - adjLX * sinR + adjLZ * cosR;
+        const shiftedX = adjLX + v.centerOffset;
+        x = v.x + shiftedX * cosR + adjLZ * sinR;
+        z = v.z - shiftedX * sinR + adjLZ * cosR;
       }
     }
 
@@ -2523,19 +3072,29 @@ export class StreetSandbox {
       }
     }
 
-    // Prevent driving through district buildings, Chowk monuments & solid Jungle trees
-    const pushed = this.pushOutOfBuildingObstacles(x, z, pad, pad);
-    if (pushed.hit) {
-      x = pushed.x;
-      z = pushed.z;
-      hitWall = true;
+    // Prevent driving through district buildings, Chowk monuments & solid Jungle trees along full vehicle length
+    const fx = Math.cos(v.rotY);
+    const fz = -Math.sin(v.rotY);
+    const endReach = Math.max(0, v.halfLen - pad * 0.72);
+    const cxCenter = x + fx * v.centerOffset;
+    const czCenter = z + fz * v.centerOffset;
+    const checkOffsets = endReach > 0.25 ? [-endReach, 0, endReach] : [0];
+    for (let k = 0; k < checkOffsets.length; k++) {
+      const off = checkOffsets[k];
+      const probeX = cxCenter + fx * off;
+      const probeZ = czCenter + fz * off;
+      const pushed = this.pushOutOfBuildingObstacles(probeX, probeZ, pad, pad);
+      if (pushed.hit) {
+        x += pushed.x - probeX;
+        z += pushed.z - probeZ;
+        hitWall = true;
+      }
     }
 
-    // Keep ground/taxiing vehicles cleanly on riverbanks & bridge decks (airborne planes fly over rivers)
-    if (!(v.kind === 'plane' && v.altitude > 1.2)) {
+    // Keep ground/taxiing vehicles cleanly on riverbanks & bridge decks (airborne planes/helicopters fly over rivers)
+    if (!((v.kind === 'plane' || v.kind === 'helicopter') && v.altitude > 1.2)) {
       const activeBridge = isPointInsideBridge(v.x, v.z);
       if (activeBridge && activeBridge.style === 'footbridge') {
-        // Heritage central footbridge is pedestrian-only; bounce wide vehicles back onto ghat shore
         if (!isPointInsideBridge(v.x, v.z) || isWaterHazard(x, z)) {
           x = v.x;
           z = v.z;
@@ -2552,29 +3111,84 @@ export class StreetSandbox {
         }
         hitWall = true;
       }
+
+      // Guard steep un-drivable rocky mountain cliffs (> ~42 deg slope high up)
+      const stepD = Math.hypot(x - v.x, z - v.z);
+      if (stepD > 0.01) {
+        const curH = getSurfaceHeight(v.x, v.z);
+        const nxtH = getSurfaceHeight(x, z);
+        if (nxtH > 4.2 && nxtH - curH > stepD * 0.92) {
+          x = v.x;
+          z = v.z;
+          hitWall = true;
+        }
+      }
     }
 
-    return { x, z, hitWall };
+    return {
+      x: THREE.MathUtils.clamp(x, STREET_WORLD_BOUNDS.minX + pad, STREET_WORLD_BOUNDS.maxX - pad),
+      z: THREE.MathUtils.clamp(z, STREET_WORLD_BOUNDS.minZ + pad, STREET_WORLD_BOUNDS.maxZ - pad),
+      hitWall,
+    };
   }
 
-  private getVehicleHullCircles(
-    v: ManagedVehicle
-  ): { cx: number; cz: number; r: number }[] {
-    const fx = Math.cos(v.rotY);
-    const fz = -Math.sin(v.rotY);
-    const r = v.halfWid * 0.94;
-    const span = Math.max(0.08, v.halfLen - r * 0.72);
-    if (v.halfLen > v.halfWid * 1.9) {
-      return [
-        { cx: v.x - fx * span, cz: v.z - fz * span, r },
-        { cx: v.x, cz: v.z, r },
-        { cx: v.x + fx * span, cz: v.z + fz * span, r },
-      ];
-    }
-    return [
-      { cx: v.x - fx * span, cz: v.z - fz * span, r },
-      { cx: v.x + fx * span, cz: v.z + fz * span, r },
-    ];
+  /**
+   * Exact 2D Separating Axis Theorem (SAT) Oriented Bounding Box intersection between two vehicles.
+   * Returns penetration depth and unit push normal pointing from A toward B, or null if separated.
+   */
+  private computeVehicleOBBCollision(
+    a: ManagedVehicle,
+    b: ManagedVehicle
+  ): { overlap: number; nx: number; nz: number } | null {
+    const afx = Math.cos(a.rotY);
+    const afz = -Math.sin(a.rotY);
+    const arx = Math.sin(a.rotY);
+    const arz = Math.cos(a.rotY);
+
+    const bfx = Math.cos(b.rotY);
+    const bfz = -Math.sin(b.rotY);
+    const brx = Math.sin(b.rotY);
+    const brz = Math.cos(b.rotY);
+
+    const acx = a.x + afx * a.centerOffset;
+    const acz = a.z + afz * a.centerOffset;
+    const bcx = b.x + bfx * b.centerOffset;
+    const bcz = b.z + bfz * b.centerOffset;
+
+    const dx = bcx - acx;
+    const dz = bcz - acz;
+
+    const maxReach = a.halfLen + b.halfLen + a.halfWid + b.halfWid + 0.4;
+    if (Math.abs(dx) > maxReach || Math.abs(dz) > maxReach) return null;
+
+    let minOverlap = Infinity;
+    let bestNx = 1;
+    let bestNz = 0;
+
+    const testAxis = (ux: number, uz: number): boolean => {
+      const projA =
+        Math.abs(ux * afx + uz * afz) * a.halfLen + Math.abs(ux * arx + uz * arz) * a.halfWid;
+      const projB =
+        Math.abs(ux * bfx + uz * bfz) * b.halfLen + Math.abs(ux * brx + uz * brz) * b.halfWid;
+      const centerProj = dx * ux + dz * uz;
+      const overlap = projA + projB - Math.abs(centerProj);
+      if (overlap <= 0) return false;
+      if (overlap < minOverlap) {
+        minOverlap = overlap;
+        const sign = centerProj >= 0 ? 1 : -1;
+        bestNx = ux * sign;
+        bestNz = uz * sign;
+      }
+      return true;
+    };
+
+    if (!testAxis(afx, afz)) return null;
+    if (!testAxis(arx, arz)) return null;
+    if (!testAxis(bfx, bfz)) return null;
+    if (!testAxis(brx, brz)) return null;
+
+    if (minOverlap <= 0.0005 || !Number.isFinite(minOverlap)) return null;
+    return { overlap: minOverlap, nx: bestNx, nz: bestNz };
   }
 
   private updateBloodFx(dt: number) {
@@ -2672,7 +3286,7 @@ export class StreetSandbox {
       }
     }
 
-    // Animate soaring sky birds above Kathmandu Valley, hills & airport
+    // Animate detailed articulated soaring sky birds above Kathmandu Valley, hills & airport
     for (let i = 0; i < this.skyBirds.length; i++) {
       const b = this.skyBirds[i];
       b.phase += b.angularSpeed * dt;
@@ -2688,12 +3302,15 @@ export class StreetSandbox {
         Math.atan2(vx, vz),
         b.angularSpeed > 0 ? -0.18 : 0.18
       );
-      // Natural alternating wingbeat + soaring glide
+      // Natural alternating wingbeat + soaring glide with articulated outer wingtip flex
       const glideGate = Math.sin(b.phase * 1.5 + i * 0.7);
       const flapAmp = glideGate > -0.25 ? 0.56 : 0.09;
       const flapAngle = Math.sin(b.flapPhase) * flapAmp + 0.08;
+      const outerFlex = Math.sin(b.flapPhase - 0.68) * flapAmp * 0.78;
       b.leftWing.rotation.z = -flapAngle;
       b.rightWing.rotation.z = flapAngle;
+      b.leftOuterWing.rotation.z = -outerFlex;
+      b.rightOuterWing.rotation.z = outerFlex;
     }
 
     // 1. Update All Vehicles (Traffic AI + Player Driving + Solid Vehicle-to-Vehicle Collisions)
@@ -2707,8 +3324,12 @@ export class StreetSandbox {
       this.nearbyVehicle = null;
     } else {
       this.updateHeroOnStreet(dt);
-      const planeAlt = this.drivingVehicle?.kind === 'plane' ? this.drivingVehicle.altitude : 0;
-      nepaliAudio.setOutdoorSkyBirds(!this.isGameOver, planeAlt);
+      const aircraftAlt =
+        this.drivingVehicle &&
+        (this.drivingVehicle.kind === 'plane' || this.drivingVehicle.kind === 'helicopter')
+          ? this.drivingVehicle.altitude
+          : 0;
+      nepaliAudio.setOutdoorSkyBirds(!this.isGameOver, aircraftAlt);
       if (this.drivingVehicle && !this.isGameOver) {
         const dv = this.drivingVehicle;
         const speedRatio = Math.min(1, Math.abs(dv.speed) / Math.max(1, dv.maxSpeed));
@@ -2732,14 +3353,16 @@ export class StreetSandbox {
         this.isGameOver || this.drivingVehicle ? null : this.findNearestVehicle(3.6);
 
       // Update 3rd-person Vice City Follow Camera (or Wasted overhead pull-back on Game Over)
+      const isFlyer =
+        this.drivingVehicle?.kind === 'plane' || this.drivingVehicle?.kind === 'helicopter';
       const focusX = this.drivingVehicle ? this.drivingVehicle.x : this.heroX;
       const focusZ = this.drivingVehicle ? this.drivingVehicle.z : this.heroZ;
       const focusY = this.drivingVehicle
-        ? this.drivingVehicle.group.position.y + (this.drivingVehicle.kind === 'plane' ? 1.55 : 1.18)
+        ? this.drivingVehicle.group.position.y + (isFlyer ? 1.58 : 1.18)
         : (this.isGameOver ? 0.55 : 1.38) + this.heroY;
       const speedDistBoost = this.drivingVehicle
-        ? this.drivingVehicle.kind === 'plane'
-          ? Math.min(5.6, Math.abs(this.drivingVehicle.speed) * 0.24)
+        ? isFlyer
+          ? Math.min(5.8, Math.abs(this.drivingVehicle.speed) * 0.24 + (this.drivingVehicle.kind === 'helicopter' ? 1.8 : 0))
           : Math.min(2.4, Math.abs(this.drivingVehicle.speed) * 0.18)
         : this.isGameOver
           ? 2.2
@@ -2812,6 +3435,7 @@ export class StreetSandbox {
   private updateHeroOnStreet(dt: number) {
     this.heroRig.group.visible = true;
     if (this.isGameOver) {
+      this.heroRig.group.scale.setScalar(1);
       this.heroRig.helmet.visible = false;
       this.heroRig.topi.visible = true;
       this.heroRig.group.position.set(this.heroX, this.heroY + 0.14, this.heroZ);
@@ -2829,29 +3453,37 @@ export class StreetSandbox {
 
     if (this.drivingVehicle) {
       const v = this.drivingVehicle;
-      const cosR = Math.cos(v.rotY);
-      const sinR = Math.sin(v.rotY);
-      const worldX = v.x + cosR * v.driverSeat.x + sinR * v.driverSeat.z;
-      const worldZ = v.z - sinR * v.driverSeat.x + cosR * v.driverSeat.z;
+      const pose = v.driverSeat.pose;
+      const cockpitScale = pose === 'plane' ? 0.68 : pose === 'helicopter' ? 0.76 : 1.0;
+      this.heroRig.group.scale.setScalar(cockpitScale);
 
-      this.heroX = worldX;
-      this.heroZ = worldZ;
       const seatDrop =
-        v.driverSeat.pose === 'tempo'
+        pose === 'tempo'
           ? 0.96
-          : v.driverSeat.pose === 'bus'
+          : pose === 'bus'
             ? 1.08
-            : v.driverSeat.pose === 'car'
+            : pose === 'car'
               ? 1.24
-              : v.driverSeat.pose === 'plane'
-                ? 1.14
-                : 0.68;
-      this.heroY = v.group.position.y + v.driverSeat.y - seatDrop;
-      this.heroRig.group.position.set(this.heroX, this.heroY, this.heroZ);
-      this.heroRig.group.rotation.set(0, v.rotY + Math.PI / 2, 0);
+              : pose === 'plane'
+                ? 0.67
+                : pose === 'helicopter'
+                  ? 0.74
+                  : 0.68;
+
+      _seatLocalVec
+        .set(v.driverSeat.x, v.driverSeat.y - seatDrop, v.driverSeat.z)
+        .applyQuaternion(v.group.quaternion)
+        .add(v.group.position);
+      this.heroX = _seatLocalVec.x;
+      this.heroY = _seatLocalVec.y;
+      this.heroZ = _seatLocalVec.z;
+      this.heroRig.group.position.copy(_seatLocalVec);
+
+      _seatRotQ.copy(v.group.quaternion).multiply(_seatYawQ);
+      this.heroRig.group.quaternion.copy(_seatRotQ);
       this.heroRig.bodyPivot.position.y = 0;
 
-      if (v.driverSeat.pose === 'bike') {
+      if (pose === 'bike') {
         this.heroRig.helmet.visible = true;
         this.heroRig.topi.visible = false;
         this.heroRig.torsoPivot.rotation.set(0.24, 0, v.roll * 0.45);
@@ -2861,7 +3493,7 @@ export class StreetSandbox {
         this.heroRig.rightArm.rotation.set(-1.12, 0, -0.15);
         this.heroRig.leftForearm.rotation.set(-0.32, 0, 0);
         this.heroRig.rightForearm.rotation.set(-0.32, 0, 0);
-      } else if (v.driverSeat.pose === 'car') {
+      } else if (pose === 'car') {
         this.heroRig.helmet.visible = false;
         this.heroRig.topi.visible = true;
         this.heroRig.torsoPivot.rotation.set(-0.08, 0, 0);
@@ -2871,16 +3503,16 @@ export class StreetSandbox {
         this.heroRig.rightArm.rotation.set(-1.12, 0, -0.12);
         this.heroRig.leftForearm.rotation.set(-0.32, 0, 0);
         this.heroRig.rightForearm.rotation.set(-0.32, 0, 0);
-      } else if (v.driverSeat.pose === 'plane') {
+      } else if (pose === 'plane' || pose === 'helicopter') {
         this.heroRig.helmet.visible = false;
         this.heroRig.topi.visible = true;
-        this.heroRig.torsoPivot.rotation.set(-0.04, 0, 0);
-        this.heroRig.leftLeg.rotation.set(-1.42, 0, 0.1);
-        this.heroRig.rightLeg.rotation.set(-1.42, 0, -0.1);
-        this.heroRig.leftArm.rotation.set(-1.08, 0, 0.12);
-        this.heroRig.rightArm.rotation.set(-1.08, 0, -0.12);
-        this.heroRig.leftForearm.rotation.set(-0.36, 0, 0);
-        this.heroRig.rightForearm.rotation.set(-0.36, 0, 0);
+        this.heroRig.torsoPivot.rotation.set(-0.06, 0, 0);
+        this.heroRig.leftLeg.rotation.set(-1.02, 0, 0.08);
+        this.heroRig.rightLeg.rotation.set(-1.02, 0, -0.08);
+        this.heroRig.leftArm.rotation.set(-0.96, 0, 0.05);
+        this.heroRig.rightArm.rotation.set(-0.96, 0, -0.05);
+        this.heroRig.leftForearm.rotation.set(-0.48, 0, 0);
+        this.heroRig.rightForearm.rotation.set(-0.48, 0, 0);
       } else {
         this.heroRig.helmet.visible = false;
         this.heroRig.topi.visible = true;
@@ -2895,6 +3527,7 @@ export class StreetSandbox {
       return;
     }
 
+    this.heroRig.group.scale.setScalar(1);
     this.heroRig.helmet.visible = false;
     this.heroRig.topi.visible = true;
 
@@ -3047,10 +3680,13 @@ export class StreetSandbox {
         if (!npc.payoutAwarded) {
           npc.payoutAwarded = true;
           const bonus = isHeavy ? 75 : 50;
-          this.callbacks.onCashEarned(bonus, 'Street Brawl KO');
-          this.bumpWanted(1);
+          this.callbacks.onCashEarned(bonus, npc.isPolice ? 'Officer Down' : 'Street Brawl KO');
+          if (npc.isPolice) {
+            this.bumpWanted(1);
+          }
           this.pushEvent(`💀 Dead! +Rs ${bonus}`);
           nepaliAudio.playCoinEarned(bonus);
+          this.dispatchPoliceChase(npc.x, npc.z);
         }
       } else {
         this.pushEvent(isHeavy ? '🦶 Heavy Kick!' : '👊 Nice Hit!');
@@ -3094,28 +3730,47 @@ export class StreetSandbox {
           }
         }
 
-        // Check if any OTHER vehicle is blocking ahead along traffic lane or crossing intersection
+        // Check if ANY other vehicle (incl. rotated Player car/bus!) is blocking ahead along traffic lane or intersection
         if (!blocked) {
           const fx = Math.cos(v.rotY);
           const fz = -Math.sin(v.rotY);
+          const lx = -fz;
+          const lz = fx;
           for (let j = 0; j < this.vehicles.length; j++) {
             if (i === j) continue;
             const other = this.vehicles[j];
-            const dx = other.x - v.x;
-            const dz = other.z - v.z;
+            if (other.altitude > 1.8) continue;
+            const ofx = Math.cos(other.rotY);
+            const ofz = -Math.sin(other.rotY);
+            const orx = Math.sin(other.rotY);
+            const orz = Math.cos(other.rotY);
+
+            const dx = other.x + ofx * other.centerOffset - (v.x + fx * v.centerOffset);
+            const dz = other.z + ofz * other.centerOffset - (v.z + fz * v.centerOffset);
             const along = dx * fx + dz * fz;
-            const lateral = Math.abs(-dx * fz + dz * fx);
-            const safeAhead = v.halfLen + other.halfLen + 1.85;
-            const safeLat = v.halfWid + other.halfWid + 0.45;
-            if (along > 0.25 && along < safeAhead && lateral < safeLat) {
+            const lateral = Math.abs(dx * lx + dz * lz);
+
+            const otherProjAlong =
+              Math.abs(fx * ofx + fz * ofz) * other.halfLen +
+              Math.abs(fx * orx + fz * orz) * other.halfWid;
+            const otherProjLat =
+              Math.abs(lx * ofx + lz * ofz) * other.halfLen +
+              Math.abs(lx * orx + lz * orz) * other.halfWid;
+
+            const safeAhead = v.halfLen + otherProjAlong + 2.0;
+            const safeLat = v.halfWid + otherProjLat + 0.45;
+            if (along > -v.halfLen * 0.25 && along < safeAhead && lateral < safeLat) {
               // Deterministic intersection tie-breaker so perpendicular traffic doesn't deadlock
               if (other.state === 'traffic') {
-                const ofx = Math.cos(other.rotY);
-                const ofz = -Math.sin(other.rotY);
                 const perpDot = Math.abs(fx * ofx + fz * ofz);
                 if (perpDot < 0.35) {
                   const otherAheadToV = -dx * ofx - dz * ofz;
-                  if (otherAheadToV > 0 && otherAheadToV < safeAhead && j > i && Math.abs(other.speed) < 0.8) {
+                  if (
+                    otherAheadToV > 0 &&
+                    otherAheadToV < safeAhead &&
+                    j > i &&
+                    Math.abs(other.speed) < 0.8
+                  ) {
                     continue;
                   }
                 }
@@ -3127,39 +3782,85 @@ export class StreetSandbox {
         }
 
         const targetSpd = blocked ? 0 : v.baseSpeed;
-        v.speed = THREE.MathUtils.damp(v.speed, targetSpd, blocked ? 11.5 : 4.5, dt);
+        v.speed = THREE.MathUtils.damp(v.speed, targetSpd, blocked ? 13.0 : 4.5, dt);
+
+        const canWrapTo = (wx: number, wz: number): boolean => {
+          for (let k = 0; k < this.vehicles.length; k++) {
+            if (k === i) continue;
+            const ov = this.vehicles[k];
+            if (ov.altitude > 2.0) continue;
+            if (Math.hypot(ov.x - wx, ov.z - wz) < v.halfLen + ov.halfLen + 2.5) {
+              return false;
+            }
+          }
+          return true;
+        };
 
         if (v.trafficAxis === 'x') {
-          v.x += v.speed * dt;
-          if (v.baseSpeed > 0 && v.x > v.trafficMax) v.x = v.trafficMin;
-          if (v.baseSpeed < 0 && v.x < v.trafficMin) v.x = v.trafficMax;
+          const candX = v.x + v.speed * dt;
+          if (v.baseSpeed > 0 && candX > v.trafficMax) {
+            if (canWrapTo(v.trafficMin, v.laneCoord)) v.x = v.trafficMin;
+            else v.speed = 0;
+          } else if (v.baseSpeed < 0 && candX < v.trafficMin) {
+            if (canWrapTo(v.trafficMax, v.laneCoord)) v.x = v.trafficMax;
+            else v.speed = 0;
+          } else {
+            v.x = candX;
+          }
           v.z = v.stunTimer > 0 ? v.z : THREE.MathUtils.damp(v.z, v.laneCoord, 2.2, dt);
           v.rotY = v.baseSpeed >= 0 ? 0 : Math.PI;
         } else {
-          v.z += v.speed * dt;
-          if (v.baseSpeed > 0 && v.z > v.trafficMax) v.z = v.trafficMin;
-          if (v.baseSpeed < 0 && v.z < v.trafficMin) v.z = v.trafficMax;
+          const candZ = v.z + v.speed * dt;
+          if (v.baseSpeed > 0 && candZ > v.trafficMax) {
+            if (canWrapTo(v.laneCoord, v.trafficMin)) v.z = v.trafficMin;
+            else v.speed = 0;
+          } else if (v.baseSpeed < 0 && candZ < v.trafficMin) {
+            if (canWrapTo(v.laneCoord, v.trafficMax)) v.z = v.trafficMax;
+            else v.speed = 0;
+          } else {
+            v.z = candZ;
+          }
           v.x = v.stunTimer > 0 ? v.x : THREE.MathUtils.damp(v.x, v.laneCoord, 2.2, dt);
           v.rotY = v.baseSpeed >= 0 ? -Math.PI / 2 : Math.PI / 2;
         }
-        const cosT = Math.cos(v.rotY);
-        const sinT = Math.sin(v.rotY);
-        const spanT = Math.min(0.95, v.halfLen * 0.72);
-        const groundY = getSurfaceHeight(v.x, v.z);
-        const yFront = getSurfaceHeight(v.x + cosT * spanT, v.z - sinT * spanT);
-        const yRear = getSurfaceHeight(v.x - cosT * spanT, v.z + sinT * spanT);
-        const targetPitch = THREE.MathUtils.clamp(Math.atan2(yFront - yRear, spanT * 2), -0.4, 0.4);
-        v.pitch = THREE.MathUtils.damp(v.pitch, targetPitch, 10, dt);
+
+        const tPose = sampleVehicleTerrainPose(v.x, v.z, v.rotY, v.halfLen, v.halfWid);
+        v.pitch = THREE.MathUtils.damp(v.pitch, tPose.pitch, 10, dt);
+        v.terrainRoll = THREE.MathUtils.damp(v.terrainRoll, tPose.roll, 10, dt);
+        v.roll = v.terrainRoll;
         v.group.rotation.order = 'YXZ';
-        v.group.position.set(v.x, groundY + Math.abs(Math.sin((v.x + v.z) * 1.15)) * 0.007, v.z);
-        v.group.rotation.set(0, v.rotY, v.pitch);
+        v.group.position.set(
+          v.x,
+          tPose.groundY + Math.abs(Math.sin((v.x + v.z) * 1.15)) * 0.006,
+          v.z
+        );
+        v.group.rotation.set(v.roll, v.rotY, v.pitch);
       } else if (v.state === 'player') {
         const throttle = this.inputY;
         const steer = this.inputX;
         const isPlane = v.kind === 'plane';
-        const isAirborne = isPlane && v.altitude > 0.08;
+        const isHeli = v.kind === 'helicopter';
+        const isAircraft = isPlane || isHeli;
+        const isAirborne = isAircraft && v.altitude > 0.08;
 
-        if (isPlane && isAirborne) {
+        if (isHeli) {
+          if (throttle > 0.08) {
+            v.altitude = Math.min(34.0, v.altitude + 6.4 * throttle * dt);
+            v.speed = Math.min(v.maxSpeed, v.speed + v.accel * 0.82 * throttle * dt);
+          } else if (throttle < -0.08) {
+            if (v.altitude > 0.08) {
+              v.altitude = Math.max(0, v.altitude - 6.8 * Math.abs(throttle) * dt);
+              v.speed = Math.max(0, v.speed - v.accel * 1.15 * Math.abs(throttle) * dt);
+            } else if (v.speed > 0.4) {
+              v.speed = Math.max(0, v.speed - v.accel * 2.2 * Math.abs(throttle) * dt);
+            } else {
+              v.speed = Math.max(-v.reverseSpeed, v.speed + v.accel * 0.7 * throttle * dt);
+            }
+          } else {
+            v.speed *= Math.max(0, 1 - dt * 1.6);
+            if (Math.abs(v.speed) < 0.05) v.speed = 0;
+          }
+        } else if (isPlane && isAirborne) {
           if (throttle > 0.05) {
             v.speed = Math.min(v.maxSpeed, v.speed + v.accel * throttle * dt);
             v.altitude = Math.min(34.0, v.altitude + 5.8 * throttle * dt);
@@ -3188,9 +3889,10 @@ export class StreetSandbox {
           }
         }
 
-        const speedFactor = THREE.MathUtils.clamp(Math.abs(v.speed) / 2.2, 0.25, 1.0);
+        const speedFactor = THREE.MathUtils.clamp(Math.abs(v.speed) / 2.2, 0.35, 1.0);
         const revSign = v.speed >= -0.05 ? 1 : -1;
-        if (Math.abs(v.speed) > 0.18 && Math.abs(steer) > 0.05) {
+        const canTurn = isHeli ? v.altitude > 0.2 || Math.abs(v.speed) > 0.15 : Math.abs(v.speed) > 0.18;
+        if (canTurn && Math.abs(steer) > 0.05) {
           v.rotY = clampAngle(v.rotY - steer * v.turnRate * speedFactor * revSign * dt);
         }
 
@@ -3198,7 +3900,7 @@ export class StreetSandbox {
         const fwdZ = -Math.sin(v.rotY);
         const nextX = v.x + fwdX * v.speed * dt;
         const nextZ = v.z + fwdZ * v.speed * dt;
-        if (isPlane && v.altitude > 5.5) {
+        if (isAircraft && v.altitude > 5.5) {
           v.x = THREE.MathUtils.clamp(nextX, STREET_WORLD_BOUNDS.minX + 1.5, STREET_WORLD_BOUNDS.maxX - 1.5);
           v.z = THREE.MathUtils.clamp(nextZ, STREET_WORLD_BOUNDS.minZ + 1.5, STREET_WORLD_BOUNDS.maxZ - 1.5);
         } else {
@@ -3210,17 +3912,19 @@ export class StreetSandbox {
           }
         }
 
-        const targetRoll = isAirborne
-          ? -steer * 0.42
+        const gPose = sampleVehicleTerrainPose(v.x, v.z, v.rotY, v.halfLen, v.halfWid);
+        const leanRoll = isAirborne
+          ? -steer * (isHeli ? 0.32 : 0.42)
           : v.kind === 'scooter' || v.kind === 'motorbike'
             ? -steer * THREE.MathUtils.clamp(v.speed / v.maxSpeed, 0, 1) * 0.26
             : -steer * THREE.MathUtils.clamp(v.speed / v.maxSpeed, 0, 1) * 0.05;
-        v.roll = THREE.MathUtils.damp(v.roll, targetRoll, isAirborne ? 6.5 : 9, dt);
+        const targetRoll = isAirborne ? leanRoll : THREE.MathUtils.clamp(gPose.roll + leanRoll, -0.44, 0.44);
+        v.roll = THREE.MathUtils.damp(v.roll, targetRoll, isAirborne ? 6.5 : 10, dt);
 
-        const spanP = Math.min(0.95, v.halfLen * 0.72);
-        const groundY = getSurfaceHeight(v.x, v.z);
         let targetPitch: number;
-        if (isPlane && (v.altitude > 0.08 || v.speed >= 11.5)) {
+        if (isHeli && v.altitude > 0.08) {
+          targetPitch = -Math.min(0.16, Math.max(0, v.speed) * 0.011);
+        } else if (isPlane && (v.altitude > 0.08 || v.speed >= 11.5)) {
           targetPitch =
             throttle > 0.12 && v.altitude < 33.8
               ? 0.24
@@ -3228,9 +3932,7 @@ export class StreetSandbox {
                 ? -0.22
                 : 0.02;
         } else {
-          const yFront = getSurfaceHeight(v.x + fwdX * spanP, v.z + fwdZ * spanP);
-          const yRear = getSurfaceHeight(v.x - fwdX * spanP, v.z - fwdZ * spanP);
-          targetPitch = THREE.MathUtils.clamp(Math.atan2(yFront - yRear, spanP * 2), -0.42, 0.42);
+          targetPitch = gPose.pitch;
         }
         v.pitch = THREE.MathUtils.damp(v.pitch, targetPitch, isAirborne ? 7.5 : 11, dt);
 
@@ -3238,15 +3940,22 @@ export class StreetSandbox {
           v.altitude > 0.15
             ? Math.sin(performance.now() * 0.004) * 0.05
             : Math.abs(Math.sin(performance.now() * 0.012)) *
-              Math.min(0.015, Math.abs(v.speed) * 0.002);
+              Math.min(0.014, Math.abs(v.speed) * 0.002);
         v.group.rotation.order = 'YXZ';
-        v.group.position.set(v.x, groundY + v.altitude + bounce, v.z);
+        v.group.position.set(v.x, gPose.groundY + v.altitude + bounce, v.z);
         v.group.rotation.set(v.roll, v.rotY, v.pitch);
 
-        if (isPlane && v.propellers.length > 0) {
-          const propSpin = 18.0 + Math.abs(v.speed) * 1.45;
+        if (isAircraft && v.propellers.length > 0) {
+          const propSpin = isHeli ? 26.0 + Math.abs(v.speed) * 1.0 : 18.0 + Math.abs(v.speed) * 1.45;
           for (const prop of v.propellers) {
-            prop.rotation.x += propSpin * dt;
+            const axis = prop.userData.rotorAxis as 'x' | 'y' | 'z' | undefined;
+            if (axis === 'y') {
+              prop.rotation.y += propSpin * dt;
+            } else if (axis === 'z') {
+              prop.rotation.z += propSpin * dt;
+            } else {
+              prop.rotation.x += propSpin * dt;
+            }
           }
         }
 
@@ -3257,7 +3966,7 @@ export class StreetSandbox {
             if (!npc.visible || npc.koTimer > 0 || npc.isDead) continue;
             const dx = npc.x - v.x;
             const dz = npc.z - v.z;
-            const localX = dx * cosR - dz * sinR;
+            const localX = dx * cosR - dz * sinR - v.centerOffset;
             const localZ = dx * sinR + dz * cosR;
             if (Math.abs(localX) < v.halfLen + 0.34 && Math.abs(localZ) < v.halfWid + 0.36) {
               const len = Math.max(0.1, Math.hypot(dx, dz));
@@ -3278,9 +3987,12 @@ export class StreetSandbox {
                   npc.angryTimer = 0;
                   if (!npc.payoutAwarded) {
                     npc.payoutAwarded = true;
-                    this.callbacks.onCashEarned(40, 'Vice City Street Smash');
-                    this.bumpWanted(1);
+                    this.callbacks.onCashEarned(40, npc.isPolice ? 'Officer Down' : 'Vice City Street Smash');
+                    if (npc.isPolice) {
+                      this.bumpWanted(1);
+                    }
                     this.pushEvent('💀 Smash! +Rs 40');
+                    this.dispatchPoliceChase(npc.x, npc.z);
                   }
                 } else {
                   npc.koTimer = 6.5;
@@ -3305,7 +4017,7 @@ export class StreetSandbox {
           }
         }
       } else {
-        // Parked vehicles smoothly bleed residual knockback speed & hug slope height
+        // Parked vehicles smoothly bleed residual knockback speed & hug slope height + roll
         if (Math.abs(v.speed) > 0.05) {
           v.speed *= Math.max(0, 1 - dt * 5.0);
           const resolved = this.resolveVehicleCollision(
@@ -3318,15 +4030,12 @@ export class StreetSandbox {
         } else {
           v.speed = 0;
         }
-        const cosP = Math.cos(v.rotY);
-        const sinP = Math.sin(v.rotY);
-        const spanK = Math.min(0.95, v.halfLen * 0.72);
-        const yF = getSurfaceHeight(v.x + cosP * spanK, v.z - sinP * spanK);
-        const yR = getSurfaceHeight(v.x - cosP * spanK, v.z + sinP * spanK);
-        v.pitch = THREE.MathUtils.clamp(Math.atan2(yF - yR, spanK * 2), -0.4, 0.4);
+        const pPose = sampleVehicleTerrainPose(v.x, v.z, v.rotY, v.halfLen, v.halfWid);
+        v.pitch = pPose.pitch;
+        v.roll = pPose.roll;
         v.group.rotation.order = 'YXZ';
-        v.group.position.set(v.x, getSurfaceHeight(v.x, v.z), v.z);
-        v.group.rotation.set(0, v.rotY, v.pitch);
+        v.group.position.set(v.x, pPose.groundY, v.z);
+        v.group.rotation.set(v.roll, v.rotY, v.pitch);
       }
 
       if (Math.abs(v.speed) > 0.02) {
@@ -3338,111 +4047,109 @@ export class StreetSandbox {
       }
     }
 
-    // 2. Solid Pairwise Vehicle-to-Vehicle Collision Resolution (Multi-Circle OBB Hull)
-    for (let i = 0; i < this.vehicles.length; i++) {
-      const a = this.vehicles[i];
-      if (a.altitude > 2.2) continue;
-      const circlesA = this.getVehicleHullCircles(a);
-      for (let j = i + 1; j < this.vehicles.length; j++) {
-        const b = this.vehicles[j];
-        if (b.altitude > 2.2) continue;
-        const dxCenter = b.x - a.x;
-        const dzCenter = b.z - a.z;
-        const maxReach = a.halfLen + b.halfLen + 0.5;
-        if (Math.abs(dxCenter) > maxReach || Math.abs(dzCenter) > maxReach) continue;
+    // 2. Solid 3-Pass Exact 2D SAT Oriented Bounding Box (OBB) Vehicle-to-Vehicle Resolution
+    for (let pass = 0; pass < 3; pass++) {
+      for (let i = 0; i < this.vehicles.length; i++) {
+        const a = this.vehicles[i];
+        for (let j = i + 1; j < this.vehicles.length; j++) {
+          const b = this.vehicles[j];
+          // Airborne vehicles only collide if overlapping vertically
+          if (Math.abs(a.altitude - b.altitude) > 2.1) continue;
 
-        const circlesB = this.getVehicleHullCircles(b);
-        let bestOverlap = 0;
-        let bestNx = 0;
-        let bestNz = 0;
+          const hit = this.computeVehicleOBBCollision(a, b);
+          if (!hit) continue;
 
-        for (let ca = 0; ca < circlesA.length; ca++) {
-          const cA = circlesA[ca];
-          for (let cb = 0; cb < circlesB.length; cb++) {
-            const cB = circlesB[cb];
-            const dx = cB.cx - cA.cx;
-            const dz = cB.cz - cA.cz;
-            const minD = cA.r + cB.r;
-            const distSq = dx * dx + dz * dz;
-            if (distSq < minD * minD) {
-              const dist = Math.sqrt(distSq);
-              const overlap = minD - dist;
-              if (overlap > bestOverlap) {
-                bestOverlap = overlap;
-                if (dist > 0.001) {
-                  bestNx = dx / dist;
-                  bestNz = dz / dist;
-                } else {
-                  const cd = Math.hypot(dxCenter, dzCenter) || 1;
-                  bestNx = dxCenter / cd;
-                  bestNz = dzCenter / cd;
+          const pushDist = hit.overlap + 0.015;
+          const mA = getVehicleMass(a.kind);
+          const mB = getVehicleMass(b.kind);
+          const totalM = mA + mB;
+          let shareA = mB / totalM;
+          let shareB = mA / totalM;
+
+          if (a.state === 'parked' && b.state === 'traffic') {
+            shareA = 0.25;
+            shareB = 0.75;
+          } else if (b.state === 'parked' && a.state === 'traffic') {
+            shareA = 0.75;
+            shareB = 0.25;
+          }
+
+          const resA = this.resolveVehicleCollision(
+            a,
+            a.x - hit.nx * pushDist * shareA,
+            a.z - hit.nz * pushDist * shareA
+          );
+          const resB = this.resolveVehicleCollision(
+            b,
+            b.x + hit.nx * pushDist * shareB,
+            b.z + hit.nz * pushDist * shareB
+          );
+
+          // If one vehicle hit a solid building/boundary wall, shift remainder cleanly to the other
+          const movedA = Math.hypot(resA.x - a.x, resA.z - a.z);
+          const movedB = Math.hypot(resB.x - b.x, resB.z - b.z);
+          a.x = resA.x;
+          a.z = resA.z;
+          b.x = resB.x;
+          b.z = resB.z;
+
+          if (movedA + movedB < pushDist * 0.85) {
+            if (resB.hitWall && !resA.hitWall) {
+              const rem = Math.max(0, pushDist - (movedA + movedB));
+              const fixA = this.resolveVehicleCollision(a, a.x - hit.nx * rem, a.z - hit.nz * rem);
+              a.x = fixA.x;
+              a.z = fixA.z;
+            } else if (resA.hitWall && !resB.hitWall) {
+              const rem = Math.max(0, pushDist - (movedA + movedB));
+              const fixB = this.resolveVehicleCollision(b, b.x + hit.nx * rem, b.z + hit.nz * rem);
+              b.x = fixB.x;
+              b.z = fixB.z;
+            }
+          }
+
+          const poseA = sampleVehicleTerrainPose(a.x, a.z, a.rotY, a.halfLen, a.halfWid);
+          a.group.position.set(a.x, poseA.groundY + a.altitude, a.z);
+          const poseB = sampleVehicleTerrainPose(b.x, b.z, b.rotY, b.halfLen, b.halfWid);
+          b.group.position.set(b.x, poseB.groundY + b.altitude, b.z);
+
+          if (pass === 0) {
+            const impactSpd = Math.abs(a.speed) + Math.abs(b.speed);
+            const involvesPlayer = a.state === 'player' || b.state === 'player';
+
+            if (involvesPlayer) {
+              const playerV = a.state === 'player' ? a : b;
+              const otherV = a.state === 'player' ? b : a;
+              const pDir = a.state === 'player' ? 1 : -1;
+              const pFwdDot =
+                Math.cos(playerV.rotY) * (hit.nx * pDir) - Math.sin(playerV.rotY) * (hit.nz * pDir);
+
+              if (Math.abs(playerV.speed) > 0.9 && pFwdDot * playerV.speed > 0) {
+                playerV.speed = -Math.sign(playerV.speed) * Math.min(2.2, Math.abs(playerV.speed) * 0.28);
+              } else {
+                playerV.speed *= 0.35;
+              }
+
+              otherV.stunTimer = 1.65;
+              otherV.speed *= 0.1;
+
+              if (impactSpd > 1.8 && otherV.crashCooldown <= 0) {
+                otherV.crashCooldown = 0.65;
+                const impX = (a.x + b.x) * 0.5;
+                const impZ = (a.z + b.z) * 0.5;
+                this.spawnImpactBurst(impX, getSurfaceHeight(impX, impZ) + 0.75, impZ);
+                nepaliAudio.playPunchHit(impactSpd > 4.6);
+                nepaliAudio.playVehicleHorn(otherV.kind);
+                if (impactSpd > 5.8) {
+                  this.pushEvent('💥 Gaadi Thokiyo!');
                 }
               }
+            } else {
+              a.stunTimer = Math.max(a.stunTimer, 0.95);
+              b.stunTimer = Math.max(b.stunTimer, 0.95);
+              a.speed *= 0.15;
+              b.speed *= 0.15;
             }
           }
-        }
-
-        if (bestOverlap <= 0.001) continue;
-
-        const mA = getVehicleMass(a.kind);
-        const mB = getVehicleMass(b.kind);
-        const totalM = mA + mB;
-        const shareA = mB / totalM;
-        const shareB = mA / totalM;
-
-        const resA = this.resolveVehicleCollision(
-          a,
-          a.x - bestNx * bestOverlap * shareA,
-          a.z - bestNz * bestOverlap * shareA
-        );
-        a.x = resA.x;
-        a.z = resA.z;
-        a.group.position.set(a.x, getSurfaceHeight(a.x, a.z), a.z);
-
-        const resB = this.resolveVehicleCollision(
-          b,
-          b.x + bestNx * bestOverlap * shareB,
-          b.z + bestNz * bestOverlap * shareB
-        );
-        b.x = resB.x;
-        b.z = resB.z;
-        b.group.position.set(b.x, getSurfaceHeight(b.x, b.z), b.z);
-
-        const impactSpd = Math.abs(a.speed) + Math.abs(b.speed);
-        const involvesPlayer = a.state === 'player' || b.state === 'player';
-
-        if (involvesPlayer) {
-          const playerV = a.state === 'player' ? a : b;
-          const otherV = a.state === 'player' ? b : a;
-          const pDir = a.state === 'player' ? 1 : -1;
-          const pFwdDot = Math.cos(playerV.rotY) * (bestNx * pDir) - Math.sin(playerV.rotY) * (bestNz * pDir);
-
-          // Recoil player vehicle along impact
-          if (Math.abs(playerV.speed) > 1.4 && pFwdDot * playerV.speed > 0) {
-            playerV.speed = -Math.sign(playerV.speed) * Math.min(2.4, Math.abs(playerV.speed) * 0.32);
-          } else {
-            playerV.speed *= 0.4;
-          }
-
-          otherV.stunTimer = 1.45;
-          otherV.speed *= 0.15;
-
-          if (impactSpd > 1.8 && otherV.crashCooldown <= 0) {
-            otherV.crashCooldown = 0.65;
-            const impX = (a.x + b.x) * 0.5;
-            const impZ = (a.z + b.z) * 0.5;
-            this.spawnImpactBurst(impX, getSurfaceHeight(impX, impZ) + 0.75, impZ);
-            nepaliAudio.playPunchHit(impactSpd > 4.6);
-            nepaliAudio.playVehicleHorn(otherV.kind);
-            if (impactSpd > 5.8) {
-              this.pushEvent('💥 Gaadi Thokiyo!');
-            }
-          }
-        } else {
-          a.stunTimer = Math.max(a.stunTimer, 0.75);
-          b.stunTimer = Math.max(b.stunTimer, 0.75);
-          a.speed *= 0.2;
-          b.speed *= 0.2;
         }
       }
     }
@@ -3481,9 +4188,17 @@ export class StreetSandbox {
         }
 
         if (npc.koTimer <= 0) {
-          if (npc.isEjectedTemp) {
+          if (npc.isEjectedTemp || (npc.isPolice && npc.isDead)) {
             npc.visible = false;
             npc.rig.group.visible = false;
+            npc.isDead = false;
+            npc.hp = npc.maxHp;
+            npc.payoutAwarded = false;
+            npc.rig.group.rotation.set(0, npc.rotY, 0);
+            npc.rig.leftArm.rotation.x = 0;
+            npc.rig.rightArm.rotation.x = 0;
+            npc.rig.leftLeg.rotation.x = 0;
+            npc.rig.rightLeg.rotation.x = 0;
           } else if (npc.isDead) {
             // Respawn cleanly far away on patrol route so dead body never wakes up beside Hero!
             const farSide = this.heroX >= 0 ? -1 : 1;
@@ -3556,6 +4271,80 @@ export class StreetSandbox {
       }
 
       npc.rig.group.rotation.x = 0;
+
+      if (npc.isPolice) {
+        const heroHighAirborne = Boolean(this.drivingVehicle && this.drivingVehicle.altitude > 4.0);
+        if (this.mode === 'street' && !this.isGameOver && this.wantedStars > 0 && !heroHighAirborne) {
+          npc.angryTimer = 28.0;
+          if (npc.attackCooldown > 0) npc.attackCooldown -= dt;
+          if (npc.swingTimer > 0) npc.swingTimer -= dt;
+
+          const targetX = this.drivingVehicle ? this.drivingVehicle.x : this.heroX;
+          const targetZ = this.drivingVehicle ? this.drivingVehicle.z : this.heroZ;
+          const dx = targetX - npc.x;
+          const dz = targetZ - npc.z;
+          const dist = Math.hypot(dx, dz);
+
+          if (dist < 26 && Math.random() < dt * 0.24) {
+            nepaliAudio.playPoliceSiren();
+          }
+
+          if (dist < 64) {
+            npc.rotY = Math.atan2(dx, dz);
+            const stopDist = this.drivingVehicle ? this.drivingVehicle.halfLen + 0.72 : 1.05;
+            if (dist > stopDist) {
+              const chaseSpd = 3.75;
+              const ux = dx / dist;
+              const uz = dz / dist;
+              let step = this.clampPersonToDistrict(npc.x + ux * chaseSpd * dt, npc.z + uz * chaseSpd * dt);
+              if (Math.hypot(step.x - npc.x, step.z - npc.z) < chaseSpd * dt * 0.28) {
+                const side = i % 2 === 0 ? 1 : -1;
+                step = this.clampPersonToDistrict(
+                  npc.x - uz * side * chaseSpd * dt,
+                  npc.z + ux * side * chaseSpd * dt
+                );
+              }
+              npc.x = step.x;
+              npc.z = step.z;
+              npc.stridePhase += chaseSpd * dt * 5.6;
+            } else if (
+              npc.attackCooldown <= 0 &&
+              (!this.drivingVehicle ||
+                (this.drivingVehicle.altitude < 1.0 && Math.abs(this.drivingVehicle.speed) < 3.5))
+            ) {
+              npc.attackCooldown = 1.05;
+              npc.swingTimer = 0.26;
+              this.damageHero(this.drivingVehicle ? 10 : 14, npc.x, npc.z);
+            }
+
+            npc.y = getSurfaceHeight(npc.x, npc.z);
+            npc.rig.group.position.set(npc.x, npc.y, npc.z);
+            npc.rig.group.rotation.y = npc.rotY;
+
+            const swing = dist > stopDist ? Math.sin(npc.stridePhase) * 0.58 : 0;
+            npc.rig.leftLeg.rotation.x = swing;
+            npc.rig.rightLeg.rotation.x = -swing;
+            if (npc.swingTimer > 0) {
+              const pSwing = Math.sin((npc.swingTimer / 0.26) * Math.PI);
+              npc.rig.rightArm.rotation.x = -1.55 * pSwing;
+              npc.rig.leftArm.rotation.x = -0.35 * pSwing;
+            } else {
+              npc.rig.leftArm.rotation.x = -swing * 0.72;
+              npc.rig.rightArm.rotation.x = -0.42 + swing * 0.45;
+            }
+            continue;
+          }
+        }
+
+        // Wanted cleared or Hero escaped in aircraft -> walk away & stand down cleanly
+        npc.angryTimer = 0;
+        const distToHero = Math.hypot(npc.x - this.heroX, npc.z - this.heroZ);
+        if (distToHero > 24 || this.wantedStars <= 0) {
+          npc.visible = false;
+          npc.rig.group.visible = false;
+          continue;
+        }
+      }
 
       if (npc.angryTimer > 0 && this.mode === 'street' && !this.drivingVehicle && !this.isGameOver) {
         npc.angryTimer = Math.max(0, npc.angryTimer - dt);
@@ -3677,7 +4466,7 @@ export class StreetSandbox {
           a.x = p.x;
           a.z = p.z;
 
-          if (a.bumpCooldown <= 0 && a.angryTimer <= 0 && a.neuCooldown <= 0) {
+          if (!a.isPolice && a.bumpCooldown <= 0 && a.angryTimer <= 0 && a.neuCooldown <= 0) {
             a.bumpCooldown = 1.1;
             a.bumpCount += 1;
             a.vx = nx * 2.3;
@@ -3793,6 +4582,7 @@ export class StreetSandbox {
         this.drivingVehicle.speed = 0;
         this.drivingVehicle = null;
       }
+      this.heroRig.group.scale.setScalar(1);
       this.pushEvent('💀 WASTED — GAME OVER!');
       this.emitHud(true);
     } else {
@@ -3821,6 +4611,7 @@ export class StreetSandbox {
         x: Math.round(n.x * 10) / 10,
         z: Math.round(n.z * 10) / 10,
         angry: n.angryTimer > 0,
+        isPolice: Boolean(n.isPolice),
       }));
 
     return {
@@ -3834,7 +4625,11 @@ export class StreetSandbox {
       canEnterShop: this.isNearShopDoor(),
       comboHits: this.comboHits,
       speedKmh: this.drivingVehicle ? Math.round(Math.abs(this.drivingVehicle.speed) * 6.4) : 0,
-      altitudeM: this.drivingVehicle?.kind === 'plane' ? Math.round(this.drivingVehicle.altitude) : 0,
+      altitudeM:
+        this.drivingVehicle &&
+        (this.drivingVehicle.kind === 'plane' || this.drivingVehicle.kind === 'helicopter')
+          ? Math.round(this.drivingVehicle.altitude)
+          : 0,
       eventText: this.eventText,
       eventId: this.eventSeq,
       streetName: getStreetNameAt(this.heroX, this.heroZ),

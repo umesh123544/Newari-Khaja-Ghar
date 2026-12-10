@@ -146,7 +146,7 @@ async function synthesizeWithGeminiLive(
             },
           },
           systemInstruction:
-            `You are a native Nepali voice actor. Style: ${style}. Read aloud ONLY the user's exact Nepali phrase verbatim with natural Kathmandu pronunciation and add zero extra words or commentary.`,
+            `You are a native Nepali voice actor from Kathmandu. Vocal style: ${style}. Pronounce Devanagari Nepali words clearly, naturally, and expressively at a normal conversational pace. Read aloud ONLY the exact phrase provided by the user verbatim—never translate, answer, or add any extra words.`,
         },
         callbacks: {
           onmessage: (message: LiveServerMessage) => {
@@ -184,7 +184,11 @@ async function synthesizeWithGeminiLive(
           turns: [
             {
               role: 'user',
-              parts: [{ text }],
+              parts: [
+                {
+                  text: `Read aloud ONLY this exact Nepali text verbatim (no greeting, no reply, no extra words): ${text}`,
+                },
+              ],
             },
           ],
           turnComplete: true,
@@ -242,18 +246,25 @@ async function createServer() {
       style?: unknown;
     };
 
-    const rawText = typeof body.text === 'string' ? body.text.trim() : '';
-    if (!rawText || rawText.length > 360) {
+    const cleanedInput = typeof body.text === 'string'
+      ? body.text
+          .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, ' ')
+          .replace(/[•|]+/g, ', ')
+          .replace(/\s+/g, ' ')
+          .trim()
+      : '';
+    if (!cleanedInput || cleanedInput.length > 360) {
       res.status(400).json({ error: 'Invalid text for speech synthesis.' });
       return;
     }
+    const rawText = cleanedInput;
 
     const requestedVoice = typeof body.voiceName === 'string' ? body.voiceName : 'Charon';
     const voiceName = ALLOWED_VOICES.has(requestedVoice) ? requestedVoice : 'Charon';
     const style =
       typeof body.style === 'string' && body.style.trim().length > 0
-        ? body.style.trim().slice(0, 180)
-        : 'Warm, natural Nepali street eatery voice with clear Kathmandu pronunciation.';
+        ? body.style.trim().slice(0, 200)
+        : 'Clear, expressive native Kathmandu Nepali voice reading Devanagari text naturally with crisp pronunciation.';
 
     const cacheKey = `${voiceName}::${style}::${rawText}`;
     const cached = ttsCache.get(cacheKey);

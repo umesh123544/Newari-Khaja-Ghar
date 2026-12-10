@@ -24,6 +24,7 @@ import {
   createMarigoldGarlandMesh,
   createQRStandee,
   createRealisticTree,
+  createRectangularJhingatiRoof,
   createSculptedDesignedPlate,
   createServingTray,
   createStoveAndTawa,
@@ -995,24 +996,40 @@ export class NewariKhaja3DEngine {
 
     // 7. Kathmandu Stone-Paved Sidewalks & Wide Valley-Spanning Boulevard Road
     const pavementTex = makeStonePavementTexture(this.maxAniso);
-    pavementTex.repeat.set(34, 1);
+    pavementTex.repeat.set(1, 1);
     this.pavementMat = new THREE.MeshStandardMaterial({
       map: pavementTex,
       roughness: 0.88,
     });
-    const nearSidewalk = new THREE.Mesh(
-      new THREE.BoxGeometry(114, 0.1, 2.1),
-      this.pavementMat
-    );
-    nearSidewalk.position.set(0, -0.05, -0.45);
-    nearSidewalk.receiveShadow = !this.isSoftwareGl;
-    this.scene.add(nearSidewalk);
+    const addSidewalkSpan = (xStart: number, xEnd: number, y: number, h: number, z: number, d: number) => {
+      const len = xEnd - xStart;
+      const geo = new THREE.BoxGeometry(len, h, d);
+      const uv = geo.attributes.uv as THREE.BufferAttribute;
+      for (let i = 0; i < uv.count; i++) {
+        uv.setX(i, uv.getX(i) * (len / 3.2));
+      }
+      const mesh = new THREE.Mesh(geo, this.pavementMat!);
+      mesh.position.set((xStart + xEnd) * 0.5, y, z);
+      mesh.receiveShadow = !this.isSoftwareGl;
+      this.scene.add(mesh);
+    };
+
+    const nearSpans: [number, number][] = [
+      [-53.5, -49.4],
+      [-42.6, -25.4],
+      [-18.6, 18.6],
+      [25.4, 42.6],
+      [49.4, 53.5],
+    ];
+    for (const [xs, xe] of nearSpans) {
+      addSidewalkSpan(xs, xe, -0.05, 0.1, -0.45, 2.1);
+    }
 
     const roadTex = makeRoadTexture(this.maxAniso);
-    roadTex.repeat.set(14, 1);
+    roadTex.repeat.set(107 / 8, 1);
     this.roadMat = new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.9, metalness: 0.08 });
     const road = new THREE.Mesh(
-      new THREE.PlaneGeometry(112, 7.2),
+      new THREE.PlaneGeometry(107, 7.2),
       this.roadMat
     );
     road.rotation.x = -Math.PI / 2;
@@ -1021,23 +1038,29 @@ export class NewariKhaja3DEngine {
     this.scene.add(road);
 
     const curbMat = new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.88 });
-    [-1.48, -8.72].forEach((cz) => {
-      const curb = new THREE.Mesh(new THREE.BoxGeometry(112, 0.06, 0.18), curbMat);
-      curb.position.set(0, 0.0, cz);
-      this.scene.add(curb);
-    });
+    for (const [xs, xe] of nearSpans) {
+      const curbNear = new THREE.Mesh(new THREE.BoxGeometry(xe - xs, 0.06, 0.18), curbMat);
+      curbNear.position.set((xs + xe) * 0.5, 0.0, -1.48);
+      this.scene.add(curbNear);
+    }
 
-    const farSidewalk = new THREE.Mesh(
-      new THREE.BoxGeometry(114, 0.14, 2.2),
-      this.pavementMat
-    );
-    farSidewalk.position.set(0, 0.04, -9.8);
-    this.scene.add(farSidewalk);
+    const farSpans: [number, number][] = [
+      [-53.5, -49.4],
+      [-42.6, 42.6],
+      [49.4, 53.5],
+    ];
+    for (const [xs, xe] of farSpans) {
+      const curbFar = new THREE.Mesh(new THREE.BoxGeometry(xe - xs, 0.06, 0.18), curbMat);
+      curbFar.position.set((xs + xe) * 0.5, 0.0, -8.72);
+      this.scene.add(curbFar);
+      addSidewalkSpan(xs, xe, 0.04, 0.14, -9.8, 2.2);
+    }
 
     // 8. Opposite Kathmandu Brick Buildings with Carved Ankhijhya Windows & Sloped Roofs
     const winTex = makeNewariWindowTexture(this.maxAniso);
     const winMat = new THREE.MeshStandardMaterial({ map: winTex, roughness: 0.52 });
     const roofMat = new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.78 });
+    const roofTrimMat = new THREE.MeshStandardMaterial({ color: 0x3b1808, roughness: 0.76 });
 
     const buildings: {
       x: number;
@@ -1096,14 +1119,16 @@ export class NewariKhaja3DEngine {
       bldg.position.set(b.x, b.h / 2, -12.0);
       this.scene.add(bldg);
 
-      // Sloped Jhingati tiled roof overhang
-      const roof = new THREE.Mesh(
-        new THREE.ConeGeometry(b.w * 0.74, 0.95, 4),
-        roofMat
+      // Flush rectangular sloped Jhingati tiled roof with overhanging eaves & ridge finial
+      const roof = createRectangularJhingatiRoof(
+        b.w,
+        2.5,
+        1.05,
+        roofMat,
+        roofTrimMat,
+        this.maxAniso
       );
-      roof.rotation.y = Math.PI / 4;
-      roof.scale.set(1, 1, 0.65);
-      roof.position.set(b.x, b.h + 0.45, -11.95);
+      roof.position.set(b.x, b.h, -12.0);
       this.scene.add(roof);
 
       // Corrugated steel shutter door

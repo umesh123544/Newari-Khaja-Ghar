@@ -1,6 +1,14 @@
 const TITLE_MUSIC_URL = '/assets/aistudio/newari-song_WnIioGpA_e68461af.mp3';
-const TITLE_MUSIC_VOLUME = 0.58;
-const TITLE_MUSIC_DUCK_VOLUME = 0.18;
+const TITLE_MUSIC_VOLUME = 0.56;
+const TITLE_MUSIC_DUCK_VOLUME = 0.1;
+
+function sanitizeTtsText(raw: string): string {
+  return raw
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, ' ')
+    .replace(/[•|]+/g, ', ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 export interface NepaliSubtitleEvent {
   nepali: string;
@@ -19,6 +27,27 @@ interface SpeakerVoiceProfile {
 
 function getSpeakerProfile(speaker: string): SpeakerVoiceProfile {
   const s = speaker.toLowerCase();
+  if (s.includes('police')) {
+    return {
+      voiceName: 'Fenrir',
+      style:
+        'Firm, commanding Nepal Police officer shouting urgent street pursuit warnings in sharp Kathmandu Nepali.',
+    };
+  }
+  if (s.includes('driver')) {
+    return {
+      voiceName: 'Charon',
+      style:
+        'Expressive, loud Kathmandu taxi/bus driver reacting quickly in colloquial Nepali.',
+    };
+  }
+  if (s.includes('street')) {
+    return {
+      voiceName: 'Puck',
+      style:
+        'Energetic Kathmandu local speaking fast colloquial street Nepali clearly.',
+    };
+  }
   if (s.includes('radio')) {
     return {
       voiceName: 'Kore',
@@ -111,7 +140,7 @@ class NepaliAudioEngine {
   private rainStopTimer: number | null = null;
 
   // Dynamic continuous vehicle engine sound
-  private engineKind: 'scooter' | 'motorbike' | 'safa_tempo' | 'sajha_bus' | 'car' | 'plane' | null = null;
+  private engineKind: 'scooter' | 'motorbike' | 'safa_tempo' | 'sajha_bus' | 'car' | 'plane' | 'helicopter' | null = null;
   private engineOsc1: OscillatorNode | null = null;
   private engineOsc2: OscillatorNode | null = null;
   private engineTurbineGain: GainNode | null = null;
@@ -123,6 +152,10 @@ class NepaliAudioEngine {
   private engineNoiseGain: GainNode | null = null;
   private engineMasterGain: GainNode | null = null;
   private lastAirBrakeAt = 0;
+  private lastSirenAt = 0;
+
+  // Broadcast dynamics soft-limiter so boosted AI voice & game SFX never clip
+  private masterCompressor: DynamicsCompressorNode | null = null;
 
   // Outdoor Himalayan valley & sky birds soundscape
   private wantSkyBirds = false;
@@ -137,6 +170,16 @@ class NepaliAudioEngine {
       window.addEventListener('pointerdown', handleGestureUnlock, { passive: true, capture: true });
       window.addEventListener('touchstart', handleGestureUnlock, { passive: true, capture: true });
       window.addEventListener('keydown', handleGestureUnlock, { passive: true, capture: true });
+      if ('speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.getVoices();
+          window.speechSynthesis.addEventListener?.('voiceschanged', () => {
+            window.speechSynthesis.getVoices();
+          });
+        } catch {
+          // ignore
+        }
+      }
       if (typeof document !== 'undefined') {
         document.addEventListener('visibilitychange', () => {
           if (document.hidden) {
@@ -191,6 +234,20 @@ class NepaliAudioEngine {
       speaking ??
       (this.isVoicePlaying || this.voiceInFlightPriority || this.isQueuedVoiceActive);
     this.titleAudio.volume = isSpeaking ? TITLE_MUSIC_DUCK_VOLUME : TITLE_MUSIC_VOLUME;
+  }
+
+  private getMasterOut(ctx: AudioContext): AudioNode {
+    if (!this.masterCompressor || this.masterCompressor.context !== ctx) {
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.setValueAtTime(-8, ctx.currentTime);
+      comp.knee.setValueAtTime(10, ctx.currentTime);
+      comp.ratio.setValueAtTime(8, ctx.currentTime);
+      comp.attack.setValueAtTime(0.003, ctx.currentTime);
+      comp.release.setValueAtTime(0.14, ctx.currentTime);
+      comp.connect(ctx.destination);
+      this.masterCompressor = comp;
+    }
+    return this.masterCompressor;
   }
 
   private ensureContext(): AudioContext | null {
@@ -399,7 +456,7 @@ class NepaliAudioEngine {
       const s = speaker.toLowerCase();
       utter.pitch = s.includes('srijana') || s.includes('maya') ? 1.15 : s.includes('baje') ? 0.88 : 1.0;
       utter.rate = 0.96;
-      utter.volume = 0.9;
+      utter.volume = 1.0;
       this.isVoicePlaying = true;
       this.updateMusicDucking(true);
       const done = () => {
@@ -516,11 +573,11 @@ class NepaliAudioEngine {
         }
 
         const gainNode = ctx.createGain();
-        gainNode.gain.setValueAtTime(0.96, ctx.currentTime);
+        gainNode.gain.setValueAtTime(2.35, ctx.currentTime);
         const src = ctx.createBufferSource();
         src.buffer = audioBuffer;
         src.connect(gainNode);
-        gainNode.connect(ctx.destination);
+        gainNode.connect(this.getMasterOut(ctx));
 
         this.activeBufferSource = src;
         this.isVoicePlaying = true;
@@ -546,7 +603,7 @@ class NepaliAudioEngine {
     }
 
     const audio = new Audio(`data:audio/wav;base64,${base64Audio}`);
-    audio.volume = 0.94;
+    audio.volume = 1.0;
     this.isVoicePlaying = true;
     this.updateMusicDucking(true);
     const handleFinish = () => {
@@ -572,9 +629,10 @@ class NepaliAudioEngine {
   }
 
   public prewarmNepali(speaker: string, nepali: string) {
-    if (this.voiceMuted || typeof window === 'undefined' || !nepali.trim()) return;
+    const cleanText = sanitizeTtsText(nepali);
+    if (this.voiceMuted || typeof window === 'undefined' || !cleanText) return;
     const profile = getSpeakerProfile(speaker);
-    void this.fetchGeminiTts(nepali, profile);
+    void this.fetchGeminiTts(cleanText, profile);
   }
 
   private drainSpeechQueue() {
@@ -592,7 +650,6 @@ class NepaliAudioEngine {
     this.isQueuedVoiceActive = true;
     const seq = ++this.speechSeq;
     this.lastSpeechAt = Date.now();
-    this.emitSubtitle(nextItem.speaker, nextItem.nepali, nextItem.roman);
 
     void nextItem.audioPromise.then((base64Audio) => {
       if (this.voiceMuted || seq !== this.speechSeq) {
@@ -600,6 +657,7 @@ class NepaliAudioEngine {
         this.drainSpeechQueue();
         return;
       }
+      this.emitSubtitle(nextItem.speaker, nextItem.nepali, nextItem.roman);
       const onFinish = () => {
         if (seq === this.speechSeq) {
           this.isQueuedVoiceActive = false;
@@ -625,48 +683,53 @@ class NepaliAudioEngine {
     roman: string,
     options?: { priority?: boolean; queue?: boolean; pitch?: number; rate?: number }
   ) {
-    this.emitSubtitle(speaker, nepali, roman);
+    const cleanNepali = sanitizeTtsText(nepali) || nepali.trim();
+    if (!cleanNepali) return;
 
-    if (this.voiceMuted || typeof window === 'undefined') return;
+    if (this.voiceMuted || typeof window === 'undefined') {
+      this.emitSubtitle(speaker, nepali, roman);
+      return;
+    }
 
     const now = Date.now();
     const isPriority = Boolean(options?.priority);
     const shouldQueue = Boolean(options?.queue);
     const profile = getSpeakerProfile(speaker);
-    const cacheKey = `${profile.voiceName}::${nepali}`;
+    const cacheKey = `${profile.voiceName}::${cleanNepali}`;
 
-    if (shouldQueue && !isPriority) {
+    // If caller requested queue OR a voice is already active, enqueue up to 3 unique lines instead of silent drop
+    if (
+      !isPriority &&
+      (shouldQueue ||
+        this.isVoicePlaying ||
+        this.voiceInFlightPriority ||
+        this.isQueuedVoiceActive)
+    ) {
       const alreadyQueued = this.speechQueue.some(
-        (item) => item.speaker === speaker && item.nepali === nepali
+        (item) => item.speaker === speaker && item.nepali === cleanNepali
       );
-      if (!alreadyQueued) {
-        if (this.speechQueue.length >= 4) {
+      if (!alreadyQueued && (shouldQueue || this.speechQueue.length < 2)) {
+        if (this.speechQueue.length >= 3) {
           this.speechQueue.shift();
         }
         this.speechQueue.push({
           speaker,
-          nepali,
+          nepali: cleanNepali,
           roman,
           profile,
           cacheKey,
-          audioPromise: this.fetchGeminiTts(nepali, profile),
+          audioPromise: this.fetchGeminiTts(cleanNepali, profile),
         });
       }
       this.drainSpeechQueue();
       return;
     }
 
-    // Check cooldown & active speech BEFORE incrementing speechSeq so skipped lines never cancel active speech
-    if (!isPriority) {
-      if (
-        this.isVoicePlaying ||
-        this.voiceInFlightPriority ||
-        this.isQueuedVoiceActive ||
-        now - this.lastSpeechAt < 2200
-      ) {
-        return;
-      }
-    } else {
+    if (!isPriority && now - this.lastSpeechAt < 1100) {
+      return;
+    }
+
+    if (isPriority) {
       this.speechQueue = [];
       this.stopActiveVoice();
       this.voiceInFlightPriority = true;
@@ -675,18 +738,19 @@ class NepaliAudioEngine {
     this.lastSpeechAt = now;
     const seq = ++this.speechSeq;
 
-    void this.fetchGeminiTts(nepali, profile).then((base64Audio) => {
+    void this.fetchGeminiTts(cleanNepali, profile).then((base64Audio) => {
       if (isPriority && seq === this.speechSeq) {
         this.voiceInFlightPriority = false;
       }
       if (this.voiceMuted || seq !== this.speechSeq) return;
+      this.emitSubtitle(speaker, nepali, roman);
       const onFinish = () => {
         if (seq === this.speechSeq) {
           this.drainSpeechQueue();
         }
       };
       if (!base64Audio) {
-        this.speakFallbackBrowserVoice(nepali, roman, speaker, onFinish);
+        this.speakFallbackBrowserVoice(cleanNepali, roman, speaker, onFinish);
         return;
       }
       void this.playBase64Wav(base64Audio, cacheKey, onFinish);
@@ -697,6 +761,7 @@ class NepaliAudioEngine {
     const ctx = this.ensureContext();
     if (!ctx || this.sfxMuted) return;
     const now = ctx.currentTime;
+    const out = this.getMasterOut(ctx);
 
     // Brief analog AM/FM tuning crackle swoosh
     const bufferSize = Math.floor(ctx.sampleRate * 0.24);
@@ -713,11 +778,11 @@ class NepaliAudioEngine {
     filter.frequency.exponentialRampToValueAtTime(2400, now + 0.22);
     filter.Q.setValueAtTime(2.5, now);
     const noiseGain = ctx.createGain();
-    noiseGain.gain.setValueAtTime(0.08, now);
+    noiseGain.gain.setValueAtTime(0.11, now);
     noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
     noise.connect(filter);
     filter.connect(noiseGain);
-    noiseGain.connect(ctx.destination);
+    noiseGain.connect(out);
     noise.start(now);
 
     // Classic 2-tone Radio bulletin chime
@@ -728,18 +793,19 @@ class NepaliAudioEngine {
       osc.type = 'sine';
       osc.frequency.setValueAtTime(freq, t);
       g.gain.setValueAtTime(0.001, t);
-      g.gain.exponentialRampToValueAtTime(0.08, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.12, t + 0.015);
       g.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
       osc.connect(g);
-      g.connect(ctx.destination);
+      g.connect(out);
       osc.start(t);
       osc.stop(t + 0.3);
     });
   }
 
   public speakRadioNews(nepali: string, roman: string, onDone?: () => void) {
-    this.emitSubtitle('Radio Nepal', nepali, roman);
-    if (this.voiceMuted || typeof window === 'undefined') {
+    const cleanNepali = sanitizeTtsText(nepali) || nepali.trim();
+    if (this.voiceMuted || typeof window === 'undefined' || !cleanNepali) {
+      this.emitSubtitle('Radio Nepal', nepali, roman);
       onDone?.();
       return;
     }
@@ -749,8 +815,8 @@ class NepaliAudioEngine {
     this.lastSpeechAt = Date.now();
 
     const profile = getSpeakerProfile('Radio Nepal');
-    const cacheKey = `${profile.voiceName}::${nepali}`;
-    void this.fetchGeminiTts(nepali, profile).then((base64Audio) => {
+    const cacheKey = `${profile.voiceName}::${cleanNepali}`;
+    void this.fetchGeminiTts(cleanNepali, profile).then((base64Audio) => {
       if (seq === this.speechSeq) {
         this.voiceInFlightPriority = false;
       }
@@ -758,8 +824,9 @@ class NepaliAudioEngine {
         onDone?.();
         return;
       }
+      this.emitSubtitle('Radio Nepal', nepali, roman);
       if (!base64Audio) {
-        this.speakFallbackBrowserVoice(nepali, roman, 'Radio Nepal', onDone);
+        this.speakFallbackBrowserVoice(cleanNepali, roman, 'Radio Nepal', onDone);
         return;
       }
       void this.playBase64Wav(base64Audio, cacheKey, onDone);
@@ -821,11 +888,11 @@ class NepaliAudioEngine {
 
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, ctx.currentTime);
-    gain.gain.linearRampToValueAtTime(0.032, ctx.currentTime + 0.25);
+    gain.gain.linearRampToValueAtTime(0.052, ctx.currentTime + 0.25);
 
     src.connect(filter);
     filter.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getMasterOut(ctx));
     src.start();
 
     this.sizzleSource = src;
@@ -1204,10 +1271,10 @@ class NepaliAudioEngine {
     osc.type = 'sine';
     osc.frequency.setValueAtTime(startFreq, when);
     osc.frequency.exponentialRampToValueAtTime(48, when + 0.14);
-    gain.gain.setValueAtTime(volume, when);
+    gain.gain.setValueAtTime(volume * 1.45, when);
     gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.18);
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.getMasterOut(this.ctx));
     osc.start(when);
     osc.stop(when + 0.19);
   }
@@ -1463,6 +1530,7 @@ class NepaliAudioEngine {
     const ctx = this.ensureContext();
     if (!ctx || this.sfxMuted) return;
     const now = ctx.currentTime;
+    const out = this.getMasterOut(ctx);
 
     // Punchy body thud
     const thud = ctx.createOscillator();
@@ -1470,10 +1538,10 @@ class NepaliAudioEngine {
     thud.type = 'sine';
     thud.frequency.setValueAtTime(isHeavy ? 155 : 130, now);
     thud.frequency.exponentialRampToValueAtTime(42, now + (isHeavy ? 0.14 : 0.1));
-    thudGain.gain.setValueAtTime(isHeavy ? 0.24 : 0.16, now);
+    thudGain.gain.setValueAtTime(isHeavy ? 0.38 : 0.28, now);
     thudGain.gain.exponentialRampToValueAtTime(0.0001, now + (isHeavy ? 0.16 : 0.12));
     thud.connect(thudGain);
-    thudGain.connect(ctx.destination);
+    thudGain.connect(out);
     thud.start(now);
     thud.stop(now + 0.18);
 
@@ -1491,12 +1559,61 @@ class NepaliAudioEngine {
     bp.frequency.setValueAtTime(isHeavy ? 1400 : 1850, now);
     bp.Q.setValueAtTime(1.1, now);
     const ng = ctx.createGain();
-    ng.gain.setValueAtTime(isHeavy ? 0.18 : 0.12, now);
+    ng.gain.setValueAtTime(isHeavy ? 0.28 : 0.2, now);
     ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.08);
     noise.connect(bp);
     bp.connect(ng);
-    ng.connect(ctx.destination);
+    ng.connect(out);
     noise.start(now);
+  }
+
+  public playPoliceSiren() {
+    const ctx = this.ensureContext();
+    if (!ctx || this.sfxMuted) return;
+    const nowMs = performance.now();
+    if (nowMs - this.lastSirenAt < 4200) return;
+    this.lastSirenAt = nowMs;
+
+    const now = ctx.currentTime;
+    const out = this.getMasterOut(ctx);
+    const dur = 2.4;
+
+    const osc1 = ctx.createOscillator();
+    const osc2 = ctx.createOscillator();
+    const g2 = ctx.createGain();
+    const bp = ctx.createBiquadFilter();
+    const master = ctx.createGain();
+
+    osc1.type = 'sawtooth';
+    osc2.type = 'triangle';
+    g2.gain.setValueAtTime(0.35, now);
+
+    // 4-cycle classic Nepal Police patrol hi-lo/wail siren
+    [0, 0.58, 1.16, 1.74].forEach((offset, idx) => {
+      const freq = idx % 2 === 0 ? 790 : 590;
+      osc1.frequency.setValueAtTime(freq, now + offset);
+      osc2.frequency.setValueAtTime(freq * 2, now + offset);
+    });
+
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1150, now);
+    bp.Q.setValueAtTime(1.1, now);
+
+    master.gain.setValueAtTime(0.0001, now);
+    master.gain.linearRampToValueAtTime(0.15, now + 0.06);
+    master.gain.setValueAtTime(0.145, now + dur - 0.16);
+    master.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    osc1.connect(bp);
+    osc2.connect(g2);
+    g2.connect(bp);
+    bp.connect(master);
+    master.connect(out);
+
+    osc1.start(now);
+    osc2.start(now);
+    osc1.stop(now + dur + 0.03);
+    osc2.stop(now + dur + 0.03);
   }
 
   private stopSkyBirdsTimerOnly() {
@@ -1535,6 +1652,7 @@ class NepaliAudioEngine {
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running' || this.sfxMuted) return;
     const now = ctx.currentTime;
+    const out = this.getMasterOut(ctx);
     const highSky = this.skyBirdAltitude > 2.5 || Math.random() < 0.28;
 
     if (highSky) {
@@ -1569,7 +1687,7 @@ class NepaliAudioEngine {
       bp.frequency.setValueAtTime(2100, now);
       bp.Q.setValueAtTime(1.1, now);
 
-      const peak = this.skyBirdAltitude > 2 ? 0.052 : 0.036;
+      const peak = this.skyBirdAltitude > 2 ? 0.095 : 0.072;
       g.gain.setValueAtTime(0.0001, now);
       g.gain.linearRampToValueAtTime(peak, now + 0.055);
       g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
@@ -1578,7 +1696,7 @@ class NepaliAudioEngine {
       harm.connect(harmG);
       harmG.connect(bp);
       bp.connect(g);
-      g.connect(ctx.destination);
+      g.connect(out);
 
       osc.start(now);
       harm.start(now);
@@ -1615,13 +1733,13 @@ class NepaliAudioEngine {
       fm.connect(fmGain);
       fmGain.connect(osc.frequency);
 
-      const peak = 0.028 + Math.random() * 0.016;
+      const peak = 0.058 + Math.random() * 0.028;
       g.gain.setValueAtTime(0.0001, start);
       g.gain.linearRampToValueAtTime(peak, start + 0.014);
       g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
 
       osc.connect(g);
-      g.connect(ctx.destination);
+      g.connect(out);
 
       osc.start(start);
       fm.start(start);
@@ -1705,7 +1823,7 @@ class NepaliAudioEngine {
   }
 
   public updateVehicleEngine(
-    kind: 'scooter' | 'motorbike' | 'safa_tempo' | 'sajha_bus' | 'car' | 'plane' | null,
+    kind: 'scooter' | 'motorbike' | 'safa_tempo' | 'sajha_bus' | 'car' | 'plane' | 'helicopter' | null,
     speedRatio: number,
     isBraking = false,
     active = true,
@@ -1743,28 +1861,70 @@ class NepaliAudioEngine {
         osc2Gain.gain.setValueAtTime(0.55, now);
         filter.Q.setValueAtTime(1.8, now);
         lfo.type = 'sine';
-        lfoGain.gain.setValueAtTime(0.018, now);
+        lfoGain.gain.setValueAtTime(0.028, now);
       } else if (kind === 'safa_tempo') {
         osc1.type = 'triangle';
         osc2.type = 'sine';
         osc2Gain.gain.setValueAtTime(0.45, now);
         filter.Q.setValueAtTime(1.1, now);
         lfo.type = 'sine';
-        lfoGain.gain.setValueAtTime(0.005, now);
+        lfoGain.gain.setValueAtTime(0.008, now);
       } else if (kind === 'motorbike') {
         osc1.type = 'sawtooth';
         osc2.type = 'square';
         osc2Gain.gain.setValueAtTime(0.38, now);
         filter.Q.setValueAtTime(2.3, now);
         lfo.type = 'sine';
-        lfoGain.gain.setValueAtTime(0.015, now);
+        lfoGain.gain.setValueAtTime(0.022, now);
       } else if (kind === 'car') {
         osc1.type = 'triangle';
         osc2.type = 'sawtooth';
         osc2Gain.gain.setValueAtTime(0.32, now);
         filter.Q.setValueAtTime(1.2, now);
         lfo.type = 'sine';
-        lfoGain.gain.setValueAtTime(0.008, now);
+        lfoGain.gain.setValueAtTime(0.012, now);
+      } else if (kind === 'helicopter') {
+        // Authentic rescue helicopter: deep turboshaft thump + blade-slap chopper pulse + rotor wash
+        osc1.type = 'sawtooth';
+        osc2.type = 'sine';
+        osc2Gain.gain.setValueAtTime(0.14, now);
+        filter.Q.setValueAtTime(1.4, now);
+        lfo.type = 'triangle';
+        lfoGain.gain.setValueAtTime(0.055, now);
+
+        const nLen = Math.floor(ctx.sampleRate * 2.0);
+        const nBuf = ctx.createBuffer(1, nLen, ctx.sampleRate);
+        const nd = nBuf.getChannelData(0);
+        let b0 = 0;
+        let b1 = 0;
+        for (let i = 0; i < nLen; i++) {
+          const white = Math.random() * 2 - 1;
+          b0 = 0.96 * b0 + white * 0.04;
+          b1 = 0.78 * b1 + white * 0.22;
+          // Rhythmic 14.5 Hz main blade pass pulse baked subtly into wash noise
+          const chop = 0.52 + 0.48 * Math.sin((i / ctx.sampleRate) * Math.PI * 2 * 14.5);
+          nd[i] = (b0 * 1.4 + b1 * 0.4) * chop;
+        }
+        const nSrc = ctx.createBufferSource();
+        nSrc.buffer = nBuf;
+        nSrc.loop = true;
+
+        const nFilter = ctx.createBiquadFilter();
+        nFilter.type = 'bandpass';
+        nFilter.frequency.setValueAtTime(340, now);
+        nFilter.Q.setValueAtTime(0.65, now);
+
+        const nGain = ctx.createGain();
+        nGain.gain.setValueAtTime(0.001, now);
+
+        nSrc.connect(nFilter);
+        nFilter.connect(nGain);
+        nGain.connect(master);
+        nSrc.start(now);
+
+        this.engineNoiseSource = nSrc;
+        this.engineNoiseFilter = nFilter;
+        this.engineNoiseGain = nGain;
       } else if (kind === 'plane') {
         // Real twin-turboprop propeller shaft rumble + compressor spool + aerodynamic prop-wash noise
         osc1.type = 'sawtooth';
@@ -1772,7 +1932,7 @@ class NepaliAudioEngine {
         osc2Gain.gain.setValueAtTime(0.08, now);
         filter.Q.setValueAtTime(0.85, now);
         lfo.type = 'sine';
-        lfoGain.gain.setValueAtTime(0.022, now);
+        lfoGain.gain.setValueAtTime(0.03, now);
 
         const nLen = Math.floor(ctx.sampleRate * 2.4);
         const nBuf = ctx.createBuffer(1, nLen, ctx.sampleRate);
@@ -1811,7 +1971,7 @@ class NepaliAudioEngine {
         osc2Gain.gain.setValueAtTime(0.5, now);
         filter.Q.setValueAtTime(1.5, now);
         lfo.type = 'sine';
-        lfoGain.gain.setValueAtTime(0.011, now);
+        lfoGain.gain.setValueAtTime(0.016, now);
       }
 
       master.gain.setValueAtTime(0.0001, now);
@@ -1821,7 +1981,7 @@ class NepaliAudioEngine {
       filter.connect(master);
       lfo.connect(lfoGain);
       lfoGain.connect(master.gain);
-      master.connect(ctx.destination);
+      master.connect(this.getMasterOut(ctx));
 
       osc1.start(now);
       osc2.start(now);
@@ -1850,53 +2010,68 @@ class NepaliAudioEngine {
     let f2 = 136;
     let lfoFreq = 14;
     let cutoff = 350;
-    let targetGain = 0.04;
+    let targetGain = 0.06;
 
     if (kind === 'sajha_bus') {
       f1 = 31 + r * 46;
       f2 = 62 + r * 92 + 1.4;
       lfoFreq = 8.5 + r * 15;
       cutoff = 175 + r * 390;
-      targetGain = 0.052 + r * 0.045;
+      targetGain = 0.078 + r * 0.065;
     } else if (kind === 'safa_tempo') {
       f1 = 88 + r * 210;
       f2 = 240 + r * 520;
       lfoFreq = 13 + r * 18;
       cutoff = 520 + r * 1350;
-      targetGain = 0.012 + r * 0.042;
+      targetGain = 0.025 + r * 0.065;
     } else if (kind === 'motorbike') {
       f1 = 44 + r * 94;
       f2 = 22 + r * 47;
       lfoFreq = 11 + r * 26;
       cutoff = 230 + r * 820;
-      targetGain = 0.044 + r * 0.045;
+      targetGain = 0.068 + r * 0.068;
     } else if (kind === 'car') {
       f1 = 48 + r * 92;
       f2 = 96 + r * 184;
       lfoFreq = 16 + r * 26;
       cutoff = 250 + r * 760;
-      targetGain = 0.03 + r * 0.04;
+      targetGain = 0.05 + r * 0.064;
+    } else if (kind === 'helicopter') {
+      const airLoad = altitudeM > 0.25 ? Math.min(1, altitudeM / 12) * 0.22 : 0;
+      f1 = 27 + r * 14 + airLoad * 8;
+      f2 = 340 + r * 165 + airLoad * 75;
+      lfoFreq = 13.5 + r * 4.5 + airLoad * 2.5;
+      cutoff = 160 + r * 140 + airLoad * 90;
+      targetGain = 0.088 + r * 0.048 + airLoad * 0.024;
+
+      if (this.engineTurbineGain) {
+        this.engineTurbineGain.gain.setTargetAtTime(0.08 + r * 0.09, now, 0.08);
+      }
+      if (this.engineNoiseFilter && this.engineNoiseGain) {
+        this.engineNoiseFilter.frequency.setTargetAtTime(320 + r * 480 + airLoad * 240, now, 0.08);
+        this.engineNoiseGain.gain.setTargetAtTime(0.68 + r * 0.55 + airLoad * 0.35, now, 0.08);
+      }
     } else if (kind === 'plane') {
       const airBoost = altitudeM > 0.5 ? Math.min(1, altitudeM / 18) * 0.18 : 0;
       f1 = 38 + r * 46;
       f2 = 290 + r * 380;
       lfoFreq = 12 + r * 18;
       cutoff = 190 + r * 240;
-      targetGain = 0.05 + r * 0.052 + airBoost * 0.02;
+      targetGain = 0.082 + r * 0.075 + airBoost * 0.03;
 
       if (this.engineTurbineGain) {
         this.engineTurbineGain.gain.setTargetAtTime(0.06 + r * 0.09, now, 0.08);
       }
       if (this.engineNoiseFilter && this.engineNoiseGain) {
         this.engineNoiseFilter.frequency.setTargetAtTime(420 + r * 1450 + airBoost * 550, now, 0.08);
-        this.engineNoiseGain.gain.setTargetAtTime(0.32 + r * 0.62 + airBoost * 0.25, now, 0.08);
+        this.engineNoiseGain.gain.setTargetAtTime(0.45 + r * 0.72 + airBoost * 0.3, now, 0.08);
       }
     } else {
       f1 = 68 + r * 108;
       f2 = 136 + r * 216;
       lfoFreq = 15 + r * 25;
       cutoff = 300 + r * 660;
-      targetGain = 0.036 + r * 0.038;
+      targetGain = 0.056 + r * 0.058;
     }
 
     this.engineOsc1.frequency.setTargetAtTime(f1, now, 0.055);
@@ -1905,7 +2080,7 @@ class NepaliAudioEngine {
     this.engineFilter.frequency.setTargetAtTime(cutoff, now, 0.055);
     this.engineMasterGain.gain.setTargetAtTime(targetGain, now, 0.065);
 
-    if (isBraking && r > (kind === 'sajha_bus' ? 0.3 : 0.55) && kind !== 'plane') {
+    if (isBraking && r > (kind === 'sajha_bus' ? 0.3 : 0.55) && kind !== 'plane' && kind !== 'helicopter') {
       this.playAirBrakeHiss(ctx, kind === 'sajha_bus');
     }
   }
@@ -1916,7 +2091,7 @@ class NepaliAudioEngine {
     const now = ctx.currentTime;
 
     // Door / starter clunk + quick engine crank flare
-    this.triggerMadalBeat(now, 125, 0.13);
+    this.triggerMadalBeat(now, 125, 0.16);
     const osc = ctx.createOscillator();
     const lp = ctx.createBiquadFilter();
     const g = ctx.createGain();
@@ -1927,19 +2102,40 @@ class NepaliAudioEngine {
     lp.type = 'lowpass';
     lp.frequency.setValueAtTime(480, now + 0.05);
     g.gain.setValueAtTime(0.001, now + 0.05);
-    g.gain.linearRampToValueAtTime(0.085, now + 0.11);
+    g.gain.linearRampToValueAtTime(0.14, now + 0.11);
     g.gain.exponentialRampToValueAtTime(0.0001, now + 0.44);
     osc.connect(lp);
     lp.connect(g);
-    g.connect(ctx.destination);
+    g.connect(this.getMasterOut(ctx));
     osc.start(now + 0.05);
     osc.stop(now + 0.46);
   }
 
-  public playVehicleHorn(kind: 'scooter' | 'motorbike' | 'safa_tempo' | 'sajha_bus' | 'car' | 'plane') {
+  public playVehicleHorn(kind: 'scooter' | 'motorbike' | 'safa_tempo' | 'sajha_bus' | 'car' | 'plane' | 'helicopter') {
     const ctx = this.ensureContext();
     if (!ctx || this.sfxMuted) return;
     const now = ctx.currentTime;
+    const out = this.getMasterOut(ctx);
+
+    if (kind === 'helicopter') {
+      // Rescue Helicopter twin-pulse PA horn / rescue beacon tone
+      [0, 0.19].forEach((offset) => {
+        const start = now + offset;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(740, start);
+        osc.frequency.linearRampToValueAtTime(622.25, start + 0.12);
+        g.gain.setValueAtTime(0.0001, start);
+        g.gain.linearRampToValueAtTime(0.16, start + 0.016);
+        g.gain.exponentialRampToValueAtTime(0.0001, start + 0.16);
+        osc.connect(g);
+        g.connect(out);
+        osc.start(start);
+        osc.stop(start + 0.18);
+      });
+      return;
+    }
 
     if (kind === 'plane') {
       // Twin-tone cockpit cabin chime + warm ramp horn pulse
@@ -1950,10 +2146,10 @@ class NepaliAudioEngine {
         osc.type = 'sine';
         osc.frequency.setValueAtTime(freq, start);
         g.gain.setValueAtTime(0.0001, start);
-        g.gain.linearRampToValueAtTime(0.095, start + 0.014);
+        g.gain.linearRampToValueAtTime(0.16, start + 0.014);
         g.gain.exponentialRampToValueAtTime(0.0001, start + 0.34);
         osc.connect(g);
-        g.connect(ctx.destination);
+        g.connect(out);
         osc.start(start);
         osc.stop(start + 0.36);
       });
@@ -1973,13 +2169,13 @@ class NepaliAudioEngine {
 
       const master = ctx.createGain();
       master.gain.setValueAtTime(0.0001, now);
-      master.gain.linearRampToValueAtTime(0.11, now + 0.032);
-      master.gain.setValueAtTime(0.105, now + 0.34);
+      master.gain.linearRampToValueAtTime(0.2, now + 0.032);
+      master.gain.setValueAtTime(0.19, now + 0.34);
       master.gain.exponentialRampToValueAtTime(0.0001, now + 0.5);
 
       flare.connect(lp);
       lp.connect(master);
-      master.connect(ctx.destination);
+      master.connect(out);
 
       [
         { freq: 185, type: 'sawtooth' as OscillatorType, gain: 0.55 },
@@ -2014,13 +2210,13 @@ class NepaliAudioEngine {
 
         const master = ctx.createGain();
         master.gain.setValueAtTime(0.0001, start);
-        master.gain.linearRampToValueAtTime(0.075, start + 0.015);
-        master.gain.setValueAtTime(0.07, start + 0.085);
+        master.gain.linearRampToValueAtTime(0.15, start + 0.015);
+        master.gain.setValueAtTime(0.14, start + 0.085);
         master.gain.exponentialRampToValueAtTime(0.0001, start + 0.125);
 
         bp.connect(lp);
         lp.connect(master);
-        master.connect(ctx.destination);
+        master.connect(out);
 
         [415, 523.25, 1245].forEach((f, idx) => {
           const osc = ctx.createOscillator();
@@ -2047,13 +2243,13 @@ class NepaliAudioEngine {
 
       const master = ctx.createGain();
       master.gain.setValueAtTime(0.0001, now);
-      master.gain.linearRampToValueAtTime(0.085, now + 0.014);
-      master.gain.setValueAtTime(0.08, now + 0.15);
+      master.gain.linearRampToValueAtTime(0.165, now + 0.014);
+      master.gain.setValueAtTime(0.155, now + 0.15);
       master.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
 
       bp.connect(lp);
       lp.connect(master);
-      master.connect(ctx.destination);
+      master.connect(out);
 
       [440, 554.37, 880].forEach((f, idx) => {
         const osc = ctx.createOscillator();
@@ -2080,13 +2276,13 @@ class NepaliAudioEngine {
 
       const master = ctx.createGain();
       master.gain.setValueAtTime(0.0001, now);
-      master.gain.linearRampToValueAtTime(0.095, now + 0.018);
-      master.gain.setValueAtTime(0.09, now + 0.21);
+      master.gain.linearRampToValueAtTime(0.18, now + 0.018);
+      master.gain.setValueAtTime(0.17, now + 0.21);
       master.gain.exponentialRampToValueAtTime(0.0001, now + 0.31);
 
       bp.connect(lp);
       lp.connect(master);
-      master.connect(ctx.destination);
+      master.connect(out);
 
       [
         { freq: 392.0, type: 'sawtooth' as OscillatorType, gain: 0.46 },
@@ -2119,13 +2315,13 @@ class NepaliAudioEngine {
 
         const master = ctx.createGain();
         master.gain.setValueAtTime(0.0001, start);
-        master.gain.linearRampToValueAtTime(0.072, start + 0.01);
-        master.gain.setValueAtTime(0.068, start + 0.075);
+        master.gain.linearRampToValueAtTime(0.145, start + 0.01);
+        master.gain.setValueAtTime(0.135, start + 0.075);
         master.gain.exponentialRampToValueAtTime(0.0001, start + 0.105);
 
         bp.connect(lp);
         lp.connect(master);
-        master.connect(ctx.destination);
+        master.connect(out);
 
         [512, 645].forEach((f, idx) => {
           const osc = ctx.createOscillator();

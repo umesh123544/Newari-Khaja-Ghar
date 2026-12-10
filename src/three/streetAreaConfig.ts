@@ -102,7 +102,7 @@ export const AREA_BRIDGES: AreaBridgeSpec[] = [
     length: 12.6,
     width: 6.8,
     archHeight: 0.72,
-    baseY: 0.18,
+    baseY: 0.04,
     style: 'concrete',
   },
   {
@@ -114,8 +114,32 @@ export const AREA_BRIDGES: AreaBridgeSpec[] = [
     length: 12.6,
     width: 6.8,
     archHeight: 0.72,
-    baseY: 0.18,
+    baseY: 0.04,
     style: 'concrete',
+  },
+  {
+    id: 'nagarjun_pul',
+    name: 'Nagarjun Jungle Pul',
+    axis: 'z',
+    centerX: -78.0,
+    centerZ: -19.7,
+    length: 13.6,
+    width: 6.4,
+    archHeight: 0.72,
+    baseY: 0.25,
+    style: 'timber',
+  },
+  {
+    id: 'gokarna_pul',
+    name: 'Gokarna Jungle Pul',
+    axis: 'z',
+    centerX: 78.0,
+    centerZ: -19.2,
+    length: 13.6,
+    width: 6.4,
+    archHeight: 0.72,
+    baseY: 0.25,
+    style: 'timber',
   },
   {
     id: 'bagmati_footbridge',
@@ -138,7 +162,7 @@ export const AREA_BRIDGES: AreaBridgeSpec[] = [
     length: 14.4,
     width: 6.4,
     archHeight: 0.68,
-    baseY: 1.55,
+    baseY: 1.44,
     style: 'timber',
   },
 ];
@@ -150,8 +174,8 @@ export const AREA_ROADS: AreaRoadSegment[] = [
     name: 'Newari Khaja Marg',
     axis: 'x',
     centerCoord: -5.1,
-    start: -81.0,
-    end: 100.0,
+    start: -81.2,
+    end: 102.7,
     width: 7.2,
     surface: 'city',
   },
@@ -160,8 +184,8 @@ export const AREA_ROADS: AreaRoadSegment[] = [
     name: 'Patan Durbar Road',
     axis: 'x',
     centerCoord: 18.0,
-    start: -81.0,
-    end: 100.0,
+    start: -81.2,
+    end: 102.7,
     width: 6.8,
     surface: 'city',
   },
@@ -170,8 +194,8 @@ export const AREA_ROADS: AreaRoadSegment[] = [
     name: 'Lalitpur Ring Road',
     axis: 'x',
     centerCoord: 38.0,
-    start: -81.0,
-    end: 100.0,
+    start: -81.2,
+    end: 102.7,
     width: 6.8,
     surface: 'city',
   },
@@ -181,8 +205,8 @@ export const AREA_ROADS: AreaRoadSegment[] = [
     name: 'Dandakanda Hill Road',
     axis: 'x',
     centerCoord: -44.0,
-    start: -81.0,
-    end: 81.0,
+    start: -81.2,
+    end: 81.2,
     width: 6.6,
     surface: 'hill',
   },
@@ -191,19 +215,19 @@ export const AREA_ROADS: AreaRoadSegment[] = [
     name: 'Phulchoki Jungle Trail',
     axis: 'x',
     centerCoord: 58.0,
-    start: -81.0,
-    end: 81.0,
+    start: -81.2,
+    end: 81.2,
     width: 6.4,
     surface: 'jungle',
   },
-  // North-South City Cross Streets (extended north over bridges & south into jungle)
+  // North-South City Cross Streets (aligned flush with Dandakanda Ridge & Phulchoki edges)
   {
     id: 'swayambhu_marg',
     name: 'Swoyambhu Hill Link',
     axis: 'z',
     centerCoord: -46.0,
-    start: -46.5,
-    end: 61.0,
+    start: -47.3,
+    end: 61.2,
     width: 6.8,
     surface: 'city',
   },
@@ -232,8 +256,8 @@ export const AREA_ROADS: AreaRoadSegment[] = [
     name: 'Bhaktapur Hill Link',
     axis: 'z',
     centerCoord: 46.0,
-    start: -46.5,
-    end: 61.0,
+    start: -47.3,
+    end: 61.2,
     width: 6.8,
     surface: 'city',
   },
@@ -243,8 +267,8 @@ export const AREA_ROADS: AreaRoadSegment[] = [
     name: 'Nagarjun Jungle Bato',
     axis: 'z',
     centerCoord: -78.0,
-    start: -46.5,
-    end: 61.0,
+    start: -47.3,
+    end: 61.2,
     width: 6.4,
     surface: 'jungle',
   },
@@ -253,12 +277,12 @@ export const AREA_ROADS: AreaRoadSegment[] = [
     name: 'Gokarna Jungle Bato',
     axis: 'z',
     centerCoord: 78.0,
-    start: -46.5,
-    end: 61.0,
+    start: -47.3,
+    end: 61.2,
     width: 6.4,
     surface: 'jungle',
   },
-  // Tribhuvan International Airport Departure Boulevard & Tarmac Link
+  // Tribhuvan International Airport Departure Boulevard & Tarmac Gate Link
   {
     id: 'airport_boulevard',
     name: 'Tribhuvan Airport Road',
@@ -267,6 +291,16 @@ export const AREA_ROADS: AreaRoadSegment[] = [
     start: -8.7,
     end: 41.4,
     width: 7.4,
+    surface: 'city',
+  },
+  {
+    id: 'airport_gate_link',
+    name: 'Airport Apron Gate',
+    axis: 'x',
+    centerCoord: 28.0,
+    start: 99.0,
+    end: 112.4,
+    width: 5.2,
     surface: 'city',
   },
 ];
@@ -621,20 +655,63 @@ export function getDrivableSurfaceHeight(x: number, z: number): number {
     return getBridgeSurfaceHeight(bridge, x, z);
   }
 
+  let baseY: number;
+
   // East Tribhuvan Airport Apron, Boulevard & Runway Plateau (flat sea-level basin)
   if (x >= 92.5 && x <= 162.0 && z >= -11.5 && z <= 48.0) {
-    if (x >= 111.0 && x <= 156.0 && z >= -10.5 && z <= 46.5) return 0.0;
-    if (isPointOnAsphaltRoad(x, z)) return -0.02;
-    return 0.0;
+    if (x >= 111.0 && x <= 156.0 && z >= -10.5 && z <= 46.5) {
+      baseY = 0.0;
+    } else if (isPointOnAsphaltRoad(x, z)) {
+      const gateT = x > 106.0 ? smoothstep(106.0, 112.4, x) : 0;
+      baseY = lerp(-0.02, 0.0, gateT);
+    } else {
+      baseY = 0.0;
+    }
+  } else if (Math.abs(x) <= 53.5 && z >= -10.5 && z <= 44.5) {
+    if (isPointOnAsphaltRoad(x, z)) {
+      baseY = -0.02;
+    } else if (z <= -8.72 && Math.abs(x + 46.0) > 3.5 && Math.abs(x - 46.0) > 3.5) {
+      baseY = 0.11;
+    } else {
+      baseY = 0.0;
+    }
+  } else {
+    const outerH = getOuterHillTerrainHeight(x, z);
+    if (isPointOnAsphaltRoad(x, z)) {
+      const outCity = Math.max(
+        smoothstep(53.5, 58.0, Math.abs(x)),
+        smoothstep(44.5, 48.5, z),
+        smoothstep(-10.5, -14.5, z)
+      );
+      const eastAirportBlend = smoothstep(89.0, 93.0, x);
+      const rawRoad = lerp(-0.02, outerH, outCity);
+      baseY = lerp(rawRoad, -0.02, eastAirportBlend);
+    } else {
+      baseY = outerH;
+    }
   }
 
-  if (Math.abs(x) <= 53.5 && z >= -10.5 && z <= 44.5) {
-    if (isPointOnAsphaltRoad(x, z)) return -0.02;
-    if (z <= -8.72) return 0.11;
-    return 0.0;
+  // Smooth approach ramps leading onto every drivable vehicle bridge (zero bump/cliff steps)
+  for (const b of AREA_BRIDGES) {
+    if (b.style === 'footbridge') continue;
+    const crossDist = Math.abs((b.axis === 'z' ? x - b.centerX : z - b.centerZ));
+    if (crossDist > b.width * 0.5 + 0.35) continue;
+
+    const along = b.axis === 'z' ? z - b.centerZ : x - b.centerX;
+    const halfLen = b.length * 0.5;
+    const absAlong = Math.abs(along);
+    if (absAlong > halfLen) {
+      const rampLen =
+        (b.id === 'swayambhu_pul' || b.id === 'boudha_pul') && along > 0 ? 2.5 : 4.5;
+      const distOut = absAlong - halfLen;
+      if (distOut < rampLen) {
+        const rampT = smoothstep(rampLen, 0.0, distOut);
+        baseY = lerp(baseY, b.baseY, rampT);
+      }
+    }
   }
 
-  return getOuterHillTerrainHeight(x, z);
+  return baseY;
 }
 
 /**

@@ -25,6 +25,7 @@ const VEHICLE_COLOR: Record<VehicleKind, string> = {
   car: '#f43f5e',
   sajha_bus: '#22c55e',
   plane: '#e0f2fe',
+  helicopter: '#fb923c',
 };
 
 function buildBagmatiSvgPath(): string {
@@ -330,18 +331,30 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
         </g>
       ))}
 
-      {/* Pedestrians */}
-      {npcs.map((n, idx) => (
-        <circle
-          key={`npc_${idx}`}
-          cx={n.x}
-          cy={n.z}
-          r={n.angry ? 1.05 : 0.72}
-          fill={n.angry ? '#f43f5e' : '#fcd34d'}
-          stroke="#090d16"
-          strokeWidth={0.28}
-        />
-      ))}
+      {/* Pedestrians & Nepal Police */}
+      {npcs.map((n, idx) =>
+        n.isPolice ? (
+          <g key={`npc_${idx}`} transform={`translate(${n.x} ${n.z})`}>
+            <circle r={1.65} fill="#2563eb" fillOpacity={0.34} />
+            <circle
+              r={1.08}
+              fill="#1d4ed8"
+              stroke="#ef4444"
+              strokeWidth={0.45}
+            />
+          </g>
+        ) : (
+          <circle
+            key={`npc_${idx}`}
+            cx={n.x}
+            cy={n.z}
+            r={n.angry ? 1.05 : 0.72}
+            fill={n.angry ? '#f43f5e' : '#fcd34d'}
+            stroke="#090d16"
+            strokeWidth={0.28}
+          />
+        )
+      )}
 
       {/* Vehicles */}
       {vehicles.map((v, idx) => (
@@ -355,6 +368,19 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
                 strokeWidth={0.35}
                 strokeLinejoin="round"
               />
+            </g>
+          ) : v.kind === 'helicopter' ? (
+            <g transform={`translate(${v.x} ${v.z})`}>
+              <circle
+                r={1.65}
+                fill={VEHICLE_COLOR.helicopter}
+                fillOpacity={0.24}
+                stroke={v.isPlayer ? '#38bdf8' : '#f97316'}
+                strokeWidth={0.32}
+              />
+              <line x1={-1.85} y1={-1.85} x2={1.85} y2={1.85} stroke="#f8fafc" strokeWidth={0.42} />
+              <line x1={-1.85} y1={1.85} x2={1.85} y2={-1.85} stroke="#f8fafc" strokeWidth={0.42} />
+              <circle r={0.75} fill={VEHICLE_COLOR.helicopter} stroke="#0f172a" strokeWidth={0.28} />
             </g>
           ) : v.kind === 'sajha_bus' ? (
             <rect
@@ -502,6 +528,10 @@ export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
                   Plane
                 </span>
                 <span className="flex items-center gap-1">
+                  <span className="inline-block w-2.5 h-2.5 rounded-full bg-orange-400 border border-white" />
+                  Helicopter
+                </span>
+                <span className="flex items-center gap-1">
                   <span className="inline-block w-3 h-2 rounded-sm bg-rose-500" />
                   Car
                 </span>
@@ -522,12 +552,16 @@ export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
                   Sajha Bus
                 </span>
                 <span className="flex items-center gap-1">
+                  <span className="inline-block w-2.5 h-2.5 rounded-full bg-blue-600 border border-red-500" />
+                  Nepal Police
+                </span>
+                <span className="flex items-center gap-1">
                   <span className="inline-block w-2 h-2 rounded-full bg-rose-400" />
                   Angry Local
                 </span>
               </div>
               <span className="text-cyan-300/90 text-[10px]">
-                🏪 Khaja Ghar · 🛫 Tribhuvan Airport · 🌉 Bridges · ⛰️ Hills · 🌲 Jungle
+                🏪 Khaja Ghar · 🛫 Tribhuvan Airport · 🚁 Helipad · 🌉 Bridges · ⛰️ Hills · 🌲 Jungle
               </span>
             </div>
           </div>
