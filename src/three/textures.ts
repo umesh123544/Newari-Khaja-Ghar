@@ -1,6 +1,5 @@
 import * as THREE from 'three';
-import { DISHES, getDishEffectivePrice, type DishId } from '../game/data';
-import type { RupeeDenomination } from '../components/NepaliNote';
+import { DISHES, getDishEffectivePrice, type DishId, type RupeeDenomination } from '../game/data';
 
 function seededRand(seed: number): () => number {
   let s = seed | 0;
@@ -195,56 +194,70 @@ export function makeContactShadowTexture(): THREE.CanvasTexture {
 }
 
 export function makeSkyDomeTexture(): THREE.CanvasTexture {
-  const canvas = getOrDrawCanvas('skyDome', 1024, 512, (ctx) => {
+  const canvas = getOrDrawCanvas('skyDomeGolden', 1024, 512, (ctx) => {
     const rand = seededRand(12);
 
-  // Warm Kathmandu afternoon sky gradient
-  const skyGrad = ctx.createLinearGradient(0, 0, 0, 340);
-  skyGrad.addColorStop(0, '#2e6da4');
-  skyGrad.addColorStop(0.45, '#73a9d6');
-  skyGrad.addColorStop(0.78, '#c9dfed');
-  skyGrad.addColorStop(1, '#f7e1c2');
-  ctx.fillStyle = skyGrad;
-  ctx.fillRect(0, 0, 1024, 512);
+    // Rich golden-hour Kathmandu Valley sky matching the home artwork
+    const skyGrad = ctx.createLinearGradient(0, 0, 0, 360);
+    skyGrad.addColorStop(0, '#1b497d');
+    skyGrad.addColorStop(0.32, '#3c77af');
+    skyGrad.addColorStop(0.62, '#92b9cf');
+    skyGrad.addColorStop(0.84, '#f0be7a');
+    skyGrad.addColorStop(1, '#fae1b4');
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(0, 0, 1024, 512);
 
-  // Soft sunlit clouds
-  for (let i = 0; i < 24; i++) {
-    const cx = rand() * 1024;
-    const cy = 65 + rand() * 140;
-    const rx = 50 + rand() * 90;
-    const ry = 14 + rand() * 20;
-    const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, rx);
-    g.addColorStop(0, 'rgba(255,252,245,0.45)');
-    g.addColorStop(1, 'rgba(255,252,245,0)');
-    ctx.fillStyle = g;
+    // Warm golden-hour sun bloom near the eastern-northern valley horizon
+    const sunHalo = ctx.createRadialGradient(780, 270, 14, 780, 270, 270);
+    sunHalo.addColorStop(0, 'rgba(255, 250, 224, 0.92)');
+    sunHalo.addColorStop(0.24, 'rgba(253, 212, 134, 0.58)');
+    sunHalo.addColorStop(0.6, 'rgba(245, 166, 78, 0.24)');
+    sunHalo.addColorStop(1, 'rgba(245, 166, 78, 0)');
+    ctx.fillStyle = sunHalo;
+    ctx.fillRect(460, 0, 564, 512);
+
+    // Sunlit golden-cream wispy clouds
+    for (let i = 0; i < 28; i++) {
+      const cx = rand() * 1024;
+      const cy = 62 + rand() * 145;
+      const rx = 56 + rand() * 98;
+      const ry = 13 + rand() * 20;
+      const isWarm = cy > 130 || cx > 540;
+      const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, rx);
+      g.addColorStop(
+        0,
+        isWarm ? 'rgba(255, 240, 206, 0.56)' : 'rgba(255, 250, 242, 0.44)'
+      );
+      g.addColorStop(1, 'rgba(255, 244, 220, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Distant warm alpenglow Himalayan snow silhouettes & Kathmandu foothills
+    ctx.fillStyle = 'rgba(254, 241, 220, 0.72)';
     ctx.beginPath();
-    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.moveTo(0, 314);
+    for (let x = 0; x <= 1024; x += 28) {
+      const h = 256 + Math.sin(x * 0.015) * 26 + Math.cos(x * 0.04) * 14;
+      ctx.lineTo(x, h);
+    }
+    ctx.lineTo(1024, 512);
+    ctx.lineTo(0, 512);
+    ctx.closePath();
     ctx.fill();
-  }
 
-  // Distant misty Himalayan snow peaks & Kathmandu valley hills on horizon
-  ctx.fillStyle = 'rgba(241, 245, 249, 0.72)';
-  ctx.beginPath();
-  ctx.moveTo(0, 310);
-  for (let x = 0; x <= 1024; x += 32) {
-    const h = 258 + Math.sin(x * 0.015) * 26 + Math.cos(x * 0.04) * 14;
-    ctx.lineTo(x, h);
-  }
-  ctx.lineTo(1024, 512);
-  ctx.lineTo(0, 512);
-  ctx.closePath();
-  ctx.fill();
-
-  ctx.fillStyle = 'rgba(100, 116, 139, 0.42)';
-  ctx.beginPath();
-  ctx.moveTo(0, 330);
-  for (let x = 0; x <= 1024; x += 24) {
-    const h = 285 + Math.sin(x * 0.01 + 1.2) * 18 + Math.cos(x * 0.025) * 10;
-    ctx.lineTo(x, h);
-  }
-  ctx.lineTo(1024, 512);
-  ctx.lineTo(0, 512);
-  ctx.closePath();
+    ctx.fillStyle = 'rgba(128, 108, 92, 0.44)';
+    ctx.beginPath();
+    ctx.moveTo(0, 334);
+    for (let x = 0; x <= 1024; x += 24) {
+      const h = 286 + Math.sin(x * 0.01 + 1.2) * 18 + Math.cos(x * 0.025) * 10;
+      ctx.lineTo(x, h);
+    }
+    ctx.lineTo(1024, 512);
+    ctx.lineTo(0, 512);
+    ctx.closePath();
     ctx.fill();
   });
 

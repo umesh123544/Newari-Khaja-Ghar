@@ -106,7 +106,7 @@ export function getValleyTerrainHeight(x: number, z: number): number {
   };
 
   flattenPlateau(-0.7, -26.0, 5.4, 0.95);
-  flattenPlateau(5.8, -33.5, 6.2, 3.55);
+  flattenPlateau(5.8, -33.5, 8.2, 4.9);
   flattenPlateau(14.8, -24.2, 4.8, 1.35);
   flattenPlateau(-12.8, -23.6, 4.6, 0.9);
 
@@ -1021,9 +1021,9 @@ export function buildDistantNepalLandscape(
   const hNorm = himalGeo.attributes.normal as THREE.BufferAttribute;
   const hColors = new Float32Array(hPos.count * 3);
   const rockDark = new THREE.Color(0x283242);
-  const slateMid = new THREE.Color(0x4b5c73);
-  const glacierShadow = new THREE.Color(0xb8d4f2);
-  const snowBright = new THREE.Color(0xfffdf8);
+  const slateMid = new THREE.Color(0x526178);
+  const glacierShadow = new THREE.Color(0x9fc2ea);
+  const snowBright = new THREE.Color(0xfff1d6);
 
   for (let i = 0; i < hPos.count; i++) {
     const x = hPos.getX(i);
@@ -1263,10 +1263,80 @@ export function buildDistantNepalLandscape(
   mainPagoda.rotation.y = 0.08;
   group.add(mainPagoda);
 
-  const stupa = createNepaliStupa(maxAniso, animatedFlags, 1.12, disposableTextures);
-  stupa.position.set(5.8, 3.5, -33.5);
+  const stupa = createNepaliStupa(maxAniso, animatedFlags, 1.44, disposableTextures);
+  stupa.position.set(5.8, 4.82, -33.5);
   stupa.rotation.y = -0.25;
   group.add(stupa);
+
+  // Lush Swoyambhunath-style rounded green canopy grove blanketing the Stupa hillside
+  const stupaHillLeafMat = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.02 });
+  const stupaHillGeo = new THREE.IcosahedronGeometry(1.18, 1);
+  const stupaHillNodes: [number, number, number][] = [];
+  for (let i = 0; i < 34; i++) {
+    const ang = (i / 34) * Math.PI * 2 + (i % 2) * 0.14;
+    const rad = 5.4 + (i % 3) * 1.45;
+    const sx = 5.8 + Math.cos(ang) * rad;
+    const sz = -33.5 + Math.sin(ang) * rad * 0.78;
+    if (getDistToNearestOuterRoad(sx, sz) < 2.2) continue;
+    if (Math.hypot(sx - -0.7, sz - -26.0) < 4.5) continue;
+    stupaHillNodes.push([sx, getValleyTerrainHeight(sx, sz) + 0.65, sz]);
+  }
+  if (stupaHillNodes.length > 0) {
+    const hillFoliage = new THREE.InstancedMesh(stupaHillGeo, stupaHillLeafMat, stupaHillNodes.length);
+    const hillShades = [0x4c7c2c, 0x5c8b32, 0x3b6923, 0x679438];
+    stupaHillNodes.forEach(([hx, hy, hz], idx) => {
+      dummy.position.set(hx, hy, hz);
+      dummy.rotation.set(0, idx * 0.9, 0);
+      const sc = 0.95 + (idx % 4) * 0.22;
+      dummy.scale.set(sc * 1.18, sc * 0.88, sc * 1.12);
+      dummy.updateMatrix();
+      hillFoliage.setMatrixAt(idx, dummy.matrix);
+      cTmp.setHex(hillShades[idx % hillShades.length]);
+      hillFoliage.setColorAt(idx, cTmp);
+    });
+    hillFoliage.instanceMatrix.needsUpdate = true;
+    if (hillFoliage.instanceColor) hillFoliage.instanceColor.needsUpdate = true;
+    hillFoliage.computeBoundingSphere();
+    group.add(hillFoliage);
+  }
+
+  // Sunlit Bagmati Riverbank Terraced Newari Brick Townscape across the Valley
+  const valleyWallTex = makeMandirWallTexture(maxAniso);
+  valleyWallTex.repeat.set(2, 2);
+  const valleyRoofTex = makeJhingatiRoofTexture(maxAniso);
+  valleyRoofTex.repeat.set(2, 1);
+  disposableTextures.push(valleyWallTex, valleyRoofTex);
+
+  const valleyWallMat = new THREE.MeshStandardMaterial({ map: valleyWallTex, roughness: 0.84 });
+  const valleyRoofMat = new THREE.MeshStandardMaterial({ map: valleyRoofTex, roughness: 0.78 });
+  const valleyTrimMat = new THREE.MeshStandardMaterial({ color: 0x3b1d0f, roughness: 0.72 });
+
+  const townSpots: [number, number, number, number, number][] = [
+    [-24.5, -24.5, 3.4, 3.6, 0.14],
+    [-19.2, -23.8, 3.8, 4.2, -0.08],
+    [-7.6, -24.0, 3.2, 3.4, 0.12],
+    [7.8, -23.4, 3.6, 3.9, -0.15],
+    [20.5, -24.8, 3.5, 4.0, 0.18],
+    [26.2, -23.6, 3.8, 3.4, -0.1],
+    [31.8, -25.2, 3.4, 4.1, 0.09],
+  ];
+  townSpots.forEach(([vx, vz, vw, vh, ry]) => {
+    const vy = Math.max(0.2, getValleyTerrainHeight(vx, vz));
+    const houseG = new THREE.Group();
+    houseG.position.set(vx, vy, vz);
+    houseG.rotation.y = ry;
+    const body = new THREE.Mesh(new THREE.BoxGeometry(vw, vh, 2.6), valleyWallMat);
+    body.position.y = vh * 0.5;
+    houseG.add(body);
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(vw * 0.76, 1.15, 4), valleyRoofMat);
+    roof.position.y = vh + 0.56;
+    roof.rotation.y = Math.PI / 4;
+    houseG.add(roof);
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(vw + 0.25, 0.12, 2.75), valleyTrimMat);
+    beam.position.y = vh * 0.55;
+    houseG.add(beam);
+    group.add(houseG);
+  });
 
   const shikhara = createStoneShikharaMandir(maxAniso, 1.05, disposableTextures);
   shikhara.position.set(14.8, 1.3, -24.2);

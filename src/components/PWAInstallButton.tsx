@@ -22,9 +22,9 @@ export function ShareGameButton({ variant = 'header' }: PWAInstallButtonProps) {
   const [openMenu, setOpenMenu] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const shareTitle = 'नेवारी खाजा घर · Newari Khaja Ghar — aafnai khaja pasal chalaunus';
+  const shareTitle = 'काठमाडौँ सिटी · Kathmandu City 3D — Open-World Kathmandu Game';
   const shareText =
-    'Bara, Choila, Yomari pakaunus, paisa linus, galla ko hisab milaunus! Phone ra computer duitai ma free khelnus:';
+    'Aafnai 4-kotha ghar bata sidhai Kathmandu sahar ghumus, bike/car/plane/helicopter chalauus! Phone ra computer duitai ma free khelnus:';
   const shareUrl = getShareUrl();
   const combinedShareMessage = `${shareText}\n${shareUrl}`;
   const whatsappHref = `https://api.whatsapp.com/send?text=${encodeURIComponent(
@@ -87,7 +87,7 @@ export function ShareGameButton({ variant = 'header' }: PWAInstallButtonProps) {
                   id="share-dialog-title"
                   className="font-display text-lg font-bold text-amber-200"
                 >
-                  Share Khaja Ghar · सेयर गर्नुहोस्
+                  Share Kathmandu City · सेयर गर्नुहोस्
                 </h3>
                 <p className="text-xs text-stone-300 mt-0.5">
                   Send the game link &amp; preview picture on WhatsApp.
@@ -104,7 +104,7 @@ export function ShareGameButton({ variant = 'header' }: PWAInstallButtonProps) {
 
             <img
               src="/og-share-card.jpg"
-              alt="Newari Khaja Ghar share preview card"
+              alt="Kathmandu City share preview card"
               className="w-full h-auto rounded-lg border border-amber-900/50 mb-4"
             />
 
@@ -129,7 +129,7 @@ export function ShareGameButton({ variant = 'header' }: PWAInstallButtonProps) {
 
               <a
                 href="/og-share-card.jpg"
-                download="newari-khaja-ghar.jpg"
+                download="kathmandu-city.jpg"
                 className="w-full py-2 px-4 rounded-lg text-amber-300/90 hover:text-amber-200 hover:bg-[#2a1d17] text-xs font-medium transition-colors flex items-center justify-center gap-1.5"
               >
                 <Download className="w-3.5 h-3.5" />

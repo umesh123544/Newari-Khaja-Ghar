@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -16,9 +17,17 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const ALLOWED_VOICES = new Set(['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr']);
-const MAX_CACHE_ENTRIES = 180;
+const MAX_CACHE_ENTRIES = 420;
+const DISK_CACHE_DIR = path.resolve(__dirname, '.tts-cache');
 const ttsCache = new Map<string, string>();
+const ttsInFlight = new Map<string, Promise<string>>();
 const unaryTtsCooldownUntil = new Map<string, number>();
+
+try {
+  fs.mkdirSync(DISK_CACHE_DIR, { recursive: true });
+} catch {
+  // Ignore if filesystem is read-only
+}
 
 const geminiApiKey = process.env.GEMINI_API_KEY;
 const ai = geminiApiKey
@@ -44,12 +53,50 @@ const ttsAi = geminiApiKey
     })
   : null;
 
-function setCachedTts(key: string, audioBase64: string) {
+function getCacheFilePath(key: string): string {
+  const hash = crypto.createHash('sha256').update(key).digest('hex').slice(0, 32);
+  return path.join(DISK_CACHE_DIR, `${hash}.b64`);
+}
+
+function getCachedTts(key: string): string | undefined {
+  const mem = ttsCache.get(key);
+  if (mem) {
+    // Refresh LRU order
+    ttsCache.delete(key);
+    ttsCache.set(key, mem);
+    return mem;
+  }
+  try {
+    const filePath = getCacheFilePath(key);
+    if (fs.existsSync(filePath)) {
+      const data = fs.readFileSync(filePath, 'utf-8').trim();
+      if (data.length > 64) {
+        setMemoryCachedTts(key, data);
+        return data;
+      }
+    }
+  } catch {
+    // ignore disk read errors
+  }
+  return undefined;
+}
+
+function setMemoryCachedTts(key: string, audioBase64: string) {
   if (ttsCache.size >= MAX_CACHE_ENTRIES) {
     const oldestKey = ttsCache.keys().next().value;
     if (oldestKey) ttsCache.delete(oldestKey);
   }
   ttsCache.set(key, audioBase64);
+}
+
+function setCachedTts(key: string, audioBase64: string) {
+  setMemoryCachedTts(key, audioBase64);
+  try {
+    const filePath = getCacheFilePath(key);
+    fs.writeFile(filePath, audioBase64, 'utf-8', () => {});
+  } catch {
+    // ignore disk write errors
+  }
 }
 
 function pcm24kToWavBase64(pcmChunks: Buffer[]): string {
@@ -100,12 +147,8 @@ async function synthesizeWithGeminiLive(
       } catch {
         // ignore
       }
-      if (pcmChunks.length > 0) {
-        resolve(pcm24kToWavBase64(pcmChunks));
-      } else {
-        reject(new Error('Gemini Live voice timed out.'));
-      }
-    }, 9000);
+      reject(new Error('Gemini Live voice timed out.'));
+    }, 11000);
 
     const finishSuccess = () => {
       if (settled) return;
@@ -218,7 +261,11 @@ function extractGeminiError(err: unknown, fallback: string): { status: number; m
   return { status, message: fallback };
 }
 
-async function withTransientRetry<T>(fn: () => Promise<T>, retries = 2): Promise<T> {
+async function withTransientRetry<T>(
+  fn: () => Promise<T>,
+  retries = 2,
+  retryOn429 = false
+): Promise<T> {
   let lastErr: unknown;
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
@@ -226,12 +273,92 @@ async function withTransientRetry<T>(fn: () => Promise<T>, retries = 2): Promise
     } catch (err) {
       lastErr = err;
       const msg = err instanceof Error ? err.message : '';
-      const isTransient = msg.includes('503') || msg.includes('UNAVAILABLE');
-      if (!isTransient || attempt === retries) break;
-      await new Promise((r) => setTimeout(r, 450 * (attempt + 1)));
+      const is503 = msg.includes('503') || msg.includes('UNAVAILABLE');
+      const is429 = msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED');
+      if ((!is503 && !(retryOn429 && is429)) || attempt === retries) break;
+      const delayMs = is429 ? 950 * (attempt + 1) : 450 * (attempt + 1);
+      await new Promise((r) => setTimeout(r, delayMs));
     }
   }
   throw lastErr;
+}
+
+async function synthesizeTtsAudio(
+  rawText: string,
+  voiceName: string,
+  style: string,
+  cacheKey: string
+): Promise<string> {
+  const existing = ttsInFlight.get(cacheKey);
+  if (existing) return existing;
+
+  const task = (async () => {
+    let lastErr: unknown = null;
+    const now = Date.now();
+    for (const ttsModel of ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'] as const) {
+      if ((unaryTtsCooldownUntil.get(ttsModel) ?? 0) > now) {
+        continue;
+      }
+      try {
+        const response = await withTransientRetry(
+          () =>
+            ttsAi!.models.generateContent({
+              model: ttsModel,
+              contents: [
+                {
+                  role: 'user',
+                  parts: [
+                    {
+                      text: rawText,
+                      speechMetadata: {
+                        style,
+                      },
+                    },
+                  ],
+                },
+              ],
+              config: {
+                responseModalities: ['AUDIO'],
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: { voiceName },
+                  },
+                },
+              },
+            }),
+          1,
+          true
+        );
+
+        const base64Audio =
+          response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+
+        if (base64Audio) {
+          setCachedTts(cacheKey, base64Audio);
+          return base64Audio;
+        }
+      } catch (err) {
+        lastErr = err;
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
+          unaryTtsCooldownUntil.set(ttsModel, Date.now() + 20_000);
+        }
+      }
+    }
+
+    try {
+      const liveWavBase64 = await synthesizeWithGeminiLive(rawText, voiceName, style);
+      setCachedTts(cacheKey, liveWavBase64);
+      return liveWavBase64;
+    } catch (liveErr) {
+      throw liveErr ?? lastErr ?? new Error('Failed to generate AI voice audio.');
+    }
+  })().finally(() => {
+    ttsInFlight.delete(cacheKey);
+  });
+
+  ttsInFlight.set(cacheKey, task);
+  return task;
 }
 
 async function createServer() {
@@ -267,7 +394,7 @@ async function createServer() {
         : 'Clear, expressive native Kathmandu Nepali voice reading Devanagari text naturally with crisp pronunciation.';
 
     const cacheKey = `${voiceName}::${style}::${rawText}`;
-    const cached = ttsCache.get(cacheKey);
+    const cached = getCachedTts(cacheKey);
     if (cached) {
       res.json({ audioBase64: cached, mimeType: 'audio/wav', cached: true });
       return;
@@ -280,65 +407,12 @@ async function createServer() {
       return;
     }
 
-    let lastErr: unknown = null;
-    const now = Date.now();
-    for (const ttsModel of ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'] as const) {
-      if ((unaryTtsCooldownUntil.get(ttsModel) ?? 0) > now) {
-        continue;
-      }
-      try {
-        const response = await withTransientRetry(() =>
-          ttsAi.models.generateContent({
-            model: ttsModel,
-            contents: [
-              {
-                role: 'user',
-                parts: [
-                  {
-                    text: rawText,
-                    speechMetadata: {
-                      style,
-                    },
-                  },
-                ],
-              },
-            ],
-            config: {
-              responseModalities: ['AUDIO'],
-              speechConfig: {
-                voiceConfig: {
-                  prebuiltVoiceConfig: { voiceName },
-                },
-              },
-            },
-          })
-        );
-
-        const base64Audio =
-          response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-
-        if (base64Audio) {
-          setCachedTts(cacheKey, base64Audio);
-          res.json({ audioBase64: base64Audio, mimeType: 'audio/wav', cached: false });
-          return;
-        }
-      } catch (err) {
-        lastErr = err;
-        const msg = err instanceof Error ? err.message : '';
-        if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
-          unaryTtsCooldownUntil.set(ttsModel, Date.now() + 180_000);
-        }
-      }
-    }
-
     try {
-      const liveWavBase64 = await synthesizeWithGeminiLive(rawText, voiceName, style);
-      setCachedTts(cacheKey, liveWavBase64);
-      res.json({ audioBase64: liveWavBase64, mimeType: 'audio/wav', cached: false });
-      return;
-    } catch (liveErr) {
+      const base64Audio = await synthesizeTtsAudio(rawText, voiceName, style, cacheKey);
+      res.json({ audioBase64: base64Audio, mimeType: 'audio/wav', cached: false });
+    } catch (err) {
       const { status, message } = extractGeminiError(
-        liveErr ?? lastErr,
+        err,
         'Failed to generate AI voice audio.'
       );
       res.status(status).json({ error: message });

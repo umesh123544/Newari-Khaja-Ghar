@@ -155,6 +155,8 @@ class NepaliAudioEngine {
   private lastSirenAt = 0;
   private lastCrashSfxAt = 0;
   private lastIgniteSfxAt = 0;
+  private lastEngineAudioUpdateAt = 0;
+  private lastChopperAudioUpdateAt = 0;
 
   // Concurrent overhead Police Helicopter pursuit rotor wash loop
   private policeChopperActive = false;
@@ -163,13 +165,23 @@ class NepaliAudioEngine {
   private policeChopperFilter: BiquadFilterNode | null = null;
   private policeChopperGain: GainNode | null = null;
 
-  // Broadcast dynamics soft-limiter so boosted AI voice & game SFX never clip
+  // Dedicated SFX soft-limiter & separate clean AI broadcast voice limiter
   private masterCompressor: DynamicsCompressorNode | null = null;
+  private voiceCompressor: DynamicsCompressorNode | null = null;
 
   // Outdoor Himalayan valley & sky birds soundscape
   private wantSkyBirds = false;
   private skyBirdTimer: number | null = null;
   private skyBirdAltitude = 0;
+
+  // Spatial river stream ambience & swimming SFX
+  private riverActive = false;
+  private riverSource: AudioBufferSourceNode | null = null;
+  private riverBodyFilter: BiquadFilterNode | null = null;
+  private riverSparkleFilter: BiquadFilterNode | null = null;
+  private riverGain: GainNode | null = null;
+  private lastRiverAudioUpdateAt = 0;
+  private lastAutoDogBarkAt = 0;
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -203,6 +215,7 @@ class NepaliAudioEngine {
             }
             this.stopVehicleEngineImmediate();
             this.stopPoliceChopperAudioImmediate();
+            this.stopRiverAmbienceImmediate();
             this.stopSkyBirdsTimerOnly();
           } else {
             if (this.wantFolkMusic && !this.musicMuted) {
@@ -238,26 +251,42 @@ class NepaliAudioEngine {
     return this.titleAudio;
   }
 
+  private isAnyVoiceActive(): boolean {
+    return this.isVoicePlaying || this.voiceInFlightPriority || this.isQueuedVoiceActive;
+  }
+
   private applyTitleAudioVolume(speaking?: boolean) {
     if (!this.titleAudio) return;
-    const isSpeaking =
-      speaking ??
-      (this.isVoicePlaying || this.voiceInFlightPriority || this.isQueuedVoiceActive);
+    const isSpeaking = speaking ?? this.isAnyVoiceActive();
     this.titleAudio.volume = isSpeaking ? TITLE_MUSIC_DUCK_VOLUME : TITLE_MUSIC_VOLUME;
   }
 
   private getMasterOut(ctx: AudioContext): AudioNode {
     if (!this.masterCompressor || this.masterCompressor.context !== ctx) {
       const comp = ctx.createDynamicsCompressor();
-      comp.threshold.setValueAtTime(-8, ctx.currentTime);
-      comp.knee.setValueAtTime(10, ctx.currentTime);
-      comp.ratio.setValueAtTime(8, ctx.currentTime);
-      comp.attack.setValueAtTime(0.003, ctx.currentTime);
-      comp.release.setValueAtTime(0.14, ctx.currentTime);
+      comp.threshold.setValueAtTime(-12, ctx.currentTime);
+      comp.knee.setValueAtTime(12, ctx.currentTime);
+      comp.ratio.setValueAtTime(6, ctx.currentTime);
+      comp.attack.setValueAtTime(0.004, ctx.currentTime);
+      comp.release.setValueAtTime(0.16, ctx.currentTime);
       comp.connect(ctx.destination);
       this.masterCompressor = comp;
     }
     return this.masterCompressor;
+  }
+
+  private getVoiceOut(ctx: AudioContext): AudioNode {
+    if (!this.voiceCompressor || this.voiceCompressor.context !== ctx) {
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.setValueAtTime(-5, ctx.currentTime);
+      comp.knee.setValueAtTime(12, ctx.currentTime);
+      comp.ratio.setValueAtTime(3.2, ctx.currentTime);
+      comp.attack.setValueAtTime(0.004, ctx.currentTime);
+      comp.release.setValueAtTime(0.15, ctx.currentTime);
+      comp.connect(ctx.destination);
+      this.voiceCompressor = comp;
+    }
+    return this.voiceCompressor;
   }
 
   private ensureContext(): AudioContext | null {
@@ -340,6 +369,7 @@ class NepaliAudioEngine {
       this.setCookingSizzle(false);
       this.stopVehicleEngineImmediate();
       this.stopPoliceChopperAudioImmediate();
+      this.stopRiverAmbienceImmediate();
       this.stopSkyBirdsTimerOnly();
       const keepWantRain = this.wantRainAmbiance;
       this.stopRainNodesOnly();
@@ -436,7 +466,7 @@ class NepaliAudioEngine {
 
   private speakFallbackBrowserVoice(
     nepali: string,
-    roman: string,
+    _roman: string,
     speaker: string,
     onEnded?: () => void
   ) {
@@ -454,20 +484,19 @@ class NepaliAudioEngine {
       const voices = synth.getVoices();
       const nepaliVoice = voices.find((v) => v.lang.toLowerCase().startsWith('ne'));
       const hindiVoice = voices.find((v) => v.lang.toLowerCase().startsWith('hi'));
-      const indianEnVoice = voices.find((v) => v.lang.toLowerCase().includes('in'));
-      const pickedVoice = nepaliVoice ?? hindiVoice ?? indianEnVoice ?? null;
-      const textToSpeak = nepaliVoice || hindiVoice ? nepali : roman;
-      const utter = new SpeechSynthesisUtterance(textToSpeak);
-      if (pickedVoice) {
-        utter.voice = pickedVoice;
-        utter.lang = pickedVoice.lang;
-      } else {
-        utter.lang = 'ne-NP';
+      const pickedVoice = nepaliVoice ?? hindiVoice ?? null;
+      // Never speak Roman Nepali through a jarring robotic English voice if no Nepali/Hindi voice exists.
+      if (!pickedVoice) {
+        onEnded?.();
+        return;
       }
+      const utter = new SpeechSynthesisUtterance(nepali);
+      utter.voice = pickedVoice;
+      utter.lang = pickedVoice.lang;
       const s = speaker.toLowerCase();
-      utter.pitch = s.includes('srijana') || s.includes('maya') ? 1.15 : s.includes('baje') ? 0.88 : 1.0;
+      utter.pitch = s.includes('srijana') || s.includes('maya') ? 1.12 : s.includes('baje') ? 0.9 : 1.0;
       utter.rate = 0.96;
-      utter.volume = 1.0;
+      utter.volume = 0.95;
       this.isVoicePlaying = true;
       this.updateMusicDucking(true);
       const done = () => {
@@ -507,43 +536,54 @@ class NepaliAudioEngine {
     if (inflight) return inflight;
 
     const task = (async () => {
-      try {
-        const res = await fetch('/api/tts', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            text,
-            voiceName: profile.voiceName,
-            style: profile.style,
-          }),
-        });
-        const data = (await res.json().catch(() => ({}))) as {
-          audioBase64?: string;
-          error?: string;
-        };
-        if (!res.ok || !data.audioBase64) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const res = await fetch('/api/tts', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              text,
+              voiceName: profile.voiceName,
+              style: profile.style,
+            }),
+          });
+          const data = (await res.json().catch(() => ({}))) as {
+            audioBase64?: string;
+            error?: string;
+          };
+          if (res.ok && data.audioBase64) {
+            this.notifyVoiceError(null);
+            if (this.ttsCache.size >= 180) {
+              const oldest = this.ttsCache.keys().next().value;
+              if (oldest) {
+                this.ttsCache.delete(oldest);
+                this.decodedBufferCache.delete(oldest);
+              }
+            }
+            this.ttsCache.set(cacheKey, data.audioBase64);
+            return data.audioBase64;
+          }
+          if (attempt === 0 && (res.status === 429 || res.status === 503)) {
+            await new Promise((r) => setTimeout(r, 1100));
+            continue;
+          }
           this.notifyVoiceError(
             data.error ?? `AI Voice unavailable (${res.status}).`
           );
           return null;
-        }
-        this.notifyVoiceError(null);
-        if (this.ttsCache.size >= 80) {
-          const oldest = this.ttsCache.keys().next().value;
-          if (oldest) {
-            this.ttsCache.delete(oldest);
-            this.decodedBufferCache.delete(oldest);
+        } catch {
+          if (attempt === 0) {
+            await new Promise((r) => setTimeout(r, 700));
+            continue;
           }
+          this.notifyVoiceError('Could not connect to AI Voice server.');
+          return null;
         }
-        this.ttsCache.set(cacheKey, data.audioBase64);
-        return data.audioBase64;
-      } catch {
-        this.notifyVoiceError('Could not connect to AI Voice server.');
-        return null;
-      } finally {
-        this.ttsInFlight.delete(cacheKey);
       }
-    })();
+      return null;
+    })().finally(() => {
+      this.ttsInFlight.delete(cacheKey);
+    });
 
     this.ttsInFlight.set(cacheKey, task);
     return task;
@@ -584,11 +624,11 @@ class NepaliAudioEngine {
         }
 
         const gainNode = ctx.createGain();
-        gainNode.gain.setValueAtTime(2.35, ctx.currentTime);
+        gainNode.gain.setValueAtTime(1.36, ctx.currentTime);
         const src = ctx.createBufferSource();
         src.buffer = audioBuffer;
         src.connect(gainNode);
-        gainNode.connect(this.getMasterOut(ctx));
+        gainNode.connect(this.getVoiceOut(ctx));
 
         this.activeBufferSource = src;
         this.isVoicePlaying = true;
@@ -1335,8 +1375,51 @@ class NepaliAudioEngine {
 
   public stopRadio() {
     this.stopFolkMusic();
+    this.stopRiverAmbienceImmediate();
     this.speechSeq += 1;
     this.stopActiveVoice();
+  }
+
+  public playUiClick(variant: 'play' | 'setting' | 'default' = 'default') {
+    this.unlock();
+    if (this.sfxMuted) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const out = this.getMasterOut(ctx);
+
+    // Tactile crisp click transient
+    const clickOsc = ctx.createOscillator();
+    const clickGain = ctx.createGain();
+    clickOsc.type = 'triangle';
+    const startFreq = variant === 'play' ? 760 : variant === 'setting' ? 620 : 540;
+    const endFreq = variant === 'play' ? 1180 : variant === 'setting' ? 420 : 360;
+    clickOsc.frequency.setValueAtTime(startFreq, now);
+    clickOsc.frequency.exponentialRampToValueAtTime(endFreq, now + 0.055);
+    clickGain.gain.setValueAtTime(0.0001, now);
+    clickGain.gain.linearRampToValueAtTime(0.24, now + 0.006);
+    clickGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.085);
+    clickOsc.connect(clickGain);
+    clickGain.connect(out);
+    clickOsc.start(now);
+    clickOsc.stop(now + 0.095);
+
+    if (variant === 'play') {
+      // Warm celebratory confirmation sparkle for Play
+      const chime = ctx.createOscillator();
+      const chimeGain = ctx.createGain();
+      chime.type = 'sine';
+      chime.frequency.setValueAtTime(880, now + 0.03);
+      chime.frequency.exponentialRampToValueAtTime(1318.5, now + 0.14);
+      chimeGain.gain.setValueAtTime(0.0001, now + 0.03);
+      chimeGain.gain.linearRampToValueAtTime(0.18, now + 0.045);
+      chimeGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+      chime.connect(chimeGain);
+      chimeGain.connect(out);
+      chime.start(now + 0.03);
+      chime.stop(now + 0.24);
+    }
   }
 
   private getGlottalCurve(): Float32Array<ArrayBuffer> {
@@ -1350,19 +1433,25 @@ class NepaliAudioEngine {
     return curve;
   }
 
-  public playDogBark(fromUserAction = false) {
+  public playDogBark(fromUserAction = false, volumeScale = 1.0) {
     if (this.sfxMuted) return;
+    if (!fromUserAction) {
+      const nowMs = performance.now();
+      if (nowMs - this.lastAutoDogBarkAt < 520) return;
+      this.lastAutoDogBarkAt = nowMs;
+    }
     const ctx = fromUserAction ? this.ensureContext() : this.ctx;
     if (!ctx || ctx.state !== 'running') return;
 
     const now = ctx.currentTime;
-    const bursts = Math.random() > 0.62 ? [0, 0.2, 0.43] : [0, 0.2];
+    const bursts = Math.random() > 0.58 ? [0, 0.2, 0.42] : [0, 0.2];
     const driveCurve = this.getGlottalCurve();
-    const baseLevel = fromUserAction ? 0.26 : 0.16;
+    const clampedVol = Math.max(0.18, Math.min(1.25, volumeScale));
+    const baseLevel = (fromUserAction ? 0.38 : 0.31) * clampedVol;
 
     bursts.forEach((offset, idx) => {
       const start = now + offset;
-      const dur = idx === 1 ? 0.145 : 0.16;
+      const dur = idx === 1 ? 0.155 : 0.175;
       const pitchJitter = 1 + (Math.random() - 0.5) * 0.08 + (idx === 1 ? 0.07 : idx === 2 ? -0.04 : 0);
 
       // 1. Asymmetrical glottal vocal fold excitation + chest sub-harmonic + vocal fold rasp LFO
@@ -1374,15 +1463,15 @@ class NepaliAudioEngine {
       const shaper = ctx.createWaveShaper();
 
       glottisMain.type = 'sawtooth';
-      glottisMain.frequency.setValueAtTime(175 * pitchJitter, start);
-      glottisMain.frequency.exponentialRampToValueAtTime(345 * pitchJitter, start + 0.02);
-      glottisMain.frequency.exponentialRampToValueAtTime(195 * pitchJitter, start + 0.08);
-      glottisMain.frequency.exponentialRampToValueAtTime(118 * pitchJitter, start + dur);
+      glottisMain.frequency.setValueAtTime(165 * pitchJitter, start);
+      glottisMain.frequency.exponentialRampToValueAtTime(360 * pitchJitter, start + 0.022);
+      glottisMain.frequency.exponentialRampToValueAtTime(190 * pitchJitter, start + 0.085);
+      glottisMain.frequency.exponentialRampToValueAtTime(112 * pitchJitter, start + dur);
 
       glottisSub.type = 'triangle';
-      glottisSub.frequency.setValueAtTime(92 * pitchJitter, start);
-      glottisSub.frequency.exponentialRampToValueAtTime(172 * pitchJitter, start + 0.02);
-      glottisSub.frequency.exponentialRampToValueAtTime(64 * pitchJitter, start + dur);
+      glottisSub.frequency.setValueAtTime(95 * pitchJitter, start);
+      glottisSub.frequency.exponentialRampToValueAtTime(185 * pitchJitter, start + 0.022);
+      glottisSub.frequency.exponentialRampToValueAtTime(68 * pitchJitter, start + dur);
 
       raspLfo.type = 'sine';
       raspLfo.frequency.setValueAtTime(38 + Math.random() * 12, start);
@@ -1391,7 +1480,7 @@ class NepaliAudioEngine {
       raspGain.connect(glottisMain.frequency);
 
       const subGain = ctx.createGain();
-      subGain.gain.setValueAtTime(0.55, start);
+      subGain.gain.setValueAtTime(0.7, start);
 
       shaper.curve = driveCurve;
       shaper.oversample = '2x';
@@ -1401,35 +1490,49 @@ class NepaliAudioEngine {
       subGain.connect(glottisMix);
       glottisMix.connect(shaper);
 
+      // Warm chest "bow" thump reinforcement so barks sound full on laptop & mobile speakers
+      const chestOsc = ctx.createOscillator();
+      const chestGain = ctx.createGain();
+      chestOsc.type = 'sine';
+      chestOsc.frequency.setValueAtTime(220 * pitchJitter, start);
+      chestOsc.frequency.exponentialRampToValueAtTime(105 * pitchJitter, start + dur);
+      chestGain.gain.setValueAtTime(0.0001, start);
+      chestGain.gain.linearRampToValueAtTime(baseLevel * 0.58, start + 0.015);
+      chestGain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+      chestOsc.connect(chestGain);
+      chestGain.connect(this.getMasterOut(ctx));
+      chestOsc.start(start);
+      chestOsc.stop(start + dur + 0.015);
+
       // 2. Parallel Canine Vocal-Tract Formant Filters (Chest F1, Snapping Jaw/Mouth F2, Nasal Bite F3)
       const f1 = ctx.createBiquadFilter();
       f1.type = 'bandpass';
-      f1.frequency.setValueAtTime(420 * pitchJitter, start);
-      f1.frequency.exponentialRampToValueAtTime(310, start + dur);
-      f1.Q.setValueAtTime(2.6, start);
+      f1.frequency.setValueAtTime(450 * pitchJitter, start);
+      f1.frequency.exponentialRampToValueAtTime(295, start + dur);
+      f1.Q.setValueAtTime(1.85, start);
 
       const f2 = ctx.createBiquadFilter();
       f2.type = 'bandpass';
-      f2.frequency.setValueAtTime(1160 * pitchJitter, start);
-      f2.frequency.exponentialRampToValueAtTime(590, start + dur);
-      f2.Q.setValueAtTime(3.0, start);
+      f2.frequency.setValueAtTime(1120 * pitchJitter, start);
+      f2.frequency.exponentialRampToValueAtTime(560, start + dur);
+      f2.Q.setValueAtTime(2.1, start);
 
       const f3 = ctx.createBiquadFilter();
       f3.type = 'bandpass';
-      f3.frequency.setValueAtTime(2150, start);
-      f3.Q.setValueAtTime(2.2, start);
+      f3.frequency.setValueAtTime(2100, start);
+      f3.Q.setValueAtTime(1.8, start);
 
       const g1 = ctx.createGain();
-      g1.gain.setValueAtTime(0.75, start);
+      g1.gain.setValueAtTime(0.92, start);
       const g2 = ctx.createGain();
-      g2.gain.setValueAtTime(0.95, start);
+      g2.gain.setValueAtTime(1.05, start);
       const g3 = ctx.createGain();
-      g3.gain.setValueAtTime(0.28, start);
+      g3.gain.setValueAtTime(0.32, start);
 
       const envGain = ctx.createGain();
       envGain.gain.setValueAtTime(0.0001, start);
       envGain.gain.exponentialRampToValueAtTime(baseLevel, start + 0.016);
-      envGain.gain.setValueAtTime(baseLevel * 0.85, start + 0.045);
+      envGain.gain.setValueAtTime(baseLevel * 0.88, start + 0.05);
       envGain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
 
       shaper.connect(f1);
@@ -1441,7 +1544,7 @@ class NepaliAudioEngine {
       g1.connect(envGain);
       g2.connect(envGain);
       g3.connect(envGain);
-      envGain.connect(ctx.destination);
+      envGain.connect(this.getMasterOut(ctx));
 
       glottisMain.start(start);
       glottisSub.start(start);
@@ -1477,7 +1580,7 @@ class NepaliAudioEngine {
 
       breathSrc.connect(breathFilter);
       breathFilter.connect(breathGain);
-      breathGain.connect(ctx.destination);
+      breathGain.connect(this.getMasterOut(ctx));
       breathSrc.start(start);
       breathSrc.stop(start + dur + 0.02);
     });
@@ -1529,7 +1632,7 @@ class NepaliAudioEngine {
     harmGain.connect(mix);
     mix.connect(f1);
     f1.connect(env);
-    env.connect(ctx.destination);
+    env.connect(this.getMasterOut(ctx));
 
     osc.start(now);
     harm.start(now);
@@ -1884,12 +1987,24 @@ class NepaliAudioEngine {
       this.policeChopperNoise = noise;
       this.policeChopperFilter = filter;
       this.policeChopperGain = gain;
+      this.lastChopperAudioUpdateAt = 0;
     }
 
-    if (this.policeChopperFilter && this.policeChopperGain && this.policeChopperOsc) {
+    const nowMs = performance.now();
+    if (
+      this.policeChopperFilter &&
+      this.policeChopperGain &&
+      this.policeChopperOsc &&
+      nowMs - this.lastChopperAudioUpdateAt >= 55
+    ) {
+      this.lastChopperAudioUpdateAt = nowMs;
+      const duck = this.isAnyVoiceActive() ? 0.34 : 1.0;
+      this.policeChopperOsc.frequency.cancelScheduledValues(now);
       this.policeChopperOsc.frequency.setTargetAtTime(27 + prox * 5, now, 0.1);
+      this.policeChopperFilter.frequency.cancelScheduledValues(now);
       this.policeChopperFilter.frequency.setTargetAtTime(220 + prox * 280, now, 0.1);
-      this.policeChopperGain.gain.setTargetAtTime(0.032 + prox * 0.085, now, 0.12);
+      this.policeChopperGain.gain.cancelScheduledValues(now);
+      this.policeChopperGain.gain.setTargetAtTime((0.032 + prox * 0.085) * duck, now, 0.12);
     }
   }
 
@@ -1921,7 +2036,7 @@ class NepaliAudioEngine {
 
     src.connect(hp);
     hp.connect(g);
-    g.connect(ctx.destination);
+    g.connect(this.getMasterOut(ctx));
     src.start(now);
     src.stop(now + dur + 0.02);
   }
@@ -1943,9 +2058,12 @@ class NepaliAudioEngine {
     const ctx = this.ensureContext();
     if (!ctx || ctx.state !== 'running') return;
     const now = ctx.currentTime;
+    const nowMs = performance.now();
     const r = Math.max(0, Math.min(1, speedRatio));
+    let justCreated = false;
 
     if (this.engineKind !== kind) {
+      justCreated = true;
       this.stopVehicleEngineImmediate();
       this.engineKind = kind;
 
@@ -2110,6 +2228,16 @@ class NepaliAudioEngine {
       return;
     }
 
+    if (!justCreated && nowMs - this.lastEngineAudioUpdateAt < 45) {
+      if (isBraking && r > (kind === 'sajha_bus' ? 0.3 : 0.55) && kind !== 'plane' && kind !== 'helicopter') {
+        this.playAirBrakeHiss(ctx, kind === 'sajha_bus');
+      }
+      return;
+    }
+    this.lastEngineAudioUpdateAt = nowMs;
+
+    const voiceDuck = this.isAnyVoiceActive() ? 0.34 : 1.0;
+
     let f1 = 68;
     let f2 = 136;
     let lfoFreq = 14;
@@ -2150,10 +2278,13 @@ class NepaliAudioEngine {
       targetGain = 0.088 + r * 0.048 + airLoad * 0.024;
 
       if (this.engineTurbineGain) {
+        this.engineTurbineGain.gain.cancelScheduledValues(now);
         this.engineTurbineGain.gain.setTargetAtTime(0.08 + r * 0.09, now, 0.08);
       }
       if (this.engineNoiseFilter && this.engineNoiseGain) {
+        this.engineNoiseFilter.frequency.cancelScheduledValues(now);
         this.engineNoiseFilter.frequency.setTargetAtTime(320 + r * 480 + airLoad * 240, now, 0.08);
+        this.engineNoiseGain.gain.cancelScheduledValues(now);
         this.engineNoiseGain.gain.setTargetAtTime(0.68 + r * 0.55 + airLoad * 0.35, now, 0.08);
       }
     } else if (kind === 'plane') {
@@ -2165,10 +2296,13 @@ class NepaliAudioEngine {
       targetGain = 0.082 + r * 0.075 + airBoost * 0.03;
 
       if (this.engineTurbineGain) {
+        this.engineTurbineGain.gain.cancelScheduledValues(now);
         this.engineTurbineGain.gain.setTargetAtTime(0.06 + r * 0.09, now, 0.08);
       }
       if (this.engineNoiseFilter && this.engineNoiseGain) {
+        this.engineNoiseFilter.frequency.cancelScheduledValues(now);
         this.engineNoiseFilter.frequency.setTargetAtTime(420 + r * 1450 + airBoost * 550, now, 0.08);
+        this.engineNoiseGain.gain.cancelScheduledValues(now);
         this.engineNoiseGain.gain.setTargetAtTime(0.45 + r * 0.72 + airBoost * 0.3, now, 0.08);
       }
     } else {
@@ -2179,11 +2313,16 @@ class NepaliAudioEngine {
       targetGain = 0.056 + r * 0.058;
     }
 
-    this.engineOsc1.frequency.setTargetAtTime(f1, now, 0.055);
-    this.engineOsc2.frequency.setTargetAtTime(f2, now, 0.055);
+    this.engineOsc1.frequency.cancelScheduledValues(now);
+    this.engineOsc1.frequency.setTargetAtTime(f1, now, 0.06);
+    this.engineOsc2.frequency.cancelScheduledValues(now);
+    this.engineOsc2.frequency.setTargetAtTime(f2, now, 0.06);
+    this.engineLfo.frequency.cancelScheduledValues(now);
     this.engineLfo.frequency.setTargetAtTime(lfoFreq, now, 0.06);
-    this.engineFilter.frequency.setTargetAtTime(cutoff, now, 0.055);
-    this.engineMasterGain.gain.setTargetAtTime(targetGain, now, 0.065);
+    this.engineFilter.frequency.cancelScheduledValues(now);
+    this.engineFilter.frequency.setTargetAtTime(cutoff, now, 0.06);
+    this.engineMasterGain.gain.cancelScheduledValues(now);
+    this.engineMasterGain.gain.setTargetAtTime(targetGain * voiceDuck, now, 0.07);
 
     if (isBraking && r > (kind === 'sajha_bus' ? 0.3 : 0.55) && kind !== 'plane' && kind !== 'helicopter') {
       this.playAirBrakeHiss(ctx, kind === 'sajha_bus');
@@ -2633,6 +2772,214 @@ class NepaliAudioEngine {
       pg.connect(out);
       pSrc.start(start);
     });
+  }
+
+  public playWaterSplash(intensity = 1.0) {
+    const ctx = this.ensureContext();
+    if (!ctx || this.sfxMuted) return;
+    const now = ctx.currentTime;
+    const out = this.getMasterOut(ctx);
+    const power = Math.max(0.25, Math.min(1.4, intensity));
+    const dur = 0.36 + power * 0.16;
+
+    // Soft low water plop thump
+    const plop = ctx.createOscillator();
+    const plopG = ctx.createGain();
+    plop.type = 'sine';
+    plop.frequency.setValueAtTime(160 + power * 55, now);
+    plop.frequency.exponentialRampToValueAtTime(62, now + 0.14);
+    plopG.gain.setValueAtTime(0.0001, now);
+    plopG.gain.linearRampToValueAtTime(0.18 * power, now + 0.015);
+    plopG.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+    plop.connect(plopG);
+    plopG.connect(out);
+    plop.start(now);
+    plop.stop(now + 0.18);
+
+    // Bubbling splash burst
+    const len = Math.floor(ctx.sampleRate * dur);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    let smooth = 0;
+    for (let i = 0; i < len; i++) {
+      const white = Math.random() * 2 - 1;
+      smooth = smooth * 0.65 + white * 0.35;
+      const env = Math.sin(Math.min(1, i / (len * 0.12)) * (Math.PI / 2)) * Math.exp(-i / (len * 0.42));
+      d[i] = smooth * env * 1.8;
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buf;
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(950, now);
+    bp.frequency.exponentialRampToValueAtTime(420, now + dur);
+    bp.Q.setValueAtTime(0.95, now);
+
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.22 * power, now);
+    ng.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    noise.connect(bp);
+    bp.connect(ng);
+    ng.connect(out);
+    noise.start(now);
+  }
+
+  public playSwimStroke() {
+    const ctx = this.ensureContext();
+    if (!ctx || this.sfxMuted) return;
+    const now = ctx.currentTime;
+    const out = this.getMasterOut(ctx);
+    const dur = 0.22;
+    const len = Math.floor(ctx.sampleRate * dur);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    let smooth = 0;
+    for (let i = 0; i < len; i++) {
+      const white = Math.random() * 2 - 1;
+      smooth = smooth * 0.72 + white * 0.28;
+      const env = Math.sin((i / len) * Math.PI);
+      d[i] = smooth * env * 1.5;
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buf;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(640 + Math.random() * 140, now);
+    bp.Q.setValueAtTime(1.1, now);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.115, now + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    noise.connect(bp);
+    bp.connect(g);
+    g.connect(out);
+    noise.start(now);
+  }
+
+  private stopRiverAmbienceImmediate() {
+    this.riverActive = false;
+    if (this.riverSource) {
+      try {
+        this.riverSource.stop();
+        this.riverSource.disconnect();
+      } catch {
+        // ignore
+      }
+      this.riverSource = null;
+    }
+    if (this.riverBodyFilter) {
+      try {
+        this.riverBodyFilter.disconnect();
+      } catch {
+        // ignore
+      }
+      this.riverBodyFilter = null;
+    }
+    if (this.riverSparkleFilter) {
+      try {
+        this.riverSparkleFilter.disconnect();
+      } catch {
+        // ignore
+      }
+      this.riverSparkleFilter = null;
+    }
+    if (this.riverGain) {
+      try {
+        this.riverGain.disconnect();
+      } catch {
+        // ignore
+      }
+      this.riverGain = null;
+    }
+  }
+
+  public updateRiverAmbience(proximityRatio: number, isSwimming: boolean) {
+    if (typeof window === 'undefined') return;
+    if (typeof document !== 'undefined' && document.hidden) {
+      if (this.riverActive) this.stopRiverAmbienceImmediate();
+      return;
+    }
+    const nowMs = performance.now();
+    if (nowMs - this.lastRiverAudioUpdateAt < 85 && this.riverActive === (proximityRatio > 0.02)) {
+      return;
+    }
+    this.lastRiverAudioUpdateAt = nowMs;
+
+    const clamped = Math.max(0, Math.min(1, proximityRatio));
+    if (this.sfxMuted || clamped <= 0.015) {
+      if (this.riverGain && this.ctx) {
+        this.riverGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.14);
+      }
+      if (clamped <= 0.005 || this.sfxMuted) {
+        if (this.riverActive && (!this.ctx || this.sfxMuted)) {
+          this.stopRiverAmbienceImmediate();
+        }
+      }
+      return;
+    }
+
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running') return;
+
+    if (!this.riverActive || !this.riverGain) {
+      const len = Math.floor(ctx.sampleRate * 3.0);
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      let b0 = 0;
+      let b1 = 0;
+      for (let i = 0; i < len; i++) {
+        const white = Math.random() * 2 - 1;
+        b0 = 0.96 * b0 + white * 0.04;
+        b1 = 0.78 * b1 + white * 0.22;
+        const ripple = 0.78 + 0.22 * Math.sin((i / ctx.sampleRate) * Math.PI * 3.2);
+        data[i] = Math.max(-1, Math.min(1, (b0 * 1.45 + b1 * 0.52) * ripple));
+      }
+
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+
+      const bodyFilter = ctx.createBiquadFilter();
+      bodyFilter.type = 'lowpass';
+      bodyFilter.frequency.setValueAtTime(520, ctx.currentTime);
+
+      const sparkleFilter = ctx.createBiquadFilter();
+      sparkleFilter.type = 'bandpass';
+      sparkleFilter.frequency.setValueAtTime(1420, ctx.currentTime);
+      sparkleFilter.Q.setValueAtTime(0.7, ctx.currentTime);
+
+      const sparkleGain = ctx.createGain();
+      sparkleGain.gain.setValueAtTime(0.42, ctx.currentTime);
+
+      const master = ctx.createGain();
+      master.gain.setValueAtTime(0.0001, ctx.currentTime);
+
+      src.connect(bodyFilter);
+      src.connect(sparkleFilter);
+      sparkleFilter.connect(sparkleGain);
+      bodyFilter.connect(master);
+      sparkleGain.connect(master);
+      master.connect(this.getMasterOut(ctx));
+      src.start();
+
+      this.riverSource = src;
+      this.riverBodyFilter = bodyFilter;
+      this.riverSparkleFilter = sparkleFilter;
+      this.riverGain = master;
+      this.riverActive = true;
+    }
+
+    const now = ctx.currentTime;
+    const voiceDuck = this.isAnyVoiceActive() ? 0.55 : 1.0;
+    const targetGain = (0.015 + Math.pow(clamped, 1.35) * (isSwimming ? 0.145 : 0.105)) * voiceDuck;
+    const bodyCutoff = isSwimming ? 640 : 480 + clamped * 160;
+    const sparkleCenter = isSwimming ? 1150 : 1480 + clamped * 260;
+
+    this.riverBodyFilter?.frequency.setTargetAtTime(bodyCutoff, now, 0.14);
+    this.riverSparkleFilter?.frequency.setTargetAtTime(sparkleCenter, now, 0.14);
+    this.riverGain.gain.setTargetAtTime(targetGain, now, 0.14);
   }
 }
 

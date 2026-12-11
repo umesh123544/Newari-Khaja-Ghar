@@ -23,6 +23,7 @@ const VEHICLE_COLOR: Record<VehicleKind, string> = {
   scooter: '#f59e0b',
   safa_tempo: '#2dd4bf',
   car: '#f43f5e',
+  police_car: '#2563eb',
   sajha_bus: '#22c55e',
   plane: '#e0f2fe',
   helicopter: '#fb923c',
@@ -56,7 +57,7 @@ const BAGMATI_RIVER_PATH = buildBagmatiSvgPath();
 const GODAWARI_STREAM_PATH = buildGodawariStreamSvgPath();
 
 function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean) {
-  const { heroX, heroZ, heroRotY, vehicles, npcs } = hud.radar;
+  const { heroX, heroZ, heroRotY, vehicles, npcs, policeChopper } = hud.radar;
   const heroDeg = 180 - (heroRotY * 180) / Math.PI;
   const worldW = STREET_WORLD_BOUNDS.maxX - STREET_WORLD_BOUNDS.minX;
   const worldH = STREET_WORLD_BOUNDS.maxZ - STREET_WORLD_BOUNDS.minZ;
@@ -202,10 +203,12 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
         );
       })}
 
-      {/* Khaja Ghar & Flanking Heritage Shops */}
-      <rect x={-2.8} y={0.35} width={5.6} height={2.35} rx={0.3} fill="#d97706" stroke="#fef08a" strokeWidth={0.32} />
-      <rect x={-15.0} y={0.4} width={9.4} height={2.8} rx={0.2} fill="#7c2d12" stroke="#b45309" strokeWidth={0.22} />
-      <rect x={5.6} y={0.4} width={9.4} height={2.8} rx={0.2} fill="#7c2d12" stroke="#b45309" strokeWidth={0.22} />
+      {/* Hero Home (4-Room House) & Flanking Heritage Shops */}
+      <rect x={-4.0} y={0.65} width={8.0} height={8.0} rx={0.35} fill="#d97706" stroke="#fef08a" strokeWidth={0.35} />
+      <line x1={0} y1={0.65} x2={0} y2={8.65} stroke="#78350f" strokeWidth={0.22} />
+      <line x1={-4.0} y1={4.65} x2={4.0} y2={4.65} stroke="#78350f" strokeWidth={0.22} />
+      <rect x={-15.0} y={0.65} width={9.3} height={2.35} rx={0.2} fill="#7c2d12" stroke="#b45309" strokeWidth={0.22} />
+      <rect x={5.7} y={0.65} width={9.3} height={2.35} rx={0.2} fill="#7c2d12" stroke="#b45309" strokeWidth={0.22} />
 
       {/* North Opposite Shops */}
       {[-8.9, -3.9, 4.1, 9.1].map((bx) => (
@@ -393,6 +396,21 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
               stroke={v.isPlayer ? '#ffffff' : '#090d16'}
               strokeWidth={0.4}
             />
+          ) : v.kind === 'police_car' ? (
+            <g transform={`translate(${v.x} ${v.z})`}>
+              <rect
+                x={-1.22}
+                y={-0.68}
+                width={2.44}
+                height={1.36}
+                rx={0.42}
+                fill="#1d4ed8"
+                stroke={v.isPlayer ? '#ffffff' : '#f8fafc'}
+                strokeWidth={0.34}
+              />
+              <rect x={-0.38} y={-0.55} width={0.36} height={1.1} rx={0.12} fill="#ef4444" />
+              <rect x={0.02} y={-0.55} width={0.36} height={1.1} rx={0.12} fill="#38bdf8" />
+            </g>
           ) : v.kind === 'car' ? (
             <rect
               x={v.x - 1.15}
@@ -416,6 +434,23 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
           )}
         </g>
       ))}
+
+      {/* Active Police Helicopter Air Support Marker */}
+      {policeChopper && (
+        <g transform={`translate(${policeChopper.x} ${policeChopper.z})`}>
+          <circle
+            r={3.2}
+            fill="#ef4444"
+            fillOpacity={0.18}
+            stroke="#38bdf8"
+            strokeWidth={0.42}
+            strokeDasharray="1.1 0.8"
+          />
+          <line x1={-2.2} y1={-2.2} x2={2.2} y2={2.2} stroke="#f8fafc" strokeWidth={0.46} />
+          <line x1={-2.2} y1={2.2} x2={2.2} y2={-2.2} stroke="#f8fafc" strokeWidth={0.46} />
+          <circle r={0.95} fill="#1d4ed8" stroke="#ef4444" strokeWidth={0.38} />
+        </g>
+      )}
 
       {/* Hero Position & Heading Chevron */}
       <g transform={`translate(${heroX} ${heroZ}) rotate(${heroDeg})`}>
@@ -552,8 +587,12 @@ export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
                   Sajha Bus
                 </span>
                 <span className="flex items-center gap-1">
+                  <span className="inline-block w-3 h-2 rounded-sm bg-blue-600 border border-red-400" />
+                  Police Car
+                </span>
+                <span className="flex items-center gap-1">
                   <span className="inline-block w-2.5 h-2.5 rounded-full bg-blue-600 border border-red-500" />
-                  Nepal Police
+                  Nepal Police / Heli
                 </span>
                 <span className="flex items-center gap-1">
                   <span className="inline-block w-2 h-2 rounded-full bg-rose-400" />
@@ -561,7 +600,7 @@ export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
                 </span>
               </div>
               <span className="text-cyan-300/90 text-[10px]">
-                🏪 Khaja Ghar · 🛫 Tribhuvan Airport · 🚁 Helipad · 🌉 Bridges · ⛰️ Hills · 🌲 Jungle
+                🏠 My Home (4 Rooms) · 🚓 Police Office · 🛫 Airport · 🚁 Helipad · 🌉 Bridges · ⛰️ Hills
               </span>
             </div>
           </div>

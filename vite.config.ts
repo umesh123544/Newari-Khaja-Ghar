@@ -21,10 +21,10 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'Newari Khaja Ghar · नेवारी खाजा घर',
-          short_name: 'Khaja Ghar',
+          name: 'Kathmandu City · काठमाडौँ सिटी',
+          short_name: 'Kathmandu City',
           description:
-            'Run your own 3D Newari Khaja Ghar in Nepal. Cook Bara, Choila, and Yomari, serve customers, upgrade your shop, and hear Nepali voice & folk sounds.',
+            'Explore 3D Kathmandu City from your own 4-room house (Hall, Kitchen, Bedroom, Bathroom). Drive vehicles, fly planes & helicopters, and roam Nepal.',
           theme_color: '#16100d',
           background_color: '#140e0b',
           display: 'fullscreen',

@@ -20,7 +20,7 @@ export type TouchControlSlotId =
   | 'joystick'
   | 'primaryAction'
   | 'vehicleAction'
-  | 'shopAction'
+  | 'homeAction'
   | 'brakeAction';
 
 export interface TouchControlPos {
@@ -40,18 +40,16 @@ export interface TouchControlSettings {
 }
 
 export interface GameSettings {
-  shopName: string;
-  ownerName: string;
+  playerName: string;
   titleMusicEnabled: boolean;
   sfxEnabled: boolean;
   voiceEnabled: boolean;
-  showGuideArrow: boolean;
-  autoLightStove: boolean;
   graphics: GraphicsSettings;
   touchControls: TouchControlSettings;
 }
 
-const SETTINGS_KEY = 'newari_khaja_ghar_settings_v1';
+const SETTINGS_KEY = 'kathmandu_city_settings_v1';
+const LEGACY_SETTINGS_KEY = 'newari_khaja_ghar_settings_v1';
 
 export const GRAPHICS_PRESET_VALUES: Record<
   Exclude<GraphicsPreset, 'auto'>,
@@ -138,7 +136,7 @@ export function getDefaultTouchPositions(
       joystick: { xPct: 86, yPct: 14 },
       primaryAction: { xPct: 12, yPct: 24 },
       vehicleAction: { xPct: 28, yPct: 24 },
-      shopAction: { xPct: 14, yPct: 10 },
+      homeAction: { xPct: 14, yPct: 10 },
       brakeAction: { xPct: 14, yPct: 9 },
     };
   }
@@ -146,7 +144,7 @@ export function getDefaultTouchPositions(
     joystick: { xPct: 13, yPct: 14 },
     primaryAction: { xPct: 72, yPct: 24 },
     vehicleAction: { xPct: 88, yPct: 24 },
-    shopAction: { xPct: 86, yPct: 10 },
+    homeAction: { xPct: 86, yPct: 10 },
     brakeAction: { xPct: 86, yPct: 9 },
   };
 }
@@ -168,13 +166,10 @@ export const DEFAULT_TOUCH_CONTROLS: TouchControlSettings = {
 };
 
 export const DEFAULT_GAME_SETTINGS: GameSettings = {
-  shopName: 'Newari Khaja Ghar',
-  ownerName: 'साहुजी',
+  playerName: 'आरव · Hero',
   titleMusicEnabled: true,
   sfxEnabled: true,
   voiceEnabled: true,
-  showGuideArrow: true,
-  autoLightStove: true,
   graphics: { ...DEFAULT_GRAPHICS_SETTINGS },
   touchControls: {
     ...DEFAULT_TOUCH_CONTROLS,
@@ -196,7 +191,7 @@ function parsePositions(
     'joystick',
     'primaryAction',
     'vehicleAction',
-    'shopAction',
+    'homeAction',
     'brakeAction',
   ];
   const record = raw as Record<string, unknown>;
@@ -220,9 +215,12 @@ function parsePositions(
 
 export function loadGameSettings(): GameSettings {
   try {
-    const raw = localStorage.getItem(SETTINGS_KEY);
+    const raw =
+      localStorage.getItem(SETTINGS_KEY) ?? localStorage.getItem(LEGACY_SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_GAME_SETTINGS };
-    const parsed = JSON.parse(raw) as Partial<GameSettings>;
+    const parsed = JSON.parse(raw) as Partial<GameSettings> & {
+      ownerName?: string;
+    };
     const rawG = (parsed.graphics ?? {}) as Partial<GraphicsSettings>;
     const rawT = (parsed.touchControls ?? {}) as Partial<TouchControlSettings>;
 
@@ -270,15 +268,13 @@ export function loadGameSettings(): GameSettings {
         ? rawT.drivingMode
         : DEFAULT_TOUCH_CONTROLS.drivingMode;
 
+    const fallbackName =
+      typeof parsed.playerName === 'string' && parsed.playerName.trim().length > 0
+        ? parsed.playerName.slice(0, 28)
+        : DEFAULT_GAME_SETTINGS.playerName;
+
     return {
-      shopName:
-        typeof parsed.shopName === 'string' && parsed.shopName.trim().length > 0
-          ? parsed.shopName.slice(0, 32)
-          : DEFAULT_GAME_SETTINGS.shopName,
-      ownerName:
-        typeof parsed.ownerName === 'string' && parsed.ownerName.trim().length > 0
-          ? parsed.ownerName.slice(0, 24)
-          : DEFAULT_GAME_SETTINGS.ownerName,
+      playerName: fallbackName,
       titleMusicEnabled:
         typeof parsed.titleMusicEnabled === 'boolean'
           ? parsed.titleMusicEnabled
@@ -291,14 +287,6 @@ export function loadGameSettings(): GameSettings {
         typeof parsed.voiceEnabled === 'boolean'
           ? parsed.voiceEnabled
           : DEFAULT_GAME_SETTINGS.voiceEnabled,
-      showGuideArrow:
-        typeof parsed.showGuideArrow === 'boolean'
-          ? parsed.showGuideArrow
-          : DEFAULT_GAME_SETTINGS.showGuideArrow,
-      autoLightStove:
-        typeof parsed.autoLightStove === 'boolean'
-          ? parsed.autoLightStove
-          : DEFAULT_GAME_SETTINGS.autoLightStove,
       graphics: {
         preset,
         resolutionScale: clampNum(

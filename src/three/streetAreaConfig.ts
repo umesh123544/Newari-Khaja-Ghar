@@ -171,7 +171,7 @@ export const AREA_ROADS: AreaRoadSegment[] = [
   // East-West City Avenues (extended into outer Jungle / Hill approaches & Tribhuvan Airport)
   {
     id: 'khaja_marg',
-    name: 'Newari Khaja Marg',
+    name: 'Kathmandu Durbar Marg',
     axis: 'x',
     centerCoord: -5.1,
     start: -81.2,
@@ -556,7 +556,7 @@ export const AREA_BUILDINGS: AreaBuildingSpec[] = [
 ];
 
 export const AREA_LANDMARKS: AreaLandmark[] = [
-  { id: 'shop', label: 'Khaja Ghar', icon: '🏪', x: 0, z: 0.9, color: '#f59e0b' },
+  { id: 'home', label: 'My Home', icon: '🏠', x: 0, z: 4.5, color: '#f59e0b' },
   { id: 'west_pul', label: 'Swayambhu Pul', icon: '🌉', x: -46.0, z: -17.6, color: '#38bdf8' },
   { id: 'east_pul', label: 'Boudha Pul', icon: '🌉', x: 46.0, z: -18.4, color: '#38bdf8' },
   { id: 'dandakanda', label: 'Dandakanda View', icon: '⛰️', x: 0, z: -44.0, color: '#a855f7' },
@@ -751,6 +751,12 @@ export function isPointOnAsphaltRoad(x: number, z: number): boolean {
 }
 
 export function getStreetNameAt(x: number, z: number): string {
+  if (x >= -4.0 && x <= 4.0 && z >= 0.65 && z <= 8.65) {
+    if (z < 4.65) {
+      return x < 0 ? '🏠 Hall · बैठक कोठा' : '🍳 Kitchen · भान्सा';
+    }
+    return x < 0 ? '🛏️ Bedroom · सुत्ने कोठा' : '🚿 Bathroom · बाथरुम';
+  }
   const bridge = isPointInsideBridge(x, z);
   if (bridge) return bridge.name;
   for (const r of AREA_ROADS) {
@@ -771,6 +777,6 @@ export function getStreetNameAt(x: number, z: number): string {
   if (x < -55) return 'Nagarjun Jungle';
   if (x > 55) return 'Gokarna Forest';
   if (z > 45) return 'Phulchoki Forest';
-  if (Math.abs(x) < 4.5 && z > -2 && z < 3.5) return 'Newari Khaja Ghar';
-  return 'Kathmandu Tole';
+  if (Math.abs(x) < 4.8 && z >= -1.6 && z < 0.85) return '🏠 Hero Home Porch';
+  return 'Kathmandu City';
 }

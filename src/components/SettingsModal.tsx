@@ -181,8 +181,8 @@ const SLOT_META: {
     colorClass: 'bg-blue-600/85 border-cyan-200 text-white',
   },
   {
-    id: 'shopAction',
-    label: '🏪 Pasal',
+    id: 'homeAction',
+    label: '🛏️ Rest / 🍳',
     colorClass: 'bg-amber-600/90 border-amber-200 text-white',
   },
   {
@@ -678,72 +678,40 @@ export function SettingsModal({
 
           {activeTab === 'general' && (
             <>
-              {/* Shop Name & Owner Name */}
-              <div className="grid grid-cols-1 @sm:grid-cols-2 gap-2.5">
-                <label className="flex flex-col gap-1 p-2.5 rounded-xl bg-[#fffdf8] border border-[#dfc8a2] shadow-xs">
-                  <span className="text-[11px] font-bold text-[#5c3a21]">
-                    पसलको नाम · Shop Name
-                  </span>
-                  <input
-                    type="text"
-                    maxLength={32}
-                    value={settings.shopName}
-                    onChange={(e) => update('shopName', e.target.value)}
-                    placeholder={DEFAULT_GAME_SETTINGS.shopName}
-                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#fbf6ee] border border-[#d5ba91] focus:border-amber-600 focus:outline-none text-xs sm:text-sm font-bold text-[#2b1810] select-text touch-auto"
-                  />
-                </label>
-
-                <label className="flex flex-col gap-1 p-2.5 rounded-xl bg-[#fffdf8] border border-[#dfc8a2] shadow-xs">
-                  <span className="text-[11px] font-bold text-[#5c3a21]">
-                    साहुजीको नाम · Sahuji Name
-                  </span>
-                  <input
-                    type="text"
-                    maxLength={24}
-                    value={settings.ownerName}
-                    onChange={(e) => update('ownerName', e.target.value)}
-                    placeholder={DEFAULT_GAME_SETTINGS.ownerName}
-                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#fbf6ee] border border-[#d5ba91] focus:border-amber-600 focus:outline-none text-xs sm:text-sm font-bold text-[#2b1810] select-text touch-auto"
-                  />
-                </label>
-              </div>
+              {/* Hero / Player Name */}
+              <label className="flex flex-col gap-1 p-2.5 rounded-xl bg-[#fffdf8] border border-[#dfc8a2] shadow-xs">
+                <span className="text-[11px] font-bold text-[#5c3a21]">
+                  मुख्य पात्रको नाम · Hero Name
+                </span>
+                <input
+                  type="text"
+                  maxLength={28}
+                  value={settings.playerName}
+                  onChange={(e) => update('playerName', e.target.value)}
+                  placeholder={DEFAULT_GAME_SETTINGS.playerName}
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-[#fbf6ee] border border-[#d5ba91] focus:border-amber-600 focus:outline-none text-xs sm:text-sm font-bold text-[#2b1810] select-text touch-auto"
+                />
+              </label>
 
               {/* Audio & Music Toggles */}
               <div className="flex flex-col gap-2">
                 <SettingToggleRow
-                  label="नेवारी सङ्गीत (शीर्षक) · Title Newari Music"
+                  label="नेवारी सङ्गीत (शीर्षक) · Title Folk Music"
                   sublabel="शीर्षक पेजमा मात्र नेवारी बाजा र मुरली बज्ने"
                   checked={settings.titleMusicEnabled}
                   onToggle={() => update('titleMusicEnabled', !settings.titleMusicEnabled)}
                 />
                 <SettingToggleRow
-                  label="साउन्ड इफेक्ट · Cooking & Cash SFX"
-                  sublabel="तावा झिरझिर, भाँडा र गल्लाको आवाज"
+                  label="साउन्ड इफेक्ट · City & Vehicle SFX"
+                  sublabel="गाडी, प्लेन, हेलिकप्टर, कुकुर र शहरको आवाज"
                   checked={settings.sfxEnabled}
                   onToggle={() => update('sfxEnabled', !settings.sfxEnabled)}
                 />
                 <SettingToggleRow
                   label="नेपाली आवाज · AI Nepali Voice"
-                  sublabel="ग्राहकको अर्डर र काजी दाइको आवाज"
+                  sublabel="प्रहरी, गाडी चालक र स्थानीय मानिसको आवाज"
                   checked={settings.voiceEnabled}
                   onToggle={() => update('voiceEnabled', !settings.voiceEnabled)}
-                />
-              </div>
-
-              {/* Gameplay Preferences */}
-              <div className="flex flex-col gap-2">
-                <SettingToggleRow
-                  label="गाइड एरो · Helper Guide Arrow"
-                  sublabel="परिकार बनाउन अर्को चरण देखाउने एरो"
-                  checked={settings.showGuideArrow}
-                  onToggle={() => update('showGuideArrow', !settings.showGuideArrow)}
-                />
-                <SettingToggleRow
-                  label="अटो चुलो · Auto-Light Stove"
-                  sublabel="तातो खाजा छान्दा चुलो आफैँ बल्ने"
-                  checked={settings.autoLightStove}
-                  onToggle={() => update('autoLightStove', !settings.autoLightStove)}
                 />
               </div>
 

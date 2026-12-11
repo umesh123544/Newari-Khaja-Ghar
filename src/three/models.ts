@@ -1,6 +1,5 @@
 import * as THREE from 'three';
-import type { CustomerArchetypeId, DishId, IngredientId } from '../game/data';
-import type { RupeeDenomination } from '../components/NepaliNote';
+import type { CustomerArchetypeId, DishId, IngredientId, RupeeDenomination } from '../game/data';
 import {
   makeBanknoteTexture,
   makeBotanicalLeafSprigTexture,
@@ -6202,7 +6201,7 @@ export function createVehicleMesh(
     npcRiderGroup.add(pDriverTorso);
     const pDriverHead = makeRealisticHead('#d29368', {
       mustache: true,
-      mood: 'angry',
+      mood: 'calm',
       hairHex: 0x18181b,
       scale: 0.82,
     });
@@ -6377,11 +6376,34 @@ export function createVehicleMesh(
     bellyBeacon.position.set(-0.22, 0.36, 0);
     g.add(bellyBeacon);
 
-    // Sculpted Nose Radome Cone + Weather Radar Seam + Twin L-Pitot Probes
+    // Belly VHF/UHF Blade Antennas, Transponder Fin & Pressurization Outflow Valve
+    [-0.58, 0.42].forEach((ax, idx) => {
+      const bellyAnt = new THREE.Mesh(
+        new THREE.BoxGeometry(0.11, idx === 0 ? 0.12 : 0.08, 0.014),
+        bezelSilverMat
+      );
+      bellyAnt.position.set(ax, 0.37, idx === 0 ? 0.06 : -0.06);
+      bellyAnt.rotation.z = -0.34;
+      g.add(bellyAnt);
+    });
+    const fuselageBellyStrake = new THREE.Mesh(
+      new THREE.BoxGeometry(1.15, 0.032, 0.06),
+      crimsonLiveryMat
+    );
+    fuselageBellyStrake.position.set(-1.38, 0.57, 0);
+    fuselageBellyStrake.rotation.z = -0.26;
+    g.add(fuselageBellyStrake);
+
+    // Sculpted Nose Radome Cone + Weather Radar Seam + Twin L-Pitot & AoA Probes
     const radome = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.46, 18), darkSteelMat);
     radome.rotation.z = -Math.PI / 2;
     radome.position.set(2.26, 0.77, 0);
     g.add(radome);
+
+    const radomeRing = new THREE.Mesh(new THREE.TorusGeometry(0.215, 0.014, 8, 18), bezelSilverMat);
+    radomeRing.rotation.y = Math.PI / 2;
+    radomeRing.position.set(2.04, 0.77, 0);
+    g.add(radomeRing);
 
     const noseTip = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.035, 0.14, 10), bezelSilverMat);
     noseTip.rotation.z = Math.PI / 2;
@@ -6398,7 +6420,7 @@ export function createVehicleMesh(
       g.add(pitotTube);
     });
 
-    // Dual Taxi/Landing Lights + Roof VHF/Satcom Antennas & Dorsal Strobe
+    // Dual Taxi/Landing Lights + Roof VHF/Satcom Antennas, ADF Rail & Dorsal Strobe
     [-0.095, 0.095].forEach((lz) => {
       const lightBezel = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.03, 12), bezelSilverMat);
       lightBezel.rotation.z = Math.PI / 2;
@@ -6417,10 +6439,27 @@ export function createVehicleMesh(
     satcomDome.position.set(0.32, 1.54, 0);
     g.add(satcomDome);
 
+    const gpsTeardrop = new THREE.Mesh(
+      new THREE.SphereGeometry(0.055, 10, 8, 0, Math.PI * 2, 0, Math.PI / 2),
+      navyAccentMat
+    );
+    gpsTeardrop.scale.set(1.6, 0.7, 0.8);
+    gpsTeardrop.position.set(0.84, 1.54, 0);
+    g.add(gpsTeardrop);
+
     const vhfBlade = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, 0.016), fusePaintMat);
     vhfBlade.position.set(-0.68, 1.58, 0);
     vhfBlade.rotation.z = 0.35;
     g.add(vhfBlade);
+
+    // Dorsal wire sense antenna running from crown to tail fin
+    addLimbSegment(
+      g,
+      new THREE.Vector3(-0.68, 1.63, 0),
+      new THREE.Vector3(-1.78, 1.94, 0),
+      0.005,
+      darkSteelMat
+    );
 
     const dorsalBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.052, 10, 8), navRedMat);
     dorsalBeacon.position.set(-0.35, 1.58, 0);
@@ -6518,13 +6557,17 @@ export function createVehicleMesh(
       g.add(cWin);
     });
 
-    // Multi-screen Glass Cockpit Panel, Glare Shield & Throttle Quadrant
+    // Multi-screen Glass Cockpit Panel, Overhead Switch Console, Glare Shield & Throttle Quadrant
     const avionicsPanel = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.2, 0.88), darkSteelMat);
     avionicsPanel.position.set(1.33, 0.9, 0);
     g.add(avionicsPanel);
     const glareShield = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.025, 0.9), cockpitSeatMat);
     glareShield.position.set(1.31, 1.01, 0);
     g.add(glareShield);
+    const overheadSwitchPanel = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.04, 0.42), darkSteelMat);
+    overheadSwitchPanel.position.set(1.06, 1.44, 0);
+    overheadSwitchPanel.rotation.z = -0.18;
+    g.add(overheadSwitchPanel);
     [-0.22, 0, 0.22].forEach((sx, sIdx) => {
       const mfd = new THREE.Mesh(
         new THREE.PlaneGeometry(sIdx === 1 ? 0.16 : 0.2, 0.11),
@@ -6543,6 +6586,13 @@ export function createVehicleMesh(
       lever.position.set(1.06, 0.82, 0.18 + lz);
       lever.rotation.z = -0.24;
       g.add(lever);
+    });
+    // Twin Rudder Pedals
+    [-0.1, 0.1].forEach((pz) => {
+      const pedal = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.09, 0.07), bezelSilverMat);
+      pedal.position.set(1.26, 0.63, pz);
+      pedal.rotation.z = -0.32;
+      g.add(pedal);
     });
 
     const pilotYoke = new THREE.Mesh(new THREE.TorusGeometry(0.084, 0.015, 6, 14), darkSteelMat);
@@ -6616,12 +6666,30 @@ export function createVehicleMesh(
         wingGroup.add(flapCanoe);
       });
 
-      // Swept Blended Winglet + Navigation Light + Static Strobe
+      // Wing-Surface Vortex Generators, Fuel Filler Cap & Static-Discharge Wicks
+      [0.36, 0.66, 1.38, 1.62].forEach((vx) => {
+        const vGen = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.022, 0.014), bezelSilverMat);
+        vGen.position.set(0.16, 0.075, side * vx);
+        vGen.rotation.y = side * 0.28;
+        wingGroup.add(vGen);
+      });
+      const fuelCap = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.014, 10), crimsonLiveryMat);
+      fuelCap.position.set(0.04, 0.072, side * 1.48);
+      wingGroup.add(fuelCap);
+
+      // Swept Blended Winglet + Navigation Light + Static Strobe + Static Wicks
       const winglet = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.3, 0.046), crimsonLiveryMat);
       winglet.position.set(-0.08, 0.14, side * 1.94);
       winglet.rotation.x = side * -0.26;
       winglet.rotation.z = 0.22;
       wingGroup.add(winglet);
+
+      [-0.36, -0.18].forEach((sx) => {
+        const wick = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.14, 5), darkSteelMat);
+        wick.rotation.z = Math.PI / 2;
+        wick.position.set(sx - 0.15, 0.02, side * 1.92);
+        wingGroup.add(wick);
+      });
 
       const navLight = new THREE.Mesh(
         new THREE.SphereGeometry(0.048, 8, 8),
@@ -6643,7 +6711,7 @@ export function createVehicleMesh(
         bezelSilverMat
       );
 
-      // 5. Twin Sculpted Turboprop Nacelles, Oil-Cooler Scoops, Titanium Exhaust & 3-Blade Propellers
+      // 5. Twin Sculpted Turboprop Nacelles, Oil-Cooler Scoops, Titanium Exhaust & 4-Blade Feathering Props
       const nacelleZ = side * 1.05;
       const nacelle = new THREE.Mesh(
         new THREE.CylinderGeometry(0.165, 0.195, 1.04, 16),
@@ -6673,6 +6741,10 @@ export function createVehicleMesh(
       intakeScoop.position.set(0.76, 1.08, nacelleZ);
       g.add(intakeScoop);
 
+      const intakeGrid = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.1, 0.13), bezelSilverMat);
+      intakeGrid.position.set(0.9, 1.08, nacelleZ);
+      g.add(intakeGrid);
+
       const exhaustPipe = new THREE.Mesh(
         new THREE.CylinderGeometry(0.048, 0.056, 0.24, 10),
         exhaustMetalMat
@@ -6686,21 +6758,26 @@ export function createVehicleMesh(
       spinner.position.set(1.06, 1.26, nacelleZ);
       g.add(spinner);
 
+      const spinnerTip = new THREE.Mesh(new THREE.ConeGeometry(0.048, 0.1, 12), crimsonLiveryMat);
+      spinnerTip.rotation.z = -Math.PI / 2;
+      spinnerTip.position.set(1.15, 1.26, nacelleZ);
+      g.add(spinnerTip);
+
       const propRig = new THREE.Group();
       propRig.position.set(0.98, 1.26, nacelleZ);
-      for (let b = 0; b < 3; b++) {
+      for (let b = 0; b < 4; b++) {
         const bladeHolder = new THREE.Group();
-        bladeHolder.rotation.x = (b * Math.PI * 2) / 3;
-        const rootCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.1, 8), bezelSilverMat);
+        bladeHolder.rotation.x = (b * Math.PI) / 2;
+        const rootCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.028, 0.1, 8), bezelSilverMat);
         rootCuff.position.y = 0.09;
         bladeHolder.add(rootCuff);
-        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.38, 0.072), propBladeMat);
-        blade.position.y = 0.26;
-        blade.rotation.y = 0.3;
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.4, 0.072), propBladeMat);
+        blade.position.y = 0.27;
+        blade.rotation.y = 0.32;
         bladeHolder.add(blade);
-        const bladeTip = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.068, 0.064), propTipMat);
-        bladeTip.position.y = 0.47;
-        bladeTip.rotation.y = 0.3;
+        const bladeTip = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.07, 0.064), propTipMat);
+        bladeTip.position.y = 0.49;
+        bladeTip.rotation.y = 0.32;
         bladeHolder.add(bladeTip);
         propRig.add(bladeHolder);
       }
@@ -6740,7 +6817,7 @@ export function createVehicleMesh(
     hStabTip.position.set(-1.94, 1.15, 0);
     g.add(hStabTip);
 
-    // 7. Heavy Oleo-Strut Tricycle Landing Gear with Torque Scissors & Treaded Wheels
+    // 7. Heavy Oleo-Strut Tricycle Landing Gear with Bay Doors, Torque Scissors & Dual Main Bogies
     const noseStrutOuter = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.038, 0.24, 10), darkSteelMat);
     noseStrutOuter.position.set(1.52, 0.44, 0);
     g.add(noseStrutOuter);
@@ -6750,9 +6827,16 @@ export function createVehicleMesh(
     const noseTaxiLamp = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 8), headlightMat);
     noseTaxiLamp.position.set(1.57, 0.36, 0);
     g.add(noseTaxiLamp);
+    [-0.1, 0.1].forEach((dz) => {
+      const bayDoor = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.15, 0.02), fusePaintMat);
+      bayDoor.position.set(1.52, 0.44, dz);
+      bayDoor.rotation.x = dz > 0 ? 0.22 : -0.22;
+      g.add(bayDoor);
+    });
     addPlaneWheel(1.52, 0.17, 0, 0.17, 0.12);
 
     [-0.68, 0.68].forEach((gz) => {
+      const gSign = Math.sign(gz);
       addLimbSegment(
         g,
         new THREE.Vector3(-0.18, 0.56, gz * 0.5),
@@ -6767,7 +6851,12 @@ export function createVehicleMesh(
         0.02,
         bezelSilverMat
       );
-      addPlaneWheel(-0.22, 0.22, gz, 0.22, 0.15);
+      const gearDoor = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.26, 0.024), fusePaintMat);
+      gearDoor.position.set(-0.22, 0.44, gz + gSign * 0.14);
+      gearDoor.rotation.x = gSign * -0.18;
+      g.add(gearDoor);
+      addPlaneWheel(-0.22, 0.22, gz - gSign * 0.06, 0.22, 0.11);
+      addPlaneWheel(-0.22, 0.22, gz + gSign * 0.06, 0.22, 0.11);
     });
 
     // 8. Optional NPC Pilot Rig & Seated Metadata (Spacious Centered Cockpit!)
@@ -6873,10 +6962,18 @@ export function createVehicleMesh(
       toeCap.position.set(1.56, 0.25, sz);
       g.add(toeCap);
 
-      // Bear-paw snow/mountain landing shoe at rear skid
+      // Bear-paw snow/mountain landing shoe at rear skid & yellow pop-out floatation canister
       const bearPaw = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.025, 0.22), darkSteelMat);
       bearPaw.position.set(-0.62, 0.022, sz);
       g.add(bearPaw);
+
+      const floatPod = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.055, 0.055, 0.72, 10),
+        bladeTipMat
+      );
+      floatPod.rotation.z = Math.PI / 2;
+      floatPod.position.set(0.18, 0.09, sz * 1.09);
+      g.add(floatPod);
 
       // Cabin boarding stirrup step rail
       const stepBar = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.56, 8), aluminumMat);
@@ -6920,7 +7017,7 @@ export function createVehicleMesh(
     cabinGeo.translate(0, 0, -0.49);
     g.add(new THREE.Mesh(cabinGeo, fuseMat));
 
-    // Wire-Strike Cable Cutters above canopy & beneath nose
+    // Wire-Strike Cable Cutters above canopy & beneath nose + Belly VHF Whip Antennas
     const upperCutter = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.16, 0.024), darkSteelMat);
     upperCutter.position.set(0.82, 1.69, 0);
     upperCutter.rotation.z = -0.35;
@@ -6929,6 +7026,21 @@ export function createVehicleMesh(
     lowerCutter.position.set(1.24, 0.42, 0);
     lowerCutter.rotation.z = 0.35;
     g.add(lowerCutter);
+    [-0.14, 0.14].forEach((az) => {
+      const bellyWhip = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.009, 0.24, 6), aluminumMat);
+      bellyWhip.position.set(-0.38, 0.36, az);
+      bellyWhip.rotation.z = -0.32;
+      g.add(bellyWhip);
+    });
+    // Convex Rescue Observation Mirrors mounted on forward nose arms
+    [-0.56, 0.56].forEach((mz) => {
+      const mArm = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.018, 0.018), aluminumMat);
+      mArm.position.set(1.38, 0.98, mz);
+      g.add(mArm);
+      const mirrorPod = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.09, 0.06), darkSteelMat);
+      mirrorPod.position.set(1.46, 0.94, mz * 1.06);
+      g.add(mirrorPod);
+    });
 
     // Dual-Side Rescue Livery Stripes, Sliding Cabin Doors with Track Rails & Navigation Pods
     [-0.562, 0.562].forEach((fz) => {
@@ -7024,10 +7136,14 @@ export function createVehicleMesh(
       g.add(chinWin);
     });
 
-    // Detailed Helicopter Instrument Pedestal, Dual Avionics Screens, Collective & Cyclic Stick
+    // Detailed Helicopter Instrument Pedestal, Overhead Console, Dual Avionics, Collective & Cyclic
     const consoleBox = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.24, 0.48), darkSteelMat);
     consoleBox.position.set(1.04, 0.88, 0);
     g.add(consoleBox);
+    const overheadPanel = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.04, 0.44), darkSteelMat);
+    overheadPanel.position.set(0.86, 1.56, 0);
+    overheadPanel.rotation.z = -0.15;
+    g.add(overheadPanel);
     const heliMfd = new THREE.Mesh(
       new THREE.PlaneGeometry(0.28, 0.14),
       new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
@@ -7057,7 +7173,7 @@ export function createVehicleMesh(
     seatHead.position.set(0.37, 1.15, 0);
     g.add(seatHead);
 
-    // 3. Sculpted Twin-Turbine Doghouse Cowling, FOD Intakes & Titanium Exhaust Nozzles
+    // 3. Sculpted Twin-Turbine Doghouse Cowling, FOD Mesh Intakes & Titanium Exhaust Nozzles
     const turbineHousing = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.34, 0.66), crimsonMat);
     turbineHousing.position.set(-0.24, 1.78, 0);
     g.add(turbineHousing);
@@ -7071,6 +7187,10 @@ export function createVehicleMesh(
       intakeRing.rotation.y = Math.PI / 2;
       intakeRing.position.set(0.48, 1.8, iz);
       g.add(intakeRing);
+      const fodMesh = new THREE.Mesh(new THREE.SphereGeometry(0.082, 8, 6), aluminumMat);
+      fodMesh.scale.set(0.5, 1, 1);
+      fodMesh.position.set(0.49, 1.8, iz);
+      g.add(fodMesh);
       const intake = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.26, 12), darkSteelMat);
       intake.rotation.z = Math.PI / 2;
       intake.position.set(0.38, 1.8, iz);
@@ -7082,7 +7202,7 @@ export function createVehicleMesh(
       g.add(exhaust);
     });
 
-    // 4. Articulated Swashplate Mast & Swept-Tip 4-Blade Main Rotor (Rotates on Y)
+    // 4. Articulated Swashplate Mast, Pitch-Change Control Rods & Swept-Tip 4-Blade Main Rotor
     const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.082, 0.36, 14), aluminumMat);
     mast.position.set(0.06, 2.06, 0);
     g.add(mast);
@@ -7096,12 +7216,18 @@ export function createVehicleMesh(
     mainRotor.userData.rotorAxis = 'y';
     const hubCap = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, 0.11, 16), navyMat);
     mainRotor.add(hubCap);
+    const hubBeanie = new THREE.Mesh(new THREE.SphereGeometry(0.135, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), fuseMat);
+    hubBeanie.position.y = 0.055;
+    mainRotor.add(hubBeanie);
     for (let b = 0; b < 4; b++) {
       const holder = new THREE.Group();
       holder.rotation.y = (b * Math.PI) / 2;
       const rootGrip = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.044, 0.09), aluminumMat);
       rootGrip.position.x = 0.22;
       holder.add(rootGrip);
+      const pitchLink = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.15, 6), aluminumMat);
+      pitchLink.position.set(0.14, -0.075, 0.045);
+      holder.add(pitchLink);
       const blade = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.022, 0.125), bladeMat);
       blade.position.x = 1.04;
       holder.add(blade);
@@ -7145,6 +7271,14 @@ export function createVehicleMesh(
     ventralSkeg.position.set(-2.36, 1.06, 0);
     ventralSkeg.rotation.z = -0.32;
     g.add(ventralSkeg);
+
+    const tailGuardHoops = new THREE.Mesh(
+      new THREE.TorusGeometry(0.45, 0.015, 6, 18, Math.PI * 1.2),
+      aluminumMat
+    );
+    tailGuardHoops.position.set(-2.54, 1.48, 0.1);
+    tailGuardHoops.rotation.z = -0.9;
+    g.add(tailGuardHoops);
 
     const vFin = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.74, 0.07), crimsonMat);
     vFin.position.set(-2.5, 1.54, 0);
@@ -9070,6 +9204,14 @@ export function createPoliceHelicopterMesh(maxAniso = 4): THREE.Group {
   g.userData.policeBlueMat = blueStrobeMat;
 
   // 1. Tactical Skid Gear + Boarding Step Rails
+  const addSkidStrut = (a: THREE.Vector3, b: THREE.Vector3) => {
+    const dir = new THREE.Vector3().subVectors(b, a);
+    const len = dir.length();
+    const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, len, 8), steelMat);
+    strut.position.addVectors(a, b).multiplyScalar(0.5);
+    strut.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+    g.add(strut);
+  };
   [-0.68, 0.68].forEach((sz) => {
     const skid = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.6, 10), steelMat);
     skid.rotation.z = Math.PI / 2;
@@ -9082,19 +9224,13 @@ export function createPoliceHelicopterMesh(maxAniso = 4): THREE.Group {
     const stepBoard = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.032, 0.14), aluminumMat);
     stepBoard.position.set(-0.08, 0.28, sz * 1.05);
     g.add(stepBoard);
-    addLimbSegment(
-      g,
+    addSkidStrut(
       new THREE.Vector3(0.74, 0.05, sz),
-      new THREE.Vector3(0.64, 0.54, sz * 0.62),
-      0.03,
-      steelMat
+      new THREE.Vector3(0.64, 0.54, sz * 0.62)
     );
-    addLimbSegment(
-      g,
+    addSkidStrut(
       new THREE.Vector3(-0.56, 0.05, sz),
-      new THREE.Vector3(-0.5, 0.54, sz * 0.62),
-      0.03,
-      steelMat
+      new THREE.Vector3(-0.5, 0.54, sz * 0.62)
     );
   });
 
@@ -9119,6 +9255,7 @@ export function createPoliceHelicopterMesh(maxAniso = 4): THREE.Group {
   g.add(new THREE.Mesh(cabinGeo, hullMat));
 
   const policeAirTex = makeSignTexture('नेपाल प्रहरी · POLICE AIR', '#1e3a8a', '#fef08a', maxAniso);
+  // Sliding Door Rails, Wire-Strike Cutters & Belly Antennas
   [-0.59, 0.59].forEach((fz) => {
     const zSign = fz > 0 ? 1 : -1;
     const whiteBand = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.1, 0.02), whiteStripeMat);
@@ -9128,10 +9265,27 @@ export function createPoliceHelicopterMesh(maxAniso = 4): THREE.Group {
     redBand.position.set(-0.08, 0.64, fz);
     g.add(redBand);
 
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.028, 0.032), aluminumMat);
+    rail.position.set(-0.32, 1.46, fz + zSign * 0.012);
+    g.add(rail);
+
+    const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.44, 0.02), steelMat);
+    doorFrame.position.set(-0.18, 1.2, fz);
+    g.add(doorFrame);
+
     const doorWin = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.38), visorMat);
     doorWin.rotation.y = zSign > 0 ? 0 : Math.PI;
     doorWin.position.set(-0.18, 1.2, fz + zSign * 0.015);
     g.add(doorWin);
+
+    // Tactical Hailer Loudspeaker Pod mounted on side hardpoint
+    const speakerBox = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.13, 0.14), steelMat);
+    speakerBox.position.set(0.24, 0.54, fz + zSign * 0.08);
+    g.add(speakerBox);
+    const speakerHorn = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.032, 0.08, 10), aluminumMat);
+    speakerHorn.rotation.z = Math.PI / 2;
+    speakerHorn.position.set(0.35, 0.54, fz + zSign * 0.08);
+    g.add(speakerHorn);
 
     const placard = new THREE.Mesh(
       new THREE.PlaneGeometry(0.95, 0.18),
@@ -9142,10 +9296,52 @@ export function createPoliceHelicopterMesh(maxAniso = 4): THREE.Group {
     g.add(placard);
   });
 
+  const upperCutter = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.18, 0.025), steelMat);
+  upperCutter.position.set(0.86, 1.72, 0);
+  upperCutter.rotation.z = -0.35;
+  g.add(upperCutter);
+  const lowerCutter = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.15, 0.025), steelMat);
+  lowerCutter.position.set(1.26, 0.42, 0);
+  lowerCutter.rotation.z = 0.35;
+  g.add(lowerCutter);
+
+  // Starboard Electric Tactical Hoist Winch
+  const pWinchArm = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 0.24), navyMat);
+  pWinchArm.position.set(0.08, 1.5, 0.68);
+  g.add(pWinchArm);
+  const pWinchDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.2, 12), aluminumMat);
+  pWinchDrum.rotation.z = Math.PI / 2;
+  pWinchDrum.position.set(0.08, 1.46, 0.76);
+  g.add(pWinchDrum);
+
   const canopy = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.72, 0.98), visorMat);
   canopy.position.set(1.22, 1.3, 0);
   canopy.rotation.z = 0.64;
   g.add(canopy);
+
+  // Canopy Frame Mullions + Lower Chin Glass + Tactical Avionics Glare Console
+  [-0.46, 0, 0.46].forEach((mz) => {
+    const mull = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.7, 0.032), steelMat);
+    mull.position.set(1.225, 1.3, mz);
+    mull.rotation.z = 0.64;
+    g.add(mull);
+  });
+  [-0.24, 0.24].forEach((cz) => {
+    const chinWin = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 0.34), visorMat);
+    chinWin.position.set(1.46, 0.68, cz);
+    chinWin.rotation.z = -0.35;
+    g.add(chinWin);
+  });
+  const pConsole = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.24, 0.56), steelMat);
+  pConsole.position.set(1.06, 0.88, 0);
+  g.add(pConsole);
+  const pMfd = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.32, 0.14),
+    new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+  );
+  pMfd.rotation.y = -Math.PI / 2;
+  pMfd.position.set(0.928, 0.92, 0);
+  g.add(pMfd);
 
   // Two Uniformed Police Flight Officers inside Cockpit
   [-0.18, 0.18].forEach((pz) => {
@@ -9160,7 +9356,7 @@ export function createPoliceHelicopterMesh(maxAniso = 4): THREE.Group {
     g.add(pVisor);
   });
 
-  // 3. Belly Searchlight Pod + Tactical Red/Blue Strobe Bar
+  // 3. Belly Searchlight Pod + Gimbal Yoke + Tactical Red/Blue Strobe Bar
   const lightBarPod = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.08, 0.42), steelMat);
   lightBarPod.position.set(0.55, 0.43, 0);
   g.add(lightBarPod);
@@ -9171,36 +9367,71 @@ export function createPoliceHelicopterMesh(maxAniso = 4): THREE.Group {
   bluePod.position.set(0.55, 0.42, 0.22);
   g.add(bluePod);
 
-  const searchPod = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 12), steelMat);
-  searchPod.position.set(1.48, 0.36, 0);
+  const searchYoke = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.12, 10), steelMat);
+  searchYoke.position.set(1.46, 0.44, 0);
+  g.add(searchYoke);
+  const searchPod = new THREE.Mesh(new THREE.SphereGeometry(0.115, 12, 12), steelMat);
+  searchPod.position.set(1.48, 0.35, 0);
   g.add(searchPod);
-  const searchLens = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.04, 10), searchLensMat);
+  const searchLens = new THREE.Mesh(new THREE.CylinderGeometry(0.064, 0.064, 0.045, 12), searchLensMat);
   searchLens.rotation.x = Math.PI * 0.18;
-  searchLens.position.set(1.52, 0.29, 0);
+  searchLens.position.set(1.52, 0.28, 0);
   g.add(searchLens);
 
-  // 4. Twin Turbine Cowling + Main Rotor & Tail Rotor
+  // 4. Twin Turbine Cowling + FOD Intakes + Titanium Exhausts + Articulated Swashplate Main Rotor
   const cowling = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.36, 0.68), navyMat);
   cowling.position.set(-0.26, 1.82, 0);
   g.add(cowling);
+  const cowlingSpine = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 1.24, 12), hullMat);
+  cowlingSpine.rotation.z = Math.PI / 2;
+  cowlingSpine.position.set(-0.26, 1.94, 0);
+  g.add(cowlingSpine);
+
+  [-0.2, 0.2].forEach((iz) => {
+    const iRing = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.016, 8, 12), aluminumMat);
+    iRing.rotation.y = Math.PI / 2;
+    iRing.position.set(0.42, 1.84, iz);
+    g.add(iRing);
+    const exh = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.098, 0.34, 12), steelMat);
+    exh.rotation.z = -Math.PI * 0.4;
+    exh.rotation.y = iz > 0 ? 0.18 : -0.18;
+    exh.position.set(-0.96, 1.88, iz * 1.12);
+    g.add(exh);
+  });
 
   const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.088, 0.36, 12), aluminumMat);
   mast.position.set(0.06, 2.1, 0);
   g.add(mast);
+  const pSwashplate = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.036, 16), crimsonMat);
+  pSwashplate.position.set(0.06, 2.12, 0);
+  g.add(pSwashplate);
 
   const mainRotor = new THREE.Group();
   mainRotor.position.set(0.06, 2.26, 0);
   mainRotor.userData.rotorAxis = 'y';
   const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 0.11, 14), steelMat);
   mainRotor.add(hub);
+  const hubDome = new THREE.Mesh(
+    new THREE.SphereGeometry(0.15, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2),
+    hullMat
+  );
+  hubDome.position.y = 0.055;
+  mainRotor.add(hubDome);
   for (let b = 0; b < 4; b++) {
     const holder = new THREE.Group();
     holder.rotation.y = (b * Math.PI) / 2;
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.048, 0.095), aluminumMat);
+    grip.position.x = 0.22;
+    holder.add(grip);
+    const pLink = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.14, 6), aluminumMat);
+    pLink.position.set(0.15, -0.075, 0.048);
+    holder.add(pLink);
     const blade = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.024, 0.135), bladeMat);
     blade.position.x = 1.06;
     holder.add(blade);
     const tip = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.026, 0.13), bladeTipMat);
     tip.position.x = 2.02;
+    tip.rotation.y = -0.14;
     holder.add(tip);
     mainRotor.add(holder);
   }
@@ -9211,6 +9442,10 @@ export function createPoliceHelicopterMesh(maxAniso = 4): THREE.Group {
   tailBoom.rotation.z = Math.PI / 2;
   tailBoom.position.set(-1.82, 1.3, 0);
   g.add(tailBoom);
+  const tailShaftCover = new THREE.Mesh(new THREE.BoxGeometry(1.64, 0.065, 0.088), navyMat);
+  tailShaftCover.position.set(-1.8, 1.42, 0);
+  g.add(tailShaftCover);
+
   const vFin = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.78, 0.075), crimsonMat);
   vFin.position.set(-2.6, 1.56, 0);
   vFin.rotation.z = 0.32;
@@ -9218,16 +9453,34 @@ export function createPoliceHelicopterMesh(maxAniso = 4): THREE.Group {
   const hFin = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.045, 1.04), navyMat);
   hFin.position.set(-2.22, 1.3, 0);
   g.add(hFin);
+  [-0.52, 0.52].forEach((ez) => {
+    const endP = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.24, 0.03), crimsonMat);
+    endP.position.set(-2.24, 1.3, ez);
+    g.add(endP);
+  });
+  const tailSkeg = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.32, 0.04), steelMat);
+  tailSkeg.position.set(-2.46, 1.08, 0);
+  tailSkeg.rotation.z = -0.32;
+  g.add(tailSkeg);
+  const tailStrobe = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 8), redStrobeMat);
+  tailStrobe.position.set(-2.74, 1.96, 0);
+  g.add(tailStrobe);
 
   const tailRotor = new THREE.Group();
   tailRotor.position.set(-2.64, 1.5, 0.11);
   tailRotor.userData.rotorAxis = 'z';
+  const tailHub = new THREE.Mesh(new THREE.CylinderGeometry(0.066, 0.066, 0.08, 12), aluminumMat);
+  tailHub.rotation.x = Math.PI / 2;
+  tailRotor.add(tailHub);
   for (let b = 0; b < 4; b++) {
     const th = new THREE.Group();
     th.rotation.z = (b * Math.PI) / 2;
     const tb = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.42, 0.022), bladeMat);
     tb.position.y = 0.22;
     th.add(tb);
+    const tTip = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.075, 0.024), bladeTipMat);
+    tTip.position.y = 0.42;
+    th.add(tTip);
     tailRotor.add(th);
   }
   g.add(tailRotor);

@@ -1,4 +1,4 @@
-import type { RupeeDenomination } from '../components/NepaliNote';
+export type RupeeDenomination = 5 | 10 | 20 | 50 | 100 | 500 | 1000;
 
 export type DishId =
   | 'chiura_choila'

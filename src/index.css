@@ -184,11 +184,88 @@
   animation: streetPass 26s linear infinite;
 }
 
+@keyframes homeBtnFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -4px, 0) scale(1.018);
+  }
+}
+
+@keyframes homeGlowPulse {
+  0%, 100% {
+    opacity: 0.42;
+    transform: scale(0.98);
+  }
+  50% {
+    opacity: 0.88;
+    transform: scale(1.04);
+  }
+}
+
+@keyframes homeSheenSweep {
+  0% {
+    transform: translate3d(-160%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.72;
+  }
+  42% {
+    transform: translate3d(260%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translate3d(260%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+@keyframes homeGearRock {
+  0%, 100% {
+    transform: rotate(0deg) scale(1);
+  }
+  50% {
+    transform: rotate(45deg) scale(1.07);
+  }
+}
+
+.animate-home-play {
+  animation: homeBtnFloat 3.1s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-home-settings {
+  animation: homeBtnFloat 3.1s ease-in-out 0.65s infinite;
+  will-change: transform;
+}
+
+.animate-home-glow {
+  animation: homeGlowPulse 2.6s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.animate-home-sheen {
+  animation: homeSheenSweep 3.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.animate-home-gear {
+  animation: homeGearRock 4.5s ease-in-out infinite;
+  will-change: transform;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-steam,
   .animate-float-coin,
   .animate-lamp,
-  .animate-street-pass {
+  .animate-street-pass,
+  .animate-home-play,
+  .animate-home-settings,
+  .animate-home-glow,
+  .animate-home-sheen,
+  .animate-home-gear {
     animation: none !important;
   }
 }
