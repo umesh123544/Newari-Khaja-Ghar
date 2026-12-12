@@ -239,9 +239,9 @@ export class NewariKhaja3DEngine {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0xedd0ab);
-    this.scene.fog = new THREE.Fog(0xedd0ab, 92, 410);
+    this.scene.fog = new THREE.Fog(0xedd0ab, 160, 780);
 
-    // Panoramic Kathmandu Sky & Himalayan Horizon Dome
+    // Panoramic Kathmandu Sky & Himalayan Horizon Dome (covers all 5 cities & peaks)
     const skyTex = makeSkyDomeTexture();
     this.skyDomeMat = new THREE.MeshBasicMaterial({
       map: skyTex,
@@ -250,7 +250,7 @@ export class NewariKhaja3DEngine {
       fog: false,
     });
     const skyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(385, 32, 18),
+      new THREE.SphereGeometry(980, 32, 18),
       this.skyDomeMat
     );
     skyDome.rotation.y = Math.PI / 2;
@@ -265,10 +265,10 @@ export class NewariKhaja3DEngine {
 
     const initialFar =
       this.drawDistanceLevel === 'near'
-        ? 185
+        ? 340
         : this.drawDistanceLevel === 'medium'
-          ? 310
-          : 460;
+          ? 640
+          : 1020;
 
     this.camera = new THREE.PerspectiveCamera(
       56,
@@ -494,10 +494,10 @@ export class NewariKhaja3DEngine {
 
     const farDist =
       this.drawDistanceLevel === 'near'
-        ? 185
+        ? 340
         : this.drawDistanceLevel === 'medium'
-          ? 310
-          : 460;
+          ? 640
+          : 1020;
     if (Math.abs(this.camera.far - farDist) > 1) {
       this.camera.far = farDist;
       this.camera.updateProjectionMatrix();
@@ -1557,13 +1557,13 @@ export class NewariKhaja3DEngine {
         this.drawDistanceLevel === 'near'
           ? 0.48
           : this.drawDistanceLevel === 'medium'
-            ? 0.74
+            ? 0.72
             : 1.0;
       const targetNear =
-        (this.targetWeather === 'rainy' ? 24 : this.targetWeather === 'cloudy' ? 38 : 58) *
+        (this.targetWeather === 'rainy' ? 42 : this.targetWeather === 'cloudy' ? 88 : 165) *
         fogScale;
       const targetFar =
-        (this.targetWeather === 'rainy' ? 130 : this.targetWeather === 'cloudy' ? 195 : 265) *
+        (this.targetWeather === 'rainy' ? 280 : this.targetWeather === 'cloudy' ? 460 : 780) *
         fogScale;
       this.scene.fog.near += (targetNear - this.scene.fog.near) * smooth;
       this.scene.fog.far += (targetFar - this.scene.fog.far) * smooth;

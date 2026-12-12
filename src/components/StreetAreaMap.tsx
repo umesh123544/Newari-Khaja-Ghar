@@ -2,11 +2,15 @@ import { Compass, Map as MapIcon, Maximize2, X } from 'lucide-react';
 import {
   AREA_BRIDGES,
   AREA_BUILDINGS,
+  AREA_CITIES,
   AREA_LANDMARKS,
   AREA_ROADS,
+  PHEWA_BARAHI_ISLAND,
   STREET_WORLD_BOUNDS,
   getGodawariStreamCenterX,
   getGodawariStreamHalfWidth,
+  getRaptiRiverCenterZ,
+  getRaptiRiverHalfWidth,
   getRiverCenterZ,
   getRiverHalfWidth,
 } from '../three/streetAreaConfig';
@@ -32,7 +36,7 @@ const VEHICLE_COLOR: Record<VehicleKind, string> = {
 function buildBagmatiSvgPath(): string {
   const topPts: string[] = [];
   const botPts: string[] = [];
-  for (let x = -90; x <= 162; x += 6) {
+  for (let x = -196; x <= 218; x += 6) {
     const cz = getRiverCenterZ(x);
     const hw = getRiverHalfWidth(x);
     topPts.push(`${x.toFixed(1)} ${(cz - hw).toFixed(2)}`);
@@ -44,7 +48,7 @@ function buildBagmatiSvgPath(): string {
 function buildGodawariStreamSvgPath(): string {
   const leftPts: string[] = [];
   const rightPts: string[] = [];
-  for (let z = 45; z <= 68; z += 2) {
+  for (let z = 45; z <= 92; z += 3) {
     const cx = getGodawariStreamCenterX(z);
     const hw = getGodawariStreamHalfWidth(z);
     leftPts.push(`${(cx - hw).toFixed(2)} ${z.toFixed(1)}`);
@@ -53,52 +57,102 @@ function buildGodawariStreamSvgPath(): string {
   return `M ${leftPts[0]} L ${leftPts.slice(1).join(' L ')} L ${rightPts.join(' L ')} Z`;
 }
 
+function buildRaptiRiverSvgPath(): string {
+  const topPts: string[] = [];
+  const botPts: string[] = [];
+  for (let x = -108; x <= 128; x += 6) {
+    const cz = getRaptiRiverCenterZ(x);
+    const hw = getRaptiRiverHalfWidth(x);
+    topPts.push(`${x.toFixed(1)} ${(cz - hw).toFixed(2)}`);
+    botPts.unshift(`${x.toFixed(1)} ${(cz + hw).toFixed(2)}`);
+  }
+  return `M ${topPts[0]} L ${topPts.slice(1).join(' L ')} L ${botPts.join(' L ')} Z`;
+}
+
 const BAGMATI_RIVER_PATH = buildBagmatiSvgPath();
 const GODAWARI_STREAM_PATH = buildGodawariStreamSvgPath();
+const RAPTI_RIVER_PATH = buildRaptiRiverSvgPath();
 
 function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean) {
   const { heroX, heroZ, heroRotY, vehicles, npcs, policeChopper } = hud.radar;
   const heroDeg = 180 - (heroRotY * 180) / Math.PI;
   const worldW = STREET_WORLD_BOUNDS.maxX - STREET_WORLD_BOUNDS.minX;
   const worldH = STREET_WORLD_BOUNDS.maxZ - STREET_WORLD_BOUNDS.minZ;
+  const markerScale = detailedLabels ? 2.4 : 1;
 
   return (
     <>
-      {/* Outer Valley Backdrop */}
-      <rect x={-110} y={-70} width={295} height={160} fill="#0e141f" />
+      {/* Outer Valley & Regional Backdrop */}
+      <rect
+        x={STREET_WORLD_BOUNDS.minX - 24}
+        y={STREET_WORLD_BOUNDS.minZ - 24}
+        width={worldW + 48}
+        height={worldH + 48}
+        fill="#0b111c"
+      />
 
-      {/* Expanded Valley Playable Boundary */}
+      {/* Expanded Multi-City Playable World Boundary */}
       <rect
         x={STREET_WORLD_BOUNDS.minX}
         y={STREET_WORLD_BOUNDS.minZ}
         width={worldW}
         height={worldH}
-        fill="#1b2230"
+        fill="#16212a"
         stroke="#334155"
-        strokeWidth={0.55}
+        strokeWidth={detailedLabels ? 1.4 : 0.6}
       />
 
-      {/* Dandakanda North Hills & Ridge Terraces */}
-      <rect x={-90} y={-52} width={252} height={31} fill="#18232c" />
-      <path
-        d="M -88 -34 Q -42 -40 0 -35 T 156 -34"
-        fill="none"
-        stroke="#334155"
-        strokeWidth={0.45}
-        strokeDasharray="2.5 2.0"
-      />
-      <path
-        d="M -88 -47 Q -40 -51 0 -47 T 156 -47"
-        fill="none"
-        stroke="#475569"
-        strokeWidth={0.4}
-        strokeDasharray="2.2 1.8"
+      {/* Northern Himalayan Snow Foothills Band */}
+      <rect
+        x={STREET_WORLD_BOUNDS.minX}
+        y={STREET_WORLD_BOUNDS.minZ}
+        width={worldW}
+        height={42}
+        fill="#1e293b"
+        fillOpacity={0.72}
       />
 
-      {/* Outer Jungle Belts (West Nagarjun, East Gokarna, South Phulchoki) */}
-      <rect x={-90} y={-52} width={35} height={120} fill="#12271e" fillOpacity={0.92} />
-      <rect x={55} y={-52} width={37} height={120} fill="#12271e" fillOpacity={0.92} />
-      <rect x={-90} y={44} width={252} height={24} fill="#12271e" fillOpacity={0.92} />
+      {/* City District Urban Basins */}
+      {AREA_CITIES.map((city) => (
+        <rect
+          key={`basin_${city.id}`}
+          x={city.minX}
+          y={city.minZ}
+          width={city.maxX - city.minX}
+          height={city.maxZ - city.minZ}
+          rx={4}
+          fill={city.id === 'nagarkot' ? '#1f1d33' : '#1e2736'}
+          stroke={city.accentColor}
+          strokeOpacity={detailedLabels ? 0.55 : 0.3}
+          strokeWidth={detailedLabels ? 1.0 : 0.45}
+        />
+      ))}
+
+      {/* Central Dandakanda Hills & Outer Jungle Belts */}
+      <rect x={-90} y={-52} width={182} height={31} fill="#18232c" />
+      <rect x={-90} y={-52} width={35} height={120} fill="#12271e" fillOpacity={0.88} />
+      <rect x={55} y={-52} width={37} height={120} fill="#12271e" fillOpacity={0.88} />
+      <rect x={-90} y={44} width={252} height={24} fill="#12271e" fillOpacity={0.88} />
+
+      {/* Pokhara Phewa Lake & Tal Barahi Island */}
+      <rect
+        x={-351}
+        y={-46}
+        width={53}
+        height={120}
+        rx={12}
+        fill="#0c4a6e"
+        stroke="#38bdf8"
+        strokeWidth={detailedLabels ? 1.0 : 0.4}
+      />
+      <circle
+        cx={PHEWA_BARAHI_ISLAND.x}
+        cy={PHEWA_BARAHI_ISLAND.z}
+        r={PHEWA_BARAHI_ISLAND.radius}
+        fill="#9a3412"
+        stroke="#fde68a"
+        strokeWidth={detailedLabels ? 0.8 : 0.35}
+      />
 
       {/* Tribhuvan International Airport Plateau, Apron, Runway 02/20 & Buildings */}
       <rect x={92} y={-11.5} width={70} height={59.5} fill="#1e293b" stroke="#334155" strokeWidth={0.4} />
@@ -120,21 +174,26 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
       <rect x={108} y={31.2} width={11} height={10.6} rx={0.4} fill="#64748b" stroke="#cbd5e1" strokeWidth={0.3} />
       <circle cx={123.5} cy={31} r={2.8} fill="none" stroke="#facc15" strokeWidth={0.45} />
 
-      {/* Flowing Rivers (North Bagmati + South Godawari Forest Khola) */}
-      <path
-        d={BAGMATI_RIVER_PATH}
-        fill="#0c4a6e"
-        stroke="#38bdf8"
-        strokeWidth={0.32}
-      />
-      <path
-        d={GODAWARI_STREAM_PATH}
-        fill="#0c4a6e"
-        stroke="#38bdf8"
-        strokeWidth={0.3}
-      />
+      {/* Pokhara Airstrip & Helipad */}
+      <rect x={-238} y={22} width={24} height={28} fill="#475569" stroke="#94a3b8" strokeWidth={0.35} />
+      <rect x={-224} y={23} width={8} height={26} fill="#0f172a" stroke="#e2e8f0" strokeWidth={0.35} />
+      <circle cx={-232} cy={36} r={3.1} fill="none" stroke="#facc15" strokeWidth={0.5} />
 
-      {/* Roads: City Streets, Hill Ridge Highway & Jungle Gravel Trails */}
+      {/* Bhaktapur & Nagarkot Helipads */}
+      <circle cx={334} cy={26} r={3.6} fill="#334155" stroke="#facc15" strokeWidth={0.6} />
+      <circle cx={173} cy={-178} r={3.6} fill="#334155" stroke="#facc15" strokeWidth={0.6} />
+
+      {/* Bharatpur / Chitwan Airstrip & Helipad */}
+      <rect x={52} y={198} width={32} height={14} fill="#475569" stroke="#94a3b8" strokeWidth={0.35} />
+      <rect x={54} y={200} width={28} height={10} fill="#0f172a" stroke="#e2e8f0" strokeWidth={0.35} />
+      <circle cx={56} cy={180} r={3.2} fill="#334155" stroke="#facc15" strokeWidth={0.55} />
+
+      {/* Flowing Rivers (North Bagmati, Godawari Khola, Chitwan Rapti) */}
+      <path d={BAGMATI_RIVER_PATH} fill="#0c4a6e" stroke="#38bdf8" strokeWidth={detailedLabels ? 0.8 : 0.32} />
+      <path d={GODAWARI_STREAM_PATH} fill="#0c4a6e" stroke="#38bdf8" strokeWidth={detailedLabels ? 0.7 : 0.3} />
+      <path d={RAPTI_RIVER_PATH} fill="#0c4a6e" stroke="#38bdf8" strokeWidth={detailedLabels ? 0.85 : 0.35} />
+
+      {/* Roads: City Streets, Inter-City Highways, Hill Ridge Road & Jungle Trails */}
       {AREA_ROADS.map((r) => {
         const roadFill =
           r.surface === 'jungle' ? '#4a3a2b' : r.surface === 'hill' ? '#3f4b5e' : '#334155';
@@ -155,8 +214,8 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
               x2={r.end}
               y2={r.centerCoord}
               stroke={dashColor}
-              strokeWidth={0.32}
-              strokeDasharray="2.0 1.6"
+              strokeWidth={detailedLabels ? 0.65 : 0.32}
+              strokeDasharray="2.5 1.8"
             />
           </g>
         ) : (
@@ -174,14 +233,14 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
               x2={r.centerCoord}
               y2={r.end}
               stroke={dashColor}
-              strokeWidth={0.3}
-              strokeDasharray="1.8 1.5"
+              strokeWidth={detailedLabels ? 0.65 : 0.3}
+              strokeDasharray="2.4 1.8"
             />
           </g>
         );
       })}
 
-      {/* Bridges (Swayambhu Pul, Boudha Pul, Stone Footbridge, Godawari Timber Pul) */}
+      {/* Bridges */}
       {AREA_BRIDGES.map((b) => {
         const w = b.axis === 'z' ? b.width : b.length;
         const h = b.axis === 'z' ? b.length : b.width;
@@ -225,76 +284,41 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
         />
       ))}
 
-      {/* District Buildings */}
+      {/* City Buildings Across All 5 Nepali Cities */}
       {AREA_BUILDINGS.map((b) => (
-        <g key={b.id}>
-          <rect
-            x={b.x - b.w / 2}
-            y={b.z - b.d / 2}
-            width={b.w}
-            height={b.d}
-            rx={0.28}
-            fill={b.brickHex}
-            stroke="#cbd5e1"
-            strokeOpacity={0.35}
-            strokeWidth={0.22}
-          />
-          {detailedLabels && (
-            <text
-              x={b.x}
-              y={b.z + (b.z > 20 ? 3.8 : b.z < -8 ? -2.4 : 0.7)}
-              textAnchor="middle"
-              fill="#f8fafc"
-              fontSize={2.15}
-              fontWeight={700}
-              paintOrder="stroke"
-              stroke="#090d16"
-              strokeWidth={0.5}
-            >
-              {b.name}
-            </text>
-          )}
-        </g>
+        <rect
+          key={b.id}
+          x={b.x - b.w / 2}
+          y={b.z - b.d / 2}
+          width={b.w}
+          height={b.d}
+          rx={0.35}
+          fill={b.brickHex}
+          stroke="#cbd5e1"
+          strokeOpacity={0.45}
+          strokeWidth={detailedLabels ? 0.45 : 0.22}
+        />
       ))}
 
-      {/* Named Road Labels on Full Map */}
+      {/* Prominent Regional City Labels in Full Map */}
       {detailedLabels &&
-        AREA_ROADS.map((r) =>
-          r.axis === 'x' ? (
+        AREA_CITIES.map((city) => (
+          <g key={`city_lbl_${city.id}`}>
             <text
-              key={`lbl_${r.id}`}
-              x={r.id === 'dandakanda_ridge' ? -24 : r.id === 'phulchoki_jungle' ? -26 : -11}
-              y={r.centerCoord + 0.75}
+              x={city.centerX}
+              y={city.minZ - 6}
               textAnchor="middle"
-              fill={r.surface === 'jungle' ? '#86efac' : r.surface === 'hill' ? '#e2e8f0' : '#fde047'}
-              fontSize={2.2}
-              fontWeight={800}
+              fill={city.accentColor}
+              fontSize={10.5}
+              fontWeight={900}
               paintOrder="stroke"
-              stroke="#0f172a"
-              strokeWidth={0.6}
+              stroke="#050811"
+              strokeWidth={2.4}
             >
-              {r.name}
+              {city.name} ({city.nepaliName})
             </text>
-          ) : (
-            <text
-              key={`lbl_${r.id}`}
-              x={r.centerCoord}
-              y={r.id === 'nagarjun_jungle' || r.id === 'gokarna_jungle' ? -6 : 9}
-              textAnchor="middle"
-              fill={r.surface === 'jungle' ? '#86efac' : '#93c5fd'}
-              fontSize={2.15}
-              fontWeight={800}
-              transform={`rotate(-90 ${r.centerCoord} ${
-                r.id === 'nagarjun_jungle' || r.id === 'gokarna_jungle' ? -6 : 9
-              })`}
-              paintOrder="stroke"
-              stroke="#0f172a"
-              strokeWidth={0.6}
-            >
-              {r.name}
-            </text>
-          )
-        )}
+          </g>
+        ))}
 
       {/* Landmarks */}
       {AREA_LANDMARKS.map((lm) => (
@@ -302,31 +326,31 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
           <circle
             cx={lm.x}
             cy={lm.z}
-            r={detailedLabels ? 2.15 : 1.6}
+            r={detailedLabels ? 4.8 : 1.6}
             fill={lm.color}
-            fillOpacity={0.3}
+            fillOpacity={0.28}
             stroke={lm.color}
-            strokeWidth={0.42}
+            strokeWidth={detailedLabels ? 0.95 : 0.42}
           />
           <text
             x={lm.x}
-            y={lm.z + 0.85}
+            y={lm.z + (detailedLabels ? 2.2 : 0.85)}
             textAnchor="middle"
-            fontSize={detailedLabels ? 2.9 : 2.7}
+            fontSize={detailedLabels ? 6.4 : 2.7}
           >
             {lm.icon}
           </text>
           {detailedLabels && (
             <text
               x={lm.x}
-              y={lm.z - 2.6}
+              y={lm.z - 6.4}
               textAnchor="middle"
               fill={lm.color}
-              fontSize={2.4}
+              fontSize={5.4}
               fontWeight={800}
               paintOrder="stroke"
-              stroke="#090d16"
-              strokeWidth={0.55}
+              stroke="#050811"
+              strokeWidth={1.3}
             >
               {lm.label}
             </text>
@@ -337,43 +361,36 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
       {/* Pedestrians & Nepal Police */}
       {npcs.map((n, idx) =>
         n.isPolice ? (
-          <g key={`npc_${idx}`} transform={`translate(${n.x} ${n.z})`}>
+          <g key={`npc_${idx}`} transform={`translate(${n.x} ${n.z}) scale(${markerScale})`}>
             <circle r={1.65} fill="#2563eb" fillOpacity={0.34} />
-            <circle
-              r={1.08}
-              fill="#1d4ed8"
-              stroke="#ef4444"
-              strokeWidth={0.45}
-            />
+            <circle r={1.08} fill="#1d4ed8" stroke="#ef4444" strokeWidth={0.45} />
           </g>
         ) : (
           <circle
             key={`npc_${idx}`}
             cx={n.x}
             cy={n.z}
-            r={n.angry ? 1.05 : 0.72}
+            r={(n.angry ? 1.05 : 0.72) * (detailedLabels ? 1.9 : 1)}
             fill={n.angry ? '#f43f5e' : '#fcd34d'}
             stroke="#090d16"
-            strokeWidth={0.28}
+            strokeWidth={detailedLabels ? 0.55 : 0.28}
           />
         )
       )}
 
       {/* Vehicles */}
       {vehicles.map((v, idx) => (
-        <g key={`veh_${idx}`}>
+        <g key={`veh_${idx}`} transform={`translate(${v.x} ${v.z}) scale(${markerScale})`}>
           {v.kind === 'plane' ? (
-            <g transform={`translate(${v.x} ${v.z})`}>
-              <polygon
-                points="0,-2.5 0.55,-0.45 2.75,0.4 2.75,1.1 0.55,0.8 0.45,2.05 1.2,2.6 1.2,3.0 0,2.7 -1.2,3.0 -1.2,2.6 -0.45,2.05 -0.55,0.8 -2.75,1.1 -2.75,0.4 -0.55,-0.45"
-                fill={VEHICLE_COLOR.plane}
-                stroke={v.isPlayer ? '#38bdf8' : '#0f172a'}
-                strokeWidth={0.35}
-                strokeLinejoin="round"
-              />
-            </g>
+            <polygon
+              points="0,-2.5 0.55,-0.45 2.75,0.4 2.75,1.1 0.55,0.8 0.45,2.05 1.2,2.6 1.2,3.0 0,2.7 -1.2,3.0 -1.2,2.6 -0.45,2.05 -0.55,0.8 -2.75,1.1 -2.75,0.4 -0.55,-0.45"
+              fill={VEHICLE_COLOR.plane}
+              stroke={v.isPlayer ? '#38bdf8' : '#0f172a'}
+              strokeWidth={0.35}
+              strokeLinejoin="round"
+            />
           ) : v.kind === 'helicopter' ? (
-            <g transform={`translate(${v.x} ${v.z})`}>
+            <g>
               <circle
                 r={1.65}
                 fill={VEHICLE_COLOR.helicopter}
@@ -387,8 +404,8 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
             </g>
           ) : v.kind === 'sajha_bus' ? (
             <rect
-              x={v.x - 1.5}
-              y={v.z - 0.85}
+              x={-1.5}
+              y={-0.85}
               width={3.0}
               height={1.7}
               rx={0.35}
@@ -397,7 +414,7 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
               strokeWidth={0.4}
             />
           ) : v.kind === 'police_car' ? (
-            <g transform={`translate(${v.x} ${v.z})`}>
+            <g>
               <rect
                 x={-1.22}
                 y={-0.68}
@@ -413,8 +430,8 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
             </g>
           ) : v.kind === 'car' ? (
             <rect
-              x={v.x - 1.15}
-              y={v.z - 0.65}
+              x={-1.15}
+              y={-0.65}
               width={2.3}
               height={1.3}
               rx={0.4}
@@ -424,8 +441,8 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
             />
           ) : (
             <circle
-              cx={v.x}
-              cy={v.z}
+              cx={0}
+              cy={0}
               r={v.kind === 'safa_tempo' ? 1.05 : 0.86}
               fill={VEHICLE_COLOR[v.kind]}
               stroke={v.isPlayer ? '#ffffff' : '#090d16'}
@@ -437,7 +454,7 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
 
       {/* Active Police Helicopter Air Support Marker */}
       {policeChopper && (
-        <g transform={`translate(${policeChopper.x} ${policeChopper.z})`}>
+        <g transform={`translate(${policeChopper.x} ${policeChopper.z}) scale(${markerScale})`}>
           <circle
             r={3.2}
             fill="#ef4444"
@@ -453,7 +470,7 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
       )}
 
       {/* Hero Position & Heading Chevron */}
-      <g transform={`translate(${heroX} ${heroZ}) rotate(${heroDeg})`}>
+      <g transform={`translate(${heroX} ${heroZ}) rotate(${heroDeg}) scale(${detailedLabels ? 2.8 : 1})`}>
         <circle r={2.6} fill="#ec4899" fillOpacity={0.26} />
         <polygon
           points="0,-2.35 -1.55,1.65 0,0.75 1.55,1.65"
@@ -469,32 +486,33 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
 
 export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
   const { heroX, heroZ } = hud.radar;
-  const radarSize = 58;
+  const radarSize =
+    hud.drivingVehicle === 'plane' || hud.drivingVehicle === 'helicopter' ? 145 : 58;
   const viewBoxMinX = heroX - radarSize / 2;
   const viewBoxMinZ = heroZ - radarSize / 2;
 
   return (
     <>
-      {/* TOP-LEFT VICE CITY RADAR MINIMAP (Compact on mobile, standard on desktop) */}
-      <div className="pointer-events-auto fixed top-10 sm:top-14 left-[max(0.45rem,env(safe-area-inset-left))] sm:left-3 z-20 flex flex-col items-start gap-1">
+      {/* TOP-LEFT RADAR MINIMAP (Extra compact on mobile portrait & landscape, standard on desktop) */}
+      <div className="pointer-events-auto fixed top-2 sm:top-14 [@media(max-height:540px)]:top-2 left-[max(0.4rem,env(safe-area-inset-left))] min-[640px]:[@media(min-height:541px)]:left-3 z-20 flex flex-col items-start gap-1">
         <button
           type="button"
           onClick={onToggleOpen}
-          title="Open Full Kathmandu Valley Area Map"
+          title="Open Full Nepal Cities Map"
           aria-label="Open area map"
-          className="group relative rounded-lg sm:rounded-xl bg-[#090d16]/95 border border-cyan-400/80 sm:border-2 shadow-[0_0_16px_rgba(34,211,238,0.26)] overflow-hidden cursor-pointer flex flex-col min-w-[44px] min-h-[44px]"
+          className="group relative rounded-md min-[640px]:[@media(min-height:541px)]:rounded-xl bg-[#090d16]/95 border border-cyan-400/80 min-[640px]:[@media(min-height:541px)]:border-2 shadow-[0_0_12px_rgba(34,211,238,0.22)] overflow-hidden cursor-pointer flex flex-col min-w-[44px] min-h-[44px]"
         >
-          <div className="w-full px-1.5 py-0.5 sm:px-2 bg-[#0f172a] border-b border-cyan-500/40 flex items-center justify-between gap-1 sm:gap-2 text-[8px] sm:text-[10px] font-extrabold text-cyan-200">
-            <span className="flex items-center gap-0.5 sm:gap-1 truncate max-w-[46px] sm:max-w-[116px]">
-              <Compass className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-pink-400 shrink-0" />
+          <div className="w-full px-1 py-[1px] min-[640px]:[@media(min-height:541px)]:px-2 min-[640px]:[@media(min-height:541px)]:py-0.5 bg-[#0f172a] border-b border-cyan-500/40 flex items-center justify-between gap-0.5 min-[640px]:[@media(min-height:541px)]:gap-2 text-[7px] min-[640px]:[@media(min-height:541px)]:text-[10px] font-extrabold text-cyan-200 leading-tight">
+            <span className="flex items-center gap-0.5 min-[640px]:[@media(min-height:541px)]:gap-1 truncate max-w-[36px] min-[640px]:[@media(min-height:541px)]:max-w-[112px]">
+              <Compass className="w-2 h-2 min-[640px]:[@media(min-height:541px)]:w-3 min-[640px]:[@media(min-height:541px)]:h-3 text-pink-400 shrink-0" />
               <span className="truncate">{hud.streetName}</span>
             </span>
-            <span className="p-0.5 sm:px-1 rounded bg-cyan-500/20 text-cyan-200 border border-cyan-400/40 flex items-center shrink-0">
-              <Maximize2 className="w-2 h-2 sm:w-2.5 sm:h-2.5" />
+            <span className="p-[1px] min-[640px]:[@media(min-height:541px)]:px-1 rounded bg-cyan-500/20 text-cyan-200 border border-cyan-400/40 flex items-center shrink-0">
+              <Maximize2 className="w-1.5 h-1.5 min-[640px]:[@media(min-height:541px)]:w-2.5 min-[640px]:[@media(min-height:541px)]:h-2.5" />
             </span>
           </div>
 
-          <div className="relative w-[72px] h-[60px] sm:w-[144px] sm:h-[124px]">
+          <div className="relative w-[50px] h-[40px] min-[640px]:[@media(min-height:541px)]:w-[136px] min-[640px]:[@media(min-height:541px)]:h-[116px]">
             <svg
               viewBox={`${viewBoxMinX} ${viewBoxMinZ} ${radarSize} ${radarSize}`}
               className="w-full h-full block"
@@ -502,14 +520,14 @@ export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
             >
               {renderWorldSvgContents(hud, false)}
             </svg>
-            <div className="pointer-events-none absolute top-0.5 left-1/2 -translate-x-1/2 px-0.5 sm:px-1 rounded bg-[#090d16]/80 text-[7px] sm:text-[8px] font-extrabold text-cyan-300 leading-tight">
+            <div className="pointer-events-none absolute top-0.5 left-1/2 -translate-x-1/2 px-0.5 rounded bg-[#090d16]/80 text-[6px] min-[640px]:[@media(min-height:541px)]:text-[8px] font-extrabold text-cyan-300 leading-tight">
               N
             </div>
           </div>
         </button>
       </div>
 
-      {/* EXPANDABLE FULL KATHMANDU VALLEY MAP MODAL (Hills, Jungle & Bridges) */}
+      {/* EXPANDABLE FULL NEPAL 5-CITY MAP MODAL */}
       {open && (
         <div
           className="pointer-events-auto fixed inset-0 z-40 bg-[#050811]/88 flex items-center justify-center p-2 sm:p-4"
@@ -524,7 +542,7 @@ export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
                 <MapIcon className="w-4 h-4 text-pink-400 shrink-0" />
                 <div>
                   <h2 className="text-sm sm:text-base font-extrabold leading-tight">
-                    Kathmandu Valley Map · शहर, डाँडाकाँडा, जंगल र पुल नक्सा
+                    Nepal Cities Map · काठमाडौँ, पोखरा, भक्तपुर, चितवन र नगरकोट नक्सा
                   </h2>
                   <p className="text-[11px] text-cyan-300/85 font-semibold">
                     Current Location: <span className="text-amber-300">{hud.streetName}</span>
@@ -543,9 +561,11 @@ export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
               </button>
             </div>
 
-            <div className="relative flex-1 min-h-[260px] bg-[#0e141f] p-2 sm:p-3 overflow-hidden flex items-center justify-center">
+            <div className="relative flex-1 min-h-[260px] bg-[#0b111c] p-2 sm:p-3 overflow-hidden flex items-center justify-center">
               <svg
-                viewBox="-92 -55 256 128"
+                viewBox={`${STREET_WORLD_BOUNDS.minX - 16} ${STREET_WORLD_BOUNDS.minZ - 14} ${
+                  STREET_WORLD_BOUNDS.maxX - STREET_WORLD_BOUNDS.minX + 32
+                } ${STREET_WORLD_BOUNDS.maxZ - STREET_WORLD_BOUNDS.minZ + 28}`}
                 className="w-full h-full max-h-[68dvh] rounded-xl border border-slate-700"
               >
                 {renderWorldSvgContents(hud, true)}
@@ -588,7 +608,7 @@ export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
                 </span>
                 <span className="flex items-center gap-1">
                   <span className="inline-block w-3 h-2 rounded-sm bg-blue-600 border border-red-400" />
-                  Police Car
+                  Police Mobile
                 </span>
                 <span className="flex items-center gap-1">
                   <span className="inline-block w-2.5 h-2.5 rounded-full bg-blue-600 border border-red-500" />
@@ -600,7 +620,7 @@ export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
                 </span>
               </div>
               <span className="text-cyan-300/90 text-[10px]">
-                🏠 My Home (4 Rooms) · 🚓 Police Office · 🛫 Airport · 🚁 Helipad · 🌉 Bridges · ⛰️ Hills
+                🏙️ Kathmandu · ⛵ Pokhara · 🏯 Bhaktapur · 🦏 Chitwan · 🏔️ Nagarkot · 🛫 Airstrips & Helipads
               </span>
             </div>
           </div>
@@ -609,3 +629,4 @@ export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
     </>
   );
 }
+

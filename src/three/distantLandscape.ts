@@ -33,12 +33,17 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 
 import {
   AREA_ROADS,
+  PHEWA_BARAHI_ISLAND,
   getDrivableSurfaceHeight,
   getGodawariStreamCenterX,
   getGodawariStreamHalfWidth,
   getOuterHillTerrainHeight,
+  getRaptiRiverCenterZ,
+  getRaptiRiverHalfWidth,
   getRiverCenterZ,
   getRiverHalfWidth,
+  isInsidePhewaIsland,
+  isInsidePhewaLake,
 } from './streetAreaConfig';
 
 export { getRiverCenterZ, getRiverHalfWidth };
@@ -61,44 +66,49 @@ function getDistToNearestOuterRoad(x: number, z: number): number {
 }
 
 export function getValleyTerrainHeight(x: number, z: number): number {
+  const inBagmatiSpan = x >= -196.0 && x <= 218.0;
   const rCenter = getRiverCenterZ(x);
   const rHalfW = getRiverHalfWidth(x);
-  const distRiver = Math.abs(z - rCenter);
+  const distRiver = inBagmatiSpan ? Math.abs(z - rCenter) : 999;
 
-  // Far outer rim peaks & foothills beyond the drivable jungle/hill highway & airport network
-  const farNorthRim = smoothstep(-49.0, -112.0, z);
-  const farSideRim = Math.max(smoothstep(-82.0, -128.0, x), smoothstep(166.0, 208.0, x));
-  const farSouthRim = smoothstep(63.0, 92.0, z);
+  // Far outer valley rim beyond all 5 connected Nepali cities
+  const farNorthRim = smoothstep(-225.0, -285.0, z);
+  const farSideRim = Math.max(smoothstep(-355.0, -425.0, x), smoothstep(375.0, 445.0, x));
+  const farSouthRim = smoothstep(252.0, 305.0, z);
 
   const undulation =
-    Math.sin(x * 0.065 + 0.4) * Math.cos(z * 0.072 - 0.3) * 2.8 +
-    Math.sin(x * 0.14 - z * 0.09) * 1.35 +
-    Math.cos(x * 0.27 + z * 0.21) * 0.45;
+    Math.sin(x * 0.045 + 0.4) * Math.cos(z * 0.052 - 0.3) * 3.1 +
+    Math.sin(x * 0.11 - z * 0.07) * 1.45 +
+    Math.cos(x * 0.22 + z * 0.18) * 0.45;
 
   const rimBoost =
-    farNorthRim * (9.5 + Math.abs(Math.sin(x * 0.055)) * 4.8 + undulation * 0.7) +
-    farSideRim * (5.8 + undulation * 0.65) +
-    farSouthRim * (4.4 + undulation * 0.55);
+    farNorthRim * (14.0 + Math.abs(Math.sin(x * 0.032)) * 6.5 + undulation * 0.7) +
+    farSideRim * (7.5 + undulation * 0.65) +
+    farSouthRim * (5.2 + undulation * 0.55);
 
-  // Smooth base elevation shared directly with drivable Dandakanda & Jungle roads
+  // Smooth base elevation shared directly with drivable roads & highways
   const baseOuterH = getOuterHillTerrainHeight(x, z);
   const roadDist = getDistToNearestOuterRoad(x, z);
-  // Outside roadbed (+1.8m shoulder), hills swell naturally into grassy slopes & forest mounds
-  const offRoadSwellMask = smoothstep(1.2, 7.5, roadDist);
-  const localBerm = offRoadSwellMask * Math.max(-0.4, undulation * 0.85 + 1.2);
+  const offRoadSwellMask = smoothstep(1.4, 8.5, roadDist);
+  const localBerm = offRoadSwellMask * Math.max(-0.4, undulation * 0.8 + 1.15);
 
-  let h = baseOuterH + localBerm * smoothstep(52.0, 62.0, Math.max(Math.abs(x), Math.max(0, -z - 4), Math.max(0, z + 6))) + rimBoost;
+  let h =
+    baseOuterH +
+    localBerm * smoothstep(52.0, 62.0, Math.max(Math.abs(x), Math.max(0, -z - 4), Math.max(0, z + 6))) +
+    rimBoost;
 
-  const northBankClear = smoothstep(rHalfW + 0.6, rHalfW + 6.0, distRiver);
-  h *= northBankClear;
-
-  // Scenic Himalayan river gorge opening along center-north (north of Dandakanda Road)
-  if (z < -48) {
-    const gorgeMask = 1 - smoothstep(3.0, 13.0, Math.abs(x + Math.sin(z * 0.06) * 2.2));
-    h *= THREE.MathUtils.lerp(1.0, 0.38, gorgeMask);
+  if (inBagmatiSpan) {
+    const northBankClear = smoothstep(rHalfW + 0.6, rHalfW + 6.0, distRiver);
+    h *= northBankClear;
   }
 
-  // Dedicated scenic terraces for temples north of Bagmati river (smoothly preserved)
+  // Scenic Himalayan river gorge opening along center-north (z in -82..-48)
+  if (z < -48 && z > -140 && Math.abs(x) < 42) {
+    const gorgeMask = 1 - smoothstep(3.0, 14.0, Math.abs(x + Math.sin(z * 0.06) * 2.2));
+    h *= THREE.MathUtils.lerp(1.0, 0.42, gorgeMask);
+  }
+
+  // Dedicated scenic terraces for central Kathmandu temples north of Bagmati river
   const flattenPlateau = (px: number, pz: number, radius: number, targetY: number) => {
     const d = Math.hypot(x - px, z - pz);
     const blend = 1 - smoothstep(radius * 0.45, radius, d);
@@ -109,6 +119,8 @@ export function getValleyTerrainHeight(x: number, z: number): number {
   flattenPlateau(5.8, -33.5, 8.2, 4.9);
   flattenPlateau(14.8, -24.2, 4.8, 1.35);
   flattenPlateau(-12.8, -23.6, 4.6, 0.9);
+  // Pokhara World Peace Stupa Hilltop overlooking Phewa Lake
+  flattenPlateau(-356.0, 58.0, 9.5, 6.2);
 
   // Central stone ghat path leading from street alley to the Bagmati footbridge
   const inCentralPath =
@@ -118,35 +130,35 @@ export function getValleyTerrainHeight(x: number, z: number): number {
     h = THREE.MathUtils.lerp(h, 0.08, pathBlend);
   }
 
-  // Recessed Bagmati riverbed channel across full valley
-  if (distRiver < rHalfW + 1.8) {
+  // Recessed Bagmati riverbed channel
+  if (inBagmatiSpan && distRiver < rHalfW + 1.8) {
     const bankT = smoothstep(rHalfW - 0.5, rHalfW + 1.8, distRiver);
     const bedDepth = -1.25 + Math.sin(x * 0.25) * 0.08;
     h = THREE.MathUtils.lerp(bedDepth, Math.max(0.18, h), bankT);
   }
 
-  // South Godawari Forest Khola ravine channel under Godawari Jungle Pul (z >= 46.5)
-  if (z >= 45.5) {
+  // South Godawari Forest Khola ravine channel under Godawari Jungle Pul
+  if (z >= 45.5 && z <= 94.0) {
     const gCenter = getGodawariStreamCenterX(z);
     const gHalf = getGodawariStreamHalfWidth(z);
     const distG = Math.abs(x - gCenter);
     if (distG < gHalf + 2.2) {
-      const ravineMask = smoothstep(45.5, 48.0, z);
+      const ravineMask = smoothstep(45.5, 48.0, z) * (1 - smoothstep(86.0, 94.0, z));
       const bankT = smoothstep(gHalf - 0.4, gHalf + 2.2, distG);
       const bedY = THREE.MathUtils.lerp(h, -0.75, ravineMask);
       h = THREE.MathUtils.lerp(bedY, h, bankT);
     }
   }
 
-  // Pin outer roadbed terrain cleanly below road surface (incl. bridge approaches) so terrain never pokes through road
-  if (roadDist < 3.6) {
+  // Pin outer roadbed terrain cleanly below road surface so hills never poke through highways
+  if (roadDist < 4.2) {
     const outsideCore = Math.max(
       smoothstep(52.5, 57.0, Math.abs(x)),
       smoothstep(43.0, 47.5, z),
       smoothstep(-11.0, -15.5, z)
     );
     const exactRoadY = getDrivableSurfaceHeight(x, z) - 0.16;
-    const roadBlend = (1 - smoothstep(0.5, 3.6, roadDist)) * outsideCore;
+    const roadBlend = (1 - smoothstep(0.6, 4.2, roadDist)) * outsideCore;
     h = THREE.MathUtils.lerp(h, exactRoadY, roadBlend);
   }
 
@@ -157,54 +169,109 @@ export function getValleyTerrainHeight(x: number, z: number): number {
   const urbanMask = Math.max(inUrbanX, outUrbanZFront, outUrbanZBack);
   h = THREE.MathUtils.lerp(-0.22, h, urbanMask);
 
-  // Keep East Tribhuvan Airport tarmac & runway plateau cleanly flat slightly below airport apron (-0.18)
+  // Keep East Tribhuvan Airport plateau flat slightly below apron (-0.18)
   const airportFlatMask =
     smoothstep(83.5, 92.0, x) *
     (1 - smoothstep(159.0, 170.0, x)) *
     smoothstep(-16.0, -9.5, z) *
     (1 - smoothstep(46.0, 54.5, z));
-  h = THREE.MathUtils.lerp(h, -0.18, airportFlatMask);
+  h = lerp(h, -0.18, airportFlatMask);
+
+  // Regional City Basins: Pokhara (-0.22), Bhaktapur (-0.22), Chitwan (-0.22), Nagarkot (7.32)
+  const pokharaFlat =
+    smoothstep(-308.0, -294.0, x) *
+    (1 - smoothstep(-194.0, -178.0, x)) *
+    smoothstep(-48.0, -34.0, z) *
+    (1 - smoothstep(70.0, 84.0, z));
+  h = lerp(h, -0.22, pokharaFlat);
+
+  const bhaktapurFlat =
+    smoothstep(224.0, 238.0, x) *
+    (1 - smoothstep(358.0, 374.0, x)) *
+    smoothstep(-16.0, -2.0, z) *
+    (1 - smoothstep(114.0, 128.0, z));
+  h = lerp(h, -0.22, bhaktapurFlat);
+
+  const chitwanFlat =
+    smoothstep(-82.0, -68.0, x) *
+    (1 - smoothstep(94.0, 108.0, x)) *
+    smoothstep(140.0, 152.0, z) *
+    (1 - smoothstep(226.0, 238.0, z));
+  h = lerp(h, -0.22, chitwanFlat);
+
+  const nagarkotFlat =
+    smoothstep(48.0, 62.0, x) *
+    (1 - smoothstep(200.0, 218.0, x)) *
+    smoothstep(-146.0, -158.0, z) *
+    (1 - smoothstep(-212.0, -228.0, z));
+  h = lerp(h, 7.32, nagarkotFlat);
+
+  // Pokhara Phewa Lake carved basin + Barahi Temple Island
+  if (x >= -360.0 && x <= -290.0 && z >= -54.0 && z <= 82.0) {
+    if (isInsidePhewaIsland(x, z)) {
+      const islT =
+        1 -
+        smoothstep(
+          PHEWA_BARAHI_ISLAND.radius * 0.45,
+          PHEWA_BARAHI_ISLAND.radius,
+          Math.hypot(x - PHEWA_BARAHI_ISLAND.x, z - PHEWA_BARAHI_ISLAND.z)
+        );
+      h = lerp(-0.35, 0.36, islT);
+    } else if (isInsidePhewaLake(x, z)) {
+      h = -1.35;
+    }
+  }
+
+  // Far South Chitwan Rapti River channel
+  if (x >= -112.0 && x <= 132.0 && z >= 232.0 && z <= 258.0) {
+    const rpCenter = getRaptiRiverCenterZ(x);
+    const rpHalf = getRaptiRiverHalfWidth(x);
+    const distRp = Math.abs(z - rpCenter);
+    if (distRp < rpHalf + 2.2) {
+      const bankT = smoothstep(rpHalf - 0.5, rpHalf + 2.2, distRp);
+      h = lerp(-1.12, Math.max(0.12, h), bankT);
+    }
+  }
 
   return h;
 }
 
-// 5-Octave domain-warped ridged multifractal Himalayan heightfield
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+// 5-Octave domain-warped ridged multifractal Himalayan heightfield along the far Northern horizon
 function getHimalayaHeight(x: number, z: number): number {
-  const distZ = Math.max(0, -z - 60);
+  const distZ = Math.max(0, -z - 242);
   const edgeFade =
-    smoothstep(-60, -86, z) *
-    (1 - Math.max(smoothstep(-124, -152, x), smoothstep(178, 212, x)));
+    smoothstep(-242, -278, z) *
+    (1 - Math.max(smoothstep(-380, -445, x), smoothstep(435, 505, x)));
   if (edgeFade <= 0.001) return 0;
 
-  // Domain warp coordinates so ridges twist naturally like real tectonic folds
-  const wx = x + Math.sin(z * 0.045) * 8.5 + Math.cos(x * 0.03) * 4.2;
-  const wz = z + Math.cos(x * 0.042) * 7.5;
+  const wx = x + Math.sin(z * 0.025) * 14.0 + Math.cos(x * 0.018) * 7.5;
+  const wz = z + Math.cos(x * 0.022) * 12.0;
 
   const ridge = (nx: number, nz: number) => {
     const s = Math.sin(nx) * Math.cos(nz) + 0.45 * Math.sin(nx * 0.7 - nz * 0.9);
     return Math.max(0, 1 - Math.abs(s) * 0.78);
   };
 
-  // Rotated multi-octave arêtes (knife-edge mountain ridges)
-  const r1 = Math.pow(ridge(wx * 0.031 + 0.6, wz * 0.041 - 0.3), 1.85);
-  const r2 = Math.pow(ridge(wx * 0.068 - wz * 0.048 + 1.4, wz * 0.074 + wx * 0.032), 1.75) * 0.56;
-  const r3 = Math.pow(ridge(wx * 0.145 + wz * 0.09 - 0.8, wz * 0.155 - wx * 0.08), 1.65) * 0.28;
-  const r4 = Math.pow(ridge(wx * 0.29 - 1.2, wz * 0.31 + 0.7), 1.5) * 0.14;
-  // Fine glacial gully ribs
-  const couloir = Math.pow(Math.abs(Math.sin(wx * 0.42 + wz * 0.18)), 0.75) * 0.09;
+  const r1 = Math.pow(ridge(wx * 0.018 + 0.6, wz * 0.024 - 0.3), 1.85);
+  const r2 = Math.pow(ridge(wx * 0.042 - wz * 0.028 + 1.4, wz * 0.045 + wx * 0.02), 1.75) * 0.56;
+  const r3 = Math.pow(ridge(wx * 0.095 + wz * 0.05 - 0.8, wz * 0.098 - wx * 0.05), 1.65) * 0.28;
+  const r4 = Math.pow(ridge(wx * 0.19 - 1.2, wz * 0.21 + 0.7), 1.5) * 0.14;
+  const couloir = Math.pow(Math.abs(Math.sin(wx * 0.28 + wz * 0.12)), 0.75) * 0.09;
 
-  // Named Himalayan massif peaks with sharp directional spurs (arete ridges)
+  // Monumental Himalayan Massifs spanning Pokhara (Annapurna/Machhapuchhre) -> Langtang -> Everest East
   const peaks: { px: number; pz: number; rx: number; rz: number; amp: number; rot: number }[] = [
-    { px: -88, pz: -106, rx: 28, rz: 20, amp: 24, rot: 0.35 },
-    { px: -56, pz: -98, rx: 24, rz: 19, amp: 29, rot: -0.25 },
-    { px: -25, pz: -93, rx: 21, rz: 18, amp: 31, rot: 0.42 },
-    { px: -3, pz: -89, rx: 17, rz: 15, amp: 34.5, rot: -0.18 }, // Main central Machhapuchhre spire
-    { px: 11, pz: -96, rx: 18, rz: 16, amp: 37.5, rot: 0.22 }, // Towering twin massif behind valley
-    { px: 28, pz: -108, rx: 22, rz: 18, amp: 33, rot: -0.35 },
-    { px: 56, pz: -100, rx: 25, rz: 20, amp: 30, rot: 0.28 },
-    { px: 90, pz: -105, rx: 27, rz: 21, amp: 26, rot: -0.22 },
-    { px: -114, pz: -86, rx: 24, rz: 20, amp: 20, rot: 0.5 },
-    { px: 116, pz: -88, rx: 24, rz: 20, amp: 21, rot: -0.45 },
+    { px: -310, pz: -318, rx: 58, rz: 36, amp: 58, rot: 0.32 }, // Annapurna West / Machhapuchhre
+    { px: -220, pz: -306, rx: 52, rz: 34, amp: 54, rot: -0.24 },
+    { px: -125, pz: -322, rx: 55, rz: 35, amp: 52, rot: 0.38 }, // Manaslu / Ganesh Himal
+    { px: -22, pz: -310, rx: 48, rz: 32, amp: 64, rot: -0.18 }, // Langtang Lirung
+    { px: 42, pz: -324, rx: 50, rz: 34, amp: 68, rot: 0.22 },
+    { px: 135, pz: -312, rx: 48, rz: 32, amp: 62, rot: -0.3 }, // Dorje Lakpa behind Nagarkot
+    { px: 245, pz: -320, rx: 54, rz: 36, amp: 66, rot: 0.26 },
+    { px: 345, pz: -315, rx: 58, rz: 36, amp: 72, rot: -0.2 }, // Sagarmatha / Everest East Massif
   ];
 
   let peakBoost = 0;
@@ -215,7 +282,6 @@ function getHimalayaHeight(x: number, z: number): number {
     const s = Math.sin(p.rot);
     const lx = (dx * c - dz * s) / p.rx;
     const lz = (dx * s + dz * c) / p.rz;
-    // Star-shaped pyramidal ridge profile (sharp spurs radiating along X and Z axes!)
     const spur = Math.min(Math.abs(lx), Math.abs(lz)) * 0.34;
     const dist = Math.hypot(lx, lz) - spur * 0.45;
     const t = Math.max(0, 1 - dist);
@@ -224,7 +290,7 @@ function getHimalayaHeight(x: number, z: number): number {
     }
   }
 
-  const alpineBase = (r1 + r2 + r3 + r4 - couloir) * (6.2 + Math.min(20, distZ * 0.32));
+  const alpineBase = (r1 + r2 + r3 + r4 - couloir) * (10.5 + Math.min(34, distZ * 0.45));
   return Math.max(0, (alpineBase + peakBoost) * edgeFade);
 }
 
@@ -949,11 +1015,16 @@ export function buildDistantNepalLandscape(
   const disposableTextures: THREE.Texture[] = [];
 
   // ============================================================================
-  // 1. SCULPTED KATHMANDU VALLEY, DANDAKANDA HILLS & OUTER JUNGLE TERRAIN
+  // 1. SCULPTED EXPANDED NEPAL VALLEY, REGIONAL BASINS & HILL TERRAIN
   // ============================================================================
-  const terrainGeo = new THREE.PlaneGeometry(420, 260, isSoftwareGl ? 96 : 124, isSoftwareGl ? 68 : 88);
+  const terrainGeo = new THREE.PlaneGeometry(
+    940,
+    650,
+    isSoftwareGl ? 108 : 140,
+    isSoftwareGl ? 78 : 100
+  );
   terrainGeo.rotateX(-Math.PI / 2);
-  terrainGeo.translate(32, 0, -25);
+  terrainGeo.translate(30, 0, 15);
 
   const tPos = terrainGeo.attributes.position as THREE.BufferAttribute;
   const tColors = new Float32Array(tPos.count * 3);
@@ -965,10 +1036,12 @@ export function buildDistantNepalLandscape(
     const y = getValleyTerrainHeight(x, z);
     tPos.setY(i, y);
 
-    const distRiver = Math.abs(z - getRiverCenterZ(x));
+    const inBagmati = x >= -196.0 && x <= 218.0;
+    const distRiver = inBagmati ? Math.abs(z - getRiverCenterZ(x)) : 999;
     const rHalf = getRiverHalfWidth(x);
+    const inLake = x >= -355.0 && x <= -294.0 && z >= -50.0 && z <= 78.0 && isInsidePhewaLake(x, z);
 
-    if (distRiver < rHalf + 0.5 && y < 0.05) {
+    if (inLake || (distRiver < rHalf + 0.5 && y < 0.05)) {
       cTmp.setHex(0x69655e);
     } else if (distRiver < rHalf + 2.2 && y < 0.45) {
       cTmp.setHex(0x8e8679);
@@ -989,7 +1062,7 @@ export function buildDistantNepalLandscape(
   terrainGeo.computeVertexNormals();
 
   const hillTex = makeHillTerrainTexture(maxAniso);
-  hillTex.repeat.set(22, 18);
+  hillTex.repeat.set(42, 32);
   disposableTextures.push(hillTex);
   const terrainMat = new THREE.MeshStandardMaterial({
     map: hillTex,
@@ -1002,13 +1075,13 @@ export function buildDistantNepalLandscape(
   group.add(terrainMesh);
 
   // ============================================================================
-  // 2. HYPER-DETAILED SNOW-CAPPED HIMALAYAS (HIMAL) + ALPINE CLOUD WISPS
+  // 2. HYPER-DETAILED SNOW-CAPPED HIMALAYAS (FAR NORTH HORIZON) + CLOUD WISPS
   // ============================================================================
-  const himalSegX = isSoftwareGl ? 104 : 132;
+  const himalSegX = isSoftwareGl ? 116 : 144;
   const himalSegZ = isSoftwareGl ? 28 : 38;
-  const himalGeo = new THREE.PlaneGeometry(390, 86, himalSegX, himalSegZ);
+  const himalGeo = new THREE.PlaneGeometry(1060, 130, himalSegX, himalSegZ);
   himalGeo.rotateX(-Math.PI / 2);
-  himalGeo.translate(30, 0, -102);
+  himalGeo.translate(30, 0, -315);
 
   const hPos = himalGeo.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < hPos.count; i++) {
@@ -1032,15 +1105,14 @@ export function buildDistantNepalLandscape(
     const nx = hNorm.getX(i);
     const ny = hNorm.getY(i);
 
-    const snowLine = 6.4 + Math.sin(x * 0.14) * 1.4 + Math.cos(z * 0.18) * 1.0;
-    const altitudeFactor = smoothstep(snowLine - 1.6, snowLine + 3.2, y);
-    // Steep knife-edge granite faces shed snow cleanly while glacier couloirs hold snow
-    const gullySnow = Math.max(0, Math.sin(x * 0.44 + z * 0.22)) * 0.18;
+    const snowLine = 14.5 + Math.sin(x * 0.08) * 2.2 + Math.cos(z * 0.12) * 1.4;
+    const altitudeFactor = smoothstep(snowLine - 2.4, snowLine + 5.5, y);
+    const gullySnow = Math.max(0, Math.sin(x * 0.34 + z * 0.18)) * 0.18;
     const slopeFactor = smoothstep(0.5, 0.75, ny + gullySnow);
     const snowCover = THREE.MathUtils.clamp(altitudeFactor * slopeFactor, 0, 1);
 
     const sunFacing = smoothstep(-0.35, 0.48, nx);
-    cTmp.lerpColors(rockDark, slateMid, smoothstep(3, 15, y));
+    cTmp.lerpColors(rockDark, slateMid, smoothstep(5, 24, y));
 
     const snowTint = cTmp.clone().lerpColors(glacierShadow, snowBright, sunFacing);
     cTmp.lerp(snowTint, snowCover);
@@ -1052,15 +1124,15 @@ export function buildDistantNepalLandscape(
   himalGeo.setAttribute('color', new THREE.BufferAttribute(hColors, 3));
 
   const rockTex = makeHimalayanRockTexture(maxAniso);
-  rockTex.repeat.set(18, 7);
+  rockTex.repeat.set(36, 9);
   const rockBumpTex = makeHimalayanBumpTexture(maxAniso);
-  rockBumpTex.repeat.set(22, 8);
+  rockBumpTex.repeat.set(42, 10);
   disposableTextures.push(rockTex, rockBumpTex);
 
   const himalMat = new THREE.MeshStandardMaterial({
     map: rockTex,
     bumpMap: rockBumpTex,
-    bumpScale: 0.28,
+    bumpScale: 0.32,
     vertexColors: true,
     roughness: 0.72,
     metalness: 0.04,
@@ -1077,29 +1149,29 @@ export function buildDistantNepalLandscape(
   });
   const mistGeo = new THREE.SphereGeometry(1, 10, 6);
   const mistSpecs: [number, number, number, number, number][] = [
-    [-46, 11.2, -74, 15, 0.42],
-    [-12, 10.6, -68, 12, 0.35],
-    [18, 12.2, -78, 14, 0.46],
-    [52, 11.8, -75, 16, 0.32],
+    [-220, 22.0, -280, 32, 0.42],
+    [-65, 24.5, -274, 28, 0.35],
+    [85, 26.0, -282, 34, 0.46],
+    [240, 25.0, -278, 36, 0.32],
   ];
   mistSpecs.forEach(([mx, my, mz, mw, spd], idx) => {
     const mist = new THREE.Mesh(mistGeo, mistMat);
     mist.position.set(mx, my, mz);
-    mist.scale.set(mw, 1.35, 3.2);
+    mist.scale.set(mw, 2.4, 6.2);
     group.add(mist);
     animatedMist.push({ mesh: mist, baseX: mx, phase: idx * 1.4, speed: spd });
   });
 
   // ============================================================================
-  // 3. FLOWING 3D HIMALAYAN RIVER (KHOLA) + STONE GHAT + INSTANCED BOULDERS
+  // 3. FLOWING RIVERS, POKHARA PHEWA LAKE & CHITWAN RAPTI STREAM
   // ============================================================================
   const riverWaterTex = makeRiverWaterTexture(maxAniso);
-  riverWaterTex.repeat.set(14, 1);
+  riverWaterTex.repeat.set(22, 1);
   const riverBumpTex = makeRiverBumpTexture(maxAniso);
-  riverBumpTex.repeat.set(18, 2);
+  riverBumpTex.repeat.set(26, 2);
   disposableTextures.push(riverWaterTex, riverBumpTex);
 
-  const riverSegX = 112;
+  const riverSegX = 124;
   const riverSegZ = 10;
   const riverGeo = new THREE.BufferGeometry();
   const rVerts: number[] = [];
@@ -1108,14 +1180,14 @@ export function buildDistantNepalLandscape(
 
   for (let ix = 0; ix <= riverSegX; ix++) {
     const u = ix / riverSegX;
-    const x = THREE.MathUtils.lerp(-140, 210, u);
+    const x = THREE.MathUtils.lerp(-194, 216, u);
     const cz = getRiverCenterZ(x);
     const hw = getRiverHalfWidth(x) + 0.55;
     for (let iz = 0; iz <= riverSegZ; iz++) {
       const v = iz / riverSegZ;
       const z = THREE.MathUtils.lerp(cz - hw, cz + hw, v);
       rVerts.push(x, -0.32, z);
-      rUvs.push(u * 16, v);
+      rUvs.push(u * 22, v);
     }
   }
   for (let ix = 0; ix < riverSegX; ix++) {
@@ -1195,6 +1267,72 @@ export function buildDistantNepalLandscape(
   const gStreamMesh = new THREE.Mesh(gStreamGeo, riverMat);
   gStreamMesh.receiveShadow = !isSoftwareGl;
   group.add(gStreamMesh);
+
+  // Pokhara Phewa Lake shimmering water plane & Barahi Island Pier
+  const phewaGeo = new THREE.PlaneGeometry(58, 124, 18, 28);
+  phewaGeo.rotateX(-Math.PI / 2);
+  phewaGeo.translate(-324.5, -0.28, 14.0);
+  const phewaMesh = new THREE.Mesh(phewaGeo, riverMat);
+  phewaMesh.receiveShadow = !isSoftwareGl;
+  group.add(phewaMesh);
+
+  // Colorful moored Phewa Lake wooden rowboats (Doonga) & Lakeside Ghat Pier
+  const pierWoodMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.85 });
+  const lakesidePier = new THREE.Mesh(new THREE.BoxGeometry(8.5, 0.24, 2.6), pierWoodMat);
+  lakesidePier.position.set(-298.5, 0.12, 18.0);
+  group.add(lakesidePier);
+
+  const boatColors = [0x0ea5e9, 0xf59e0b, 0xef4444, 0x10b981];
+  boatColors.forEach((bHex, bIdx) => {
+    const boatGroup = new THREE.Group();
+    const hull = new THREE.Mesh(
+      new THREE.BoxGeometry(3.2, 0.42, 1.05),
+      new THREE.MeshStandardMaterial({ color: bHex, roughness: 0.65 })
+    );
+    boatGroup.add(hull);
+    const bench = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.96), pierWoodMat);
+    bench.position.y = 0.22;
+    boatGroup.add(bench);
+    boatGroup.position.set(-304.0 - bIdx * 3.8, -0.16, 10.0 + bIdx * 6.5);
+    boatGroup.rotation.y = 0.25 + bIdx * 0.4;
+    group.add(boatGroup);
+  });
+
+  // Chitwan Rapti River channel south of Sauraha Safari City
+  const raptiSegX = 64;
+  const raptiSegZ = 8;
+  const raptiGeo = new THREE.BufferGeometry();
+  const rpVerts: number[] = [];
+  const rpUvs: number[] = [];
+  const rpIndices: number[] = [];
+  for (let ix = 0; ix <= raptiSegX; ix++) {
+    const u = ix / raptiSegX;
+    const x = THREE.MathUtils.lerp(-108, 128, u);
+    const cz = getRaptiRiverCenterZ(x);
+    const hw = getRaptiRiverHalfWidth(x) + 0.55;
+    for (let iz = 0; iz <= raptiSegZ; iz++) {
+      const v = iz / raptiSegZ;
+      const z = THREE.MathUtils.lerp(cz - hw, cz + hw, v);
+      rpVerts.push(x, -0.26, z);
+      rpUvs.push(u * 16, v);
+    }
+  }
+  for (let ix = 0; ix < raptiSegX; ix++) {
+    for (let iz = 0; iz < raptiSegZ; iz++) {
+      const a = ix * (raptiSegZ + 1) + iz;
+      const b = a + 1;
+      const c = (ix + 1) * (raptiSegZ + 1) + iz;
+      const d = c + 1;
+      rpIndices.push(a, b, c, b, d, c);
+    }
+  }
+  raptiGeo.setAttribute('position', new THREE.Float32BufferAttribute(rpVerts, 3));
+  raptiGeo.setAttribute('uv', new THREE.Float32BufferAttribute(rpUvs, 2));
+  raptiGeo.setIndex(rpIndices);
+  raptiGeo.computeVertexNormals();
+  const raptiMesh = new THREE.Mesh(raptiGeo, riverMat);
+  raptiMesh.receiveShadow = !isSoftwareGl;
+  group.add(raptiMesh);
 
   const ghatStoneMat = new THREE.MeshStandardMaterial({ color: 0x78716c, roughness: 0.9 });
   const ghatPath = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.18, 4.6), ghatStoneMat);
@@ -1348,10 +1486,43 @@ export function buildDistantNepalLandscape(
   westShrine.rotation.y = 0.32;
   group.add(westShrine);
 
+  // Regional City Iconic Monuments (Pokhara Barahi + Peace Stupa, Bhaktapur Nyatapola, Nagarkot View Tower)
+  const barahiTemple = createNewariPagodaMandir(maxAniso, 0.92, disposableTextures);
+  barahiTemple.position.set(-322.0, 0.36, 18.0);
+  barahiTemple.rotation.y = Math.PI * 0.5;
+  group.add(barahiTemple);
+
+  const pokharaStupa = createNepaliStupa(maxAniso, animatedFlags, 1.55, disposableTextures);
+  pokharaStupa.position.set(-356.0, getValleyTerrainHeight(-356.0, 58.0), 58.0);
+  group.add(pokharaStupa);
+
+  const bhaktapurNyatapola = createNewariPagodaMandir(maxAniso, 1.65, disposableTextures);
+  bhaktapurNyatapola.position.set(295.0, 0.0, 34.0);
+  group.add(bhaktapurNyatapola);
+
+  // Nagarkot Himalayan View Tower (x: 132, z: -206)
+  const towerY = getValleyTerrainHeight(132.0, -206.0);
+  const nagarkotTower = new THREE.Group();
+  nagarkotTower.position.set(132.0, towerY, -206.0);
+  const twBaseMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.72 });
+  const twAccentMat = new THREE.MeshStandardMaterial({ color: 0x7c3aed, roughness: 0.55 });
+  const twDeck = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 4.6, 0.6, 12), twBaseMat);
+  twDeck.position.y = 0.3;
+  nagarkotTower.add(twDeck);
+  const twShaft = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.9, 10.5, 10), twBaseMat);
+  twShaft.position.y = 5.5;
+  nagarkotTower.add(twShaft);
+  const twObs = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 2.8, 1.4, 12), twAccentMat);
+  twObs.position.y = 11.2;
+  nagarkotTower.add(twObs);
+  const twCap = new THREE.Mesh(new THREE.ConeGeometry(3.6, 2.4, 12), twBaseMat);
+  twCap.position.y = 13.1;
+  nagarkotTower.add(twCap);
+  group.add(nagarkotTower);
+
   // ============================================================================
-  // 5. HERO BOTANICAL TREES ALONG NEAR RIVERBANK & TEMPLE GROVE + SCULPTED JUNGLE
+  // 5. HERO BOTANICAL TREES ALONG NEAR RIVERBANK & EXPANDED NEPAL FORESTS
   // ============================================================================
-  // Detailed botanical Peepal & Blossom trees framing the riverbank & ghat entrance
   const heroGroveSpecs: {
     x: number;
     z: number;
@@ -1379,8 +1550,8 @@ export function buildDistantNepalLandscape(
     animatedCanopies.push({ obj: canopyGroup, phase: idx * 0.9 });
   });
 
-  // Sculpted 4-Part Himalayan Pine / Deodar Forest (3 scalloped bough tiers + bark trunk)
-  const pineCount = isSoftwareGl ? 170 : 280;
+  // Sculpted 4-Part Himalayan Pine / Deodar Forest across hills & highway corridors
+  const pineCount = isSoftwareGl ? 240 : 420;
   const trunkGeo = new THREE.CylinderGeometry(0.1, 0.17, 1.7, 7);
   trunkGeo.translate(0, 0.85, 0);
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x452d1e, roughness: 0.94 });
@@ -1398,23 +1569,37 @@ export function buildDistantNepalLandscape(
   const pinePalette = [0x1c4b2b, 0x245932, 0x2c6639, 0x194025, 0x346b3b];
 
   const isValidForestSpot = (tx: number, tz: number): boolean => {
-    // Keep clear of every drivable road, bridge, and shoulder across city, hills, and jungle
-    if (getDistToNearestOuterRoad(tx, tz) < 2.2) return false;
-    // Keep clear of expanded Kathmandu street district & East Tribhuvan Airport plateau
+    // Keep clear of every drivable road, bridge, and shoulder across all 5 cities
+    if (getDistToNearestOuterRoad(tx, tz) < 3.0) return false;
+    // Clear Kathmandu central district & Tribhuvan Airport plateau
     if (Math.abs(tx) < 55.5 && tz > -14.8 && tz < 45.5) return false;
     if (tx > 86.0 && tx < 164.0 && tz > -15.5 && tz < 50.5) return false;
-    // Keep clear of Bagmati river and South Godawari Forest Stream
-    const distR = Math.abs(tz - getRiverCenterZ(tx));
-    if (distR < getRiverHalfWidth(tx) + 1.5) return false;
-    if (tz > 45.0) {
+    // Clear Pokhara Lakeside basin & Phewa Lake
+    if (tx > -358.0 && tx < -190.0 && tz > -52.0 && tz < 80.0) return false;
+    // Clear Bhaktapur Heritage basin
+    if (tx > 228.0 && tx < 368.0 && tz > -12.0 && tz < 122.0) return false;
+    // Clear Chitwan Safari basin & Bharatpur Airstrip
+    if (tx > -78.0 && tx < 104.0 && tz > 144.0 && tz < 236.0) return false;
+    // Clear Nagarkot Mountain Town central plaza & Helipad
+    if (tx > 64.0 && tx < 200.0 && tz > -216.0 && tz < -144.0) return false;
+    // Clear Bagmati, Godawari, and Rapti waterways
+    if (tx >= -196.0 && tx <= 218.0) {
+      const distR = Math.abs(tz - getRiverCenterZ(tx));
+      if (distR < getRiverHalfWidth(tx) + 1.8) return false;
+    }
+    if (tz > 45.0 && tz < 94.0) {
       const distG = Math.abs(tx - getGodawariStreamCenterX(tz));
-      if (distG < getGodawariStreamHalfWidth(tz) + 1.5) return false;
+      if (distG < getGodawariStreamHalfWidth(tz) + 1.8) return false;
+    }
+    if (tx >= -110.0 && tx <= 130.0 && tz >= 230.0 && tz <= 260.0) {
+      if (Math.abs(tz - getRaptiRiverCenterZ(tx)) < getRaptiRiverHalfWidth(tx) + 2.0) return false;
     }
     if (Math.abs(tx) < 3.0 && tz <= -10 && tz >= -23) return false;
     if (Math.hypot(tx - -0.7, tz - -26.0) < 4.5) return false;
     if (Math.hypot(tx - 5.8, tz - -33.5) < 4.8) return false;
     if (Math.hypot(tx - 14.8, tz - -24.2) < 4.0) return false;
     if (Math.hypot(tx - -12.8, tz - -23.6) < 3.8) return false;
+    if (Math.hypot(tx - 132.0, tz - -206.0) < 6.5) return false;
     return true;
   };
 
@@ -1425,35 +1610,35 @@ export function buildDistantNepalLandscape(
     const zone = rand();
     let tx: number;
     let tz: number;
-    if (zone < 0.36) {
-      // North Dandakanda Hill & Himalayan foothills
-      tx = (rand() - 0.5) * 196;
-      tz = -22.5 - rand() * 58;
-    } else if (zone < 0.58) {
-      // West Nagarjun Jungle Hills
-      tx = -56.0 - rand() * 48;
-      tz = -45 + rand() * 116;
-    } else if (zone < 0.80) {
-      // East Gokarna Jungle Hills
-      tx = 56.0 + rand() * 48;
-      tz = -45 + rand() * 116;
+    if (zone < 0.28) {
+      // North Dandakanda & Nagarkot foothills
+      tx = -220 + rand() * 480;
+      tz = -24.0 - rand() * 195;
+    } else if (zone < 0.52) {
+      // West Nagarjun -> Prithvi Highway -> Pokhara hills
+      tx = -58.0 - rand() * 310;
+      tz = -95 + rand() * 210;
+    } else if (zone < 0.76) {
+      // East Gokarna -> Araniko Highway -> Bhaktapur hills
+      tx = 58.0 + rand() * 330;
+      tz = -95 + rand() * 235;
     } else {
-      // South Phulchoki Jungle & Godawari Hills
-      tx = (rand() - 0.5) * 190;
-      tz = 45.0 + rand() * 34;
+      // South Phulchoki -> Chitwan jungle corridor
+      tx = -190 + rand() * 380;
+      tz = 46.0 + rand() * 205;
     }
 
     if (!isValidForestSpot(tx, tz)) continue;
     const ty = getValleyTerrainHeight(tx, tz);
     if (ty < 0.12) continue;
 
-    const s = (0.82 + rand() * 0.62) * (tz < -50 ? 1.25 : 1.0);
+    const s = (0.85 + rand() * 0.72) * (tz < -90 ? 1.35 : 1.05);
     dummy.position.set(tx, ty - 0.08, tz);
     dummy.rotation.set((rand() - 0.5) * 0.08, rand() * Math.PI * 2, (rand() - 0.5) * 0.08);
     dummy.scale.set(
-      s * (0.9 + rand() * 0.2),
-      s * (0.88 + rand() * 0.28),
-      s * (0.9 + rand() * 0.2)
+      s * (0.9 + rand() * 0.22),
+      s * (0.88 + rand() * 0.3),
+      s * (0.9 + rand() * 0.22)
     );
     dummy.updateMatrix();
 
@@ -1482,8 +1667,8 @@ export function buildDistantNepalLandscape(
   });
   group.add(pineTrunks, pineTiers1, pineTiers2, pineTiers3);
 
-  // Broadleaf Sal & Blooming Laliguras Trees (4-Part Forked Branches + 3 Sculpted Crowns)
-  const broadCount = isSoftwareGl ? 85 : 145;
+  // Broadleaf Sal & Blooming Laliguras Trees across Valley & Safari Corridors
+  const broadCount = isSoftwareGl ? 130 : 230;
   const broadTrunkGeo = new THREE.CylinderGeometry(0.09, 0.15, 1.45, 7);
   broadTrunkGeo.translate(0, 0.72, 0);
   const crownGeo1 = new THREE.IcosahedronGeometry(0.88, 1);
@@ -1511,22 +1696,22 @@ export function buildDistantNepalLandscape(
     const zZone = rand();
     let tx: number;
     let tz: number;
-    if (zZone < 0.35) {
-      tx = (rand() - 0.5) * 165;
-      tz = -21.5 - rand() * 38;
-    } else if (zZone < 0.72) {
+    if (zZone < 0.28) {
+      tx = -210 + rand() * 440;
+      tz = -22.5 - rand() * 175;
+    } else if (zZone < 0.65) {
       const side = rand() > 0.5 ? 1 : -1;
-      tx = side * (56.0 + rand() * 38);
-      tz = -40 + rand() * 104;
+      tx = side * (58.0 + rand() * 290);
+      tz = -80 + rand() * 210;
     } else {
-      tx = (rand() - 0.5) * 165;
-      tz = 45.0 + rand() * 28;
+      tx = -160 + rand() * 320;
+      tz = 46.0 + rand() * 205;
     }
     if (!isValidForestSpot(tx, tz)) continue;
     const ty = getValleyTerrainHeight(tx, tz);
     if (ty < 0.08) continue;
 
-    const s = 0.78 + rand() * 0.54;
+    const s = 0.86 + rand() * 0.65;
     dummy.position.set(tx, ty - 0.06, tz);
     dummy.rotation.set(0, rand() * Math.PI * 2, 0);
     dummy.scale.set(s, s * (0.9 + rand() * 0.22), s);

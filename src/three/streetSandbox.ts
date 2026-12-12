@@ -317,20 +317,20 @@ function getVehicleStats(kind: VehicleKind) {
       };
     case 'plane':
       return {
-        maxSpeed: 26.0,
-        reverseSpeed: 3.4,
-        accel: 10.5,
-        turnRate: 1.55,
+        maxSpeed: 34.0,
+        reverseSpeed: 3.8,
+        accel: 14.5,
+        turnRate: 1.65,
         halfLen: 2.25,
         halfWid: 1.48,
         centerOffset: 0.08,
       };
     case 'helicopter':
       return {
-        maxSpeed: 18.5,
-        reverseSpeed: 4.5,
-        accel: 11.5,
-        turnRate: 2.2,
+        maxSpeed: 27.0,
+        reverseSpeed: 4.8,
+        accel: 14.0,
+        turnRate: 2.35,
         halfLen: 2.15,
         halfWid: 0.86,
         centerOffset: -0.45,
@@ -660,6 +660,7 @@ export class StreetSandbox {
   private isGameOver = false;
   private heroHurtAt = 0;
   private wantedStars = 0;
+  private policeKillAlerted = false;
   private wantedDecayTimer = 0;
   private comboHits = 0;
   private comboResetTimer = 0;
@@ -2016,6 +2017,18 @@ export class StreetSandbox {
       metalness: 0.45,
     });
 
+    const brickMatCache = new Map<string, THREE.MeshStandardMaterial>();
+    const getBrickMat = (hex: string, repeatX: number): THREE.MeshStandardMaterial => {
+      const key = `${hex}_${repeatX}`;
+      const existing = brickMatCache.get(key);
+      if (existing) return existing;
+      const tex = makeBrickWallTexture(hex, '#c7b8a1', this.maxAniso);
+      tex.repeat.set(repeatX, 2);
+      const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.86 });
+      brickMatCache.set(key, mat);
+      return mat;
+    };
+
     for (const b of AREA_BUILDINGS) {
       if (b.id === 'police_office') {
         const stationMesh = createPoliceStationMesh(this.maxAniso);
@@ -2038,14 +2051,13 @@ export class StreetSandbox {
       }
 
       const bGroup = new THREE.Group();
-      bGroup.position.set(b.x, 0, b.z);
+      bGroup.position.set(b.x, getSurfaceHeight(b.x, b.z), b.z);
       bGroup.rotation.y = b.rotY;
 
-      const brickTex = makeBrickWallTexture(b.brickHex, '#c7b8a1', this.maxAniso);
-      brickTex.repeat.set(Math.max(1, Math.round(b.w / 2.2)), 2);
+      const brickRepeatX = Math.max(1, Math.round(b.w / 2.2));
       const body = new THREE.Mesh(
         new THREE.BoxGeometry(b.w, b.h, b.d),
-        new THREE.MeshStandardMaterial({ map: brickTex, roughness: 0.86 })
+        getBrickMat(b.brickHex, brickRepeatX)
       );
       body.position.set(0, b.h * 0.5, 0);
       if (!this.isSoftwareGl) {
@@ -2545,7 +2557,74 @@ export class StreetSandbox {
 
     areaGroup.add(airportGroup);
 
-    // 7. Parked Vehicles Across City, Police Office, Everest Motors, Dandakanda & Tribhuvan Airport
+    // 6c. Regional City Airstrips & Helipads (Pokhara, Bhaktapur, Chitwan Bharatpur, Nagarkot)
+    const addRegionalHelipad = (hx: number, hz: number) => {
+      const hy = getSurfaceHeight(hx, hz);
+      const padBase = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 4.4, 0.08, 24), apronMat);
+      padBase.position.set(hx, hy - 0.02, hz);
+      padBase.receiveShadow = !this.isSoftwareGl;
+      areaGroup.add(padBase);
+
+      const hRing = new THREE.Mesh(new THREE.RingGeometry(2.7, 3.05, 24), markingYellowMat);
+      hRing.rotation.x = -Math.PI / 2;
+      hRing.position.set(hx, hy + 0.025, hz);
+      areaGroup.add(hRing);
+
+      for (const [bx, bz, bw, bd] of [
+        [-0.85, 0, 0.34, 2.2],
+        [0.85, 0, 0.34, 2.2],
+        [0, 0, 1.7, 0.34],
+      ]) {
+        const bar = new THREE.Mesh(new THREE.PlaneGeometry(bw, bd), markingWhiteMat);
+        bar.rotation.x = -Math.PI / 2;
+        bar.position.set(hx + bx, hy + 0.03, hz + bz);
+        areaGroup.add(bar);
+      }
+    };
+
+    // Pokhara Lakeside Airstrip (N-S 26m x 8m strip at x=-220, z=36) & Helipad (-232, 36)
+    const pkrApron = new THREE.Mesh(new THREE.BoxGeometry(24.0, 0.06, 28.0), apronMat);
+    pkrApron.position.set(-226.0, -0.025, 36.0);
+    pkrApron.receiveShadow = !this.isSoftwareGl;
+    areaGroup.add(pkrApron);
+
+    const pkrRunway = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.08, 26.0), runwayMat);
+    pkrRunway.position.set(-220.0, -0.015, 36.0);
+    pkrRunway.receiveShadow = !this.isSoftwareGl;
+    areaGroup.add(pkrRunway);
+    for (let d = 0; d < 5; d++) {
+      const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 2.2), markingWhiteMat);
+      dash.rotation.x = -Math.PI / 2;
+      dash.position.set(-220.0, 0.03, 27.0 + d * 4.5);
+      areaGroup.add(dash);
+    }
+    addRegionalHelipad(-232.0, 36.0);
+
+    // Bhaktapur Helipad (x=334, z=26)
+    addRegionalHelipad(334.0, 26.0);
+
+    // Bharatpur / Chitwan Airstrip (E-W 28m x 10m strip at x=68, z=205) & Helipad (56, 180)
+    const ctwApron = new THREE.Mesh(new THREE.BoxGeometry(32.0, 0.06, 14.0), apronMat);
+    ctwApron.position.set(68.0, -0.025, 205.0);
+    ctwApron.receiveShadow = !this.isSoftwareGl;
+    areaGroup.add(ctwApron);
+
+    const ctwRunway = new THREE.Mesh(new THREE.BoxGeometry(28.0, 0.08, 10.0), runwayMat);
+    ctwRunway.position.set(68.0, -0.015, 205.0);
+    ctwRunway.receiveShadow = !this.isSoftwareGl;
+    areaGroup.add(ctwRunway);
+    for (let d = 0; d < 5; d++) {
+      const dash = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 0.34), markingWhiteMat);
+      dash.rotation.x = -Math.PI / 2;
+      dash.position.set(57.0 + d * 5.5, 0.03, 205.0);
+      areaGroup.add(dash);
+    }
+    addRegionalHelipad(56.0, 180.0);
+
+    // Nagarkot Mountain Helipad (x=173, z=-178 on 7.5m ridge plateau)
+    addRegionalHelipad(173.0, -178.0);
+
+    // 7. Parked Vehicles Across Kathmandu, Police Office, Airport & Regional Cities
     this.spawnStaticVehicle('parked_police_office_1', 'police_car', 15.1, 13.75, Math.PI);
     this.spawnStaticVehicle('parked_police_office_2', 'police_car', 8.5, 13.75, 0);
     this.spawnStaticVehicle('parked_bakery_scooter', 'scooter', -31.5, -1.0, 0.15);
@@ -2558,7 +2637,22 @@ export class StreetSandbox {
     this.spawnStaticVehicle('parked_runway_plane_2', 'plane', 145.0, 39.0, Math.PI / 2);
     this.spawnStaticVehicle('parked_airport_helicopter', 'helicopter', 123.5, 31.0, Math.PI * 0.75);
 
-    // 8. Live Cruising Traffic Across City Grid, Bridges, Dandakanda Ridge, Airport Blvd & Jungle Loops
+    // Regional Parked Planes, Helicopters & Ground Vehicles
+    this.spawnStaticVehicle('parked_pokhara_plane', 'plane', -220.0, 29.0, Math.PI / 2);
+    this.spawnStaticVehicle('parked_pokhara_heli', 'helicopter', -232.0, 36.0, 0.0);
+    this.spawnStaticVehicle('parked_pokhara_car', 'car', -274.0, 10.0, 0.0);
+    this.spawnStaticVehicle('parked_pokhara_scooter', 'scooter', -260.0, 6.0, Math.PI);
+    this.spawnStaticVehicle('parked_bhaktapur_heli', 'helicopter', 334.0, 26.0, Math.PI);
+    this.spawnStaticVehicle('parked_bhaktapur_car', 'car', 272.0, 22.5, 0.0);
+    this.spawnStaticVehicle('parked_bhaktapur_bus', 'sajha_bus', 284.0, 62.5, 0.0);
+    this.spawnStaticVehicle('parked_chitwan_plane', 'plane', 60.0, 205.0, 0.0);
+    this.spawnStaticVehicle('parked_chitwan_heli', 'helicopter', 56.0, 180.0, -Math.PI / 2);
+    this.spawnStaticVehicle('parked_chitwan_car', 'car', -18.0, 187.5, 0.0);
+    this.spawnStaticVehicle('parked_chitwan_tempo', 'safa_tempo', 18.0, 196.5, Math.PI);
+    this.spawnStaticVehicle('parked_nagarkot_heli', 'helicopter', 173.0, -178.0, Math.PI);
+    this.spawnStaticVehicle('parked_nagarkot_car', 'car', 104.0, -189.0, 0.0);
+
+    // 8. Live Cruising Traffic Across City Grid, Highways & Regional Cities
     this.spawnAreaTrafficVehicle('traffic_patan_tempo', 'safa_tempo', 'x', -24, 19.6, 3.2, -74, 74);
     this.spawnAreaTrafficVehicle('traffic_patan_car', 'car', 'x', 18, 16.4, -4.1, -74, 74);
     this.spawnAreaTrafficVehicle('traffic_ring_scooter', 'scooter', 'x', -14, 39.6, 2.9, -74, 74);
@@ -2570,8 +2664,16 @@ export class StreetSandbox {
     this.spawnAreaTrafficVehicle('traffic_swayambhu_bridge_bus', 'sajha_bus', 'z', -44.4, -28.0, 2.6, -42, 56);
     this.spawnAreaTrafficVehicle('traffic_bhaktapur_bridge_car', 'car', 'z', 47.6, -24.0, -3.5, -42, 56);
     this.spawnAreaTrafficVehicle('traffic_airport_car', 'car', 'z', 97.2, 6.0, 3.6, -6.0, 38.0);
+    // Inter-City Highways & Regional City Traffic
+    this.spawnAreaTrafficVehicle('traffic_prithvi_bus', 'sajha_bus', 'x', -160, 19.6, -5.2, -286, -84);
+    this.spawnAreaTrafficVehicle('traffic_pokhara_scooter', 'scooter', 'z', -286.4, 10.0, 3.3, -20, 58);
+    this.spawnAreaTrafficVehicle('traffic_araniko_car', 'car', 'x', 180, 59.5, 5.5, 86, 344);
+    this.spawnAreaTrafficVehicle('traffic_bhaktapur_tempo', 'safa_tempo', 'x', 290, 19.6, -3.2, 248, 344);
+    this.spawnAreaTrafficVehicle('traffic_chitwan_highway_car', 'car', 'z', -44.4, 130.0, 5.4, 66, 218);
+    this.spawnAreaTrafficVehicle('traffic_chitwan_bus', 'sajha_bus', 'x', 10, 193.6, -3.6, -58, 78);
+    this.spawnAreaTrafficVehicle('traffic_nagarkot_highway_car', 'car', 'z', 79.5, -120.0, -4.6, -190, -52);
 
-    // 9. Extra District Sidewalk Pedestrians
+    // 9. Extra District & Regional City Sidewalk Pedestrians
     this.spawnPatrolNpc('dist_ped_0', 'college_didi', -12.0, 13.8, 'x', -18, 6.2, 1.0, 0.5);
     this.spawnPatrolNpc('dist_ped_1', 'local_sahuji', 10.5, 22.0, 'x', -18, 18, -0.95, 1.4);
     this.spawnPatrolNpc('dist_ped_2', 'doctor_didi', -34.0, 13.8, 'x', -41.5, -26.5, 1.05, 2.1);
@@ -2579,6 +2681,10 @@ export class StreetSandbox {
     this.spawnPatrolNpc('dist_ped_4', 'festive_aama', -18.2, 6.0, 'z', 2.0, 13.5, 0.9, 1.1);
     this.spawnPatrolNpc('dist_ped_5', 'sarangi_artist', 18.2, 29.0, 'z', 22.5, 33.8, -0.95, 2.4);
     this.spawnPatrolNpc('hill_ped_trekker', 'mountain_trekker', -6.0, -47.0, 'x', -22, 22, 0.9, 1.6);
+    this.spawnPatrolNpc('pokhara_ped_0', 'mountain_trekker', -268.0, 14.2, 'x', -284, -248, 1.0, 0.8);
+    this.spawnPatrolNpc('bhaktapur_ped_0', 'festive_aama', 280.0, 22.0, 'x', 252, 316, 0.95, 1.2);
+    this.spawnPatrolNpc('chitwan_ped_0', 'local_sahuji', 0.0, 188.0, 'x', -36, 36, -1.0, 2.0);
+    this.spawnPatrolNpc('nagarkot_ped_0', 'college_didi', 118.0, -190.0, 'x', 86, 152, 0.9, 1.5);
   }
 
   private enableShadows(obj: THREE.Object3D) {
@@ -2596,7 +2702,7 @@ export class StreetSandbox {
     if (this.activeDensity === density) return;
     this.activeDensity = density;
 
-    const maxTraffic = density === 'low' ? 4 : density === 'normal' ? 8 : Infinity;
+    const maxTraffic = density === 'low' ? 6 : density === 'normal' ? 12 : Infinity;
     let trafficShown = 0;
     for (let i = 0; i < this.vehicles.length; i++) {
       const v = this.vehicles[i];
@@ -2612,7 +2718,7 @@ export class StreetSandbox {
       }
     }
 
-    const maxPeds = density === 'low' ? 4 : density === 'normal' ? 8 : Infinity;
+    const maxPeds = density === 'low' ? 6 : density === 'normal' ? 12 : Infinity;
     let pedsShown = 0;
     for (let i = 0; i < this.npcs.length; i++) {
       const npc = this.npcs[i];
@@ -2665,6 +2771,7 @@ export class StreetSandbox {
     this.hp = this.maxHp;
     this.heroHurtAt = 0;
     this.wantedStars = 0;
+    this.policeKillAlerted = false;
     this.wantedDecayTimer = 0;
     this.comboHits = 0;
     this.comboResetTimer = 0;
@@ -2807,6 +2914,7 @@ export class StreetSandbox {
     if (kind === 'rest') {
       this.hp = this.maxHp;
       this.wantedStars = 0;
+      this.policeKillAlerted = false;
       this.wantedDecayTimer = 0;
       if (this.policeChopper) {
         this.policeChopper.active = false;
@@ -2965,14 +3073,13 @@ export class StreetSandbox {
     if (target.npcRiderGroup && target.npcRiderGroup.visible) {
       target.npcRiderGroup.visible = false;
       this.spawnEjectedDriver(target);
-      this.bumpWanted(1);
       nepaliAudio.speakNepali(
         'Driver',
         'ओइ मेरो गाडी कहाँ लगेको?!',
         'Oi mero gadi kahan lageko?!',
         { priority: false }
       );
-      this.pushEvent(`🚨 Hijacked ${this.labelForVehicle(target.kind)}!`);
+      this.pushEvent(`🏍️ Hijacked ${this.labelForVehicle(target.kind)}!`);
     } else {
       this.pushEvent(
         target.kind === 'plane'
@@ -3049,12 +3156,24 @@ export class StreetSandbox {
   }
 
   private bumpWanted(delta: number) {
+    if (!this.policeKillAlerted || delta <= 0) return;
     const prev = this.wantedStars;
     this.wantedStars = Math.min(5, this.wantedStars + delta);
     this.wantedDecayTimer = Math.max(this.wantedDecayTimer, 22.0);
     if (this.wantedStars > prev && !this.isGameOver) {
       this.ensurePoliceEscalation();
     }
+  }
+
+  private registerPersonKilled(x: number, z: number, wasPolice: boolean) {
+    this.policeKillAlerted = true;
+    if (this.wantedStars < 2) {
+      this.wantedStars = 2;
+    } else {
+      this.wantedStars = Math.min(5, this.wantedStars + (wasPolice ? 2 : 1));
+    }
+    this.wantedDecayTimer = Math.max(this.wantedDecayTimer, 28.0);
+    this.dispatchPoliceChase(x, z);
   }
 
   private initPolicePool() {
@@ -3370,7 +3489,7 @@ export class StreetSandbox {
   }
 
   private ensurePoliceEscalation() {
-    if (this.isGameOver || this.wantedStars <= 0) return;
+    if (!this.policeKillAlerted || this.isGameOver || this.wantedStars <= 0) return;
 
     const targetX = this.drivingVehicle ? this.drivingVehicle.x : this.heroX;
     const targetZ = this.drivingVehicle ? this.drivingVehicle.z : this.heroZ;
@@ -3409,8 +3528,16 @@ export class StreetSandbox {
     if (this.wantedStars >= 4 && this.policeChopper && !this.policeChopper.active) {
       const ch = this.policeChopper;
       const angle = Math.atan2(targetZ - 10.2, targetX - 11.8);
-      ch.x = THREE.MathUtils.clamp(targetX - Math.cos(angle) * 44, -85, 155);
-      ch.z = THREE.MathUtils.clamp(targetZ - Math.sin(angle) * 44, -48, 64);
+      ch.x = THREE.MathUtils.clamp(
+        targetX - Math.cos(angle) * 44,
+        STREET_WORLD_BOUNDS.minX + 6,
+        STREET_WORLD_BOUNDS.maxX - 6
+      );
+      ch.z = THREE.MathUtils.clamp(
+        targetZ - Math.sin(angle) * 44,
+        STREET_WORLD_BOUNDS.minZ + 6,
+        STREET_WORLD_BOUNDS.maxZ - 6
+      );
       ch.y = 20.5;
       ch.vx = 0;
       ch.vz = 0;
@@ -3566,7 +3693,7 @@ export class StreetSandbox {
       const distRatio = THREE.MathUtils.clamp(1 - dist / 68, 0, 1);
       nepaliAudio.setPoliceChopperAudio(true, distRatio * 0.6);
 
-      if (dist > 62 || ch.y > 42) {
+      if (dist > 62 || ch.y > 95) {
         ch.active = false;
         ch.group.visible = false;
         nepaliAudio.setPoliceChopperAudio(false);
@@ -3575,7 +3702,7 @@ export class StreetSandbox {
   }
 
   private dispatchPoliceChase(incidentX: number, incidentZ: number) {
-    this.bumpWanted(1);
+    if (!this.policeKillAlerted || this.isGameOver) return;
     this.wantedDecayTimer = Math.max(this.wantedDecayTimer, 28.0);
     nepaliAudio.playPoliceSiren();
 
@@ -4285,15 +4412,21 @@ export class StreetSandbox {
       if (this.wantedDecayTimer <= 0) {
         this.wantedStars = Math.max(0, this.wantedStars - 1);
         this.wantedDecayTimer = 9.0;
+        if (this.wantedStars === 0) {
+          this.policeKillAlerted = false;
+        }
       }
     }
 
     // Animate detailed articulated soaring sky birds above Kathmandu Valley, hills & airport
+    const birdFocusX = this.drivingVehicle ? this.drivingVehicle.x : this.heroX;
+    const birdFocusZ = this.drivingVehicle ? this.drivingVehicle.z : this.heroZ;
     for (let i = 0; i < this.skyBirds.length; i++) {
       const b = this.skyBirds[i];
       if (!b.group.visible) continue;
       b.phase += b.angularSpeed * dt;
       b.flapPhase += b.flapSpeed * dt;
+      if (Math.hypot(b.cx - birdFocusX, b.cz - birdFocusZ) > 185) continue;
       const x = b.cx + Math.cos(b.phase) * b.rx;
       const z = b.cz + Math.sin(b.phase) * b.rz;
       const vx = -Math.sin(b.phase) * b.rx * b.angularSpeed;
@@ -4732,12 +4865,9 @@ export class StreetSandbox {
           npc.payoutAwarded = true;
           const bonus = isHeavy ? 75 : 50;
           this.callbacks.onCashEarned(bonus, npc.isPolice ? 'Officer Down' : 'Street Brawl KO');
-          if (npc.isPolice) {
-            this.bumpWanted(1);
-          }
           this.pushEvent(`💀 Dead! +Rs ${bonus}`);
           nepaliAudio.playCoinEarned(bonus);
-          this.dispatchPoliceChase(npc.x, npc.z);
+          this.registerPersonKilled(npc.x, npc.z, Boolean(npc.isPolice));
         }
       } else {
         this.pushEvent(isHeavy ? '🦶 Heavy Kick!' : '👊 Nice Hit!');
@@ -5188,7 +5318,7 @@ export class StreetSandbox {
     }
 
     // 6. Area-of-Effect Impact: Nearby NPCs & Police
-    let hitAnyNpcOrPolice = false;
+    let killedAnyPerson = false;
     for (let i = 0; i < this.npcs.length; i++) {
       const npc = this.npcs[i];
       if (!npc.visible || npc.isDead) continue;
@@ -5197,7 +5327,6 @@ export class StreetSandbox {
       const d = Math.hypot(dx, dz);
       if (d >= blastRadius) continue;
 
-      hitAnyNpcOrPolice = true;
       const falloff = Math.pow(Math.max(0, 1 - d / blastRadius), 1.35);
       const ux = d > 0.08 ? dx / d : 0.7;
       const uz = d > 0.08 ? dz / d : 0.7;
@@ -5211,6 +5340,7 @@ export class StreetSandbox {
         npc.isDead = true;
         npc.koTimer = 14.0;
         npc.angryTimer = 0;
+        killedAnyPerson = true;
         if (playerCaused && !npc.payoutAwarded) {
           npc.payoutAwarded = true;
           this.callbacks.onCashEarned(40, npc.isPolice ? 'Blast Officer Down' : 'Explosion Chaos');
@@ -5224,8 +5354,8 @@ export class StreetSandbox {
       }
     }
 
-    if (playerCaused && (hitAnyNpcOrPolice || distHero < blastRadius + 8)) {
-      this.dispatchPoliceChase(bx, bz);
+    if (playerCaused && killedAnyPerson) {
+      this.registerPersonKilled(bx, bz, false);
     }
 
     // 7. Area-of-Effect Impact: Nearby Vehicles (Knockback + Chain-Reaction Fire/Blast!)
@@ -5468,11 +5598,11 @@ export class StreetSandbox {
 
         if (isHeli) {
           if (throttle > 0.08) {
-            v.altitude = Math.min(34.0, v.altitude + 6.4 * throttle * dt);
-            v.speed = Math.min(v.maxSpeed, v.speed + v.accel * 0.82 * throttle * dt);
+            v.altitude = Math.min(72.0, v.altitude + 9.2 * throttle * dt);
+            v.speed = Math.min(v.maxSpeed, v.speed + v.accel * 0.88 * throttle * dt);
           } else if (throttle < -0.08) {
             if (v.altitude > 0.08) {
-              v.altitude = Math.max(0, v.altitude - 6.8 * Math.abs(throttle) * dt);
+              v.altitude = Math.max(0, v.altitude - 9.2 * Math.abs(throttle) * dt);
               v.speed = Math.max(0, v.speed - v.accel * 1.15 * Math.abs(throttle) * dt);
             } else if (v.speed > 0.4) {
               v.speed = Math.max(0, v.speed - v.accel * 2.2 * Math.abs(throttle) * dt);
@@ -5486,12 +5616,12 @@ export class StreetSandbox {
         } else if (isPlane && isAirborne) {
           if (throttle > 0.05) {
             v.speed = Math.min(v.maxSpeed, v.speed + v.accel * throttle * dt);
-            v.altitude = Math.min(34.0, v.altitude + 5.8 * throttle * dt);
+            v.altitude = Math.min(72.0, v.altitude + 8.5 * throttle * dt);
           } else if (throttle < -0.05) {
-            v.speed = Math.max(9.5, v.speed - v.accel * 0.95 * Math.abs(throttle) * dt);
-            v.altitude = Math.max(0, v.altitude - 6.8 * Math.abs(throttle) * dt);
+            v.speed = Math.max(10.5, v.speed - v.accel * 0.95 * Math.abs(throttle) * dt);
+            v.altitude = Math.max(0, v.altitude - 8.5 * Math.abs(throttle) * dt);
           } else {
-            v.speed = Math.max(13.2, v.speed * Math.max(0, 1 - dt * 0.25));
+            v.speed = Math.max(15.5, v.speed * Math.max(0, 1 - dt * 0.22));
           }
         } else {
           // Allow single-joystick horizontal steering without stalling the vehicle to zero speed
@@ -5514,7 +5644,7 @@ export class StreetSandbox {
           }
 
           if (isPlane && v.speed >= 11.5 && throttle > 0.15) {
-            v.altitude = Math.min(34.0, v.altitude + 5.4 * throttle * dt);
+            v.altitude = Math.min(72.0, v.altitude + 7.5 * throttle * dt);
           }
         }
 
@@ -5577,7 +5707,7 @@ export class StreetSandbox {
           targetPitch = -Math.min(0.16, Math.max(0, v.speed) * 0.011);
         } else if (isPlane && (v.altitude > 0.08 || v.speed >= 11.5)) {
           targetPitch =
-            throttle > 0.12 && v.altitude < 33.8
+            throttle > 0.12 && v.altitude < 71.6
               ? 0.24
               : throttle < -0.12 && v.altitude > 0.2
                 ? -0.22
@@ -5639,11 +5769,8 @@ export class StreetSandbox {
                   if (!npc.payoutAwarded) {
                     npc.payoutAwarded = true;
                     this.callbacks.onCashEarned(40, npc.isPolice ? 'Officer Down' : 'Vice City Street Smash');
-                    if (npc.isPolice) {
-                      this.bumpWanted(1);
-                    }
                     this.pushEvent('💀 Smash! +Rs 40');
-                    this.dispatchPoliceChase(npc.x, npc.z);
+                    this.registerPersonKilled(npc.x, npc.z, Boolean(npc.isPolice));
                   }
                 } else {
                   npc.koTimer = 6.5;
@@ -6336,7 +6463,7 @@ export class StreetSandbox {
 
       if (npc.isEjectedTemp) {
         npc.x += npc.baseSpeed * dt;
-        if (Math.abs(npc.x) > 52) {
+        if (Math.hypot(npc.x - this.heroX, npc.z - this.heroZ) > 65) {
           npc.visible = false;
           npc.rig.group.visible = false;
           continue;
