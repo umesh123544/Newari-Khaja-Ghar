@@ -1,16 +1,13 @@
 import { useEffect, useState } from 'react';
-import { Maximize2, Minimize2, Play, Settings, Volume2, VolumeX } from 'lucide-react';
+import { Maximize2, Minimize2, Play, Settings } from 'lucide-react';
 import kathmanduHomeBg from '../assets/images/kathmandu_city_home_1796978126017.jpg';
 import { isFullscreenSupported, isInFullscreen, toggleFullscreen } from '../utils/fullscreen';
 import { DEFAULT_GAME_SETTINGS, type GameSettings } from '../game/settings';
-import { nepaliAudio } from '../audio/nepaliAudio';
 import { SettingsModal } from './SettingsModal';
 
 interface TitleScreenProps {
   hasSavedGame: boolean;
-  muted: boolean;
   settings: GameSettings;
-  onToggleMute: () => void;
   onUpdateSettings: (next: GameSettings) => void;
   onResetProgress: () => void;
   onStartNew: () => void;
@@ -19,9 +16,7 @@ interface TitleScreenProps {
 
 export function TitleScreen({
   hasSavedGame,
-  muted,
   settings,
-  onToggleMute,
   onUpdateSettings,
   onResetProgress,
   onStartNew,
@@ -55,7 +50,6 @@ export function TitleScreen({
       }
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
-        nepaliAudio.playUiClick('play');
         if (hasSavedGame) {
           onContinue();
         } else {
@@ -95,30 +89,14 @@ export function TitleScreen({
         aria-hidden="true"
       />
 
-      {/* Home Page Overlay: Audio/Fullscreen, Title, Play & Settings */}
+      {/* Home Page Overlay: Fullscreen, Title, Play & Settings */}
       <div className="relative z-10 h-full flex flex-col justify-between pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] py-2.5 sm:px-7 sm:py-4 [@media(max-height:480px)]:py-2 pointer-events-none">
-        {/* Top-Right Audio & Fullscreen Controls */}
+        {/* Top-Right Fullscreen Control */}
         <div className="flex items-start justify-end gap-2 pointer-events-auto">
-          <button
-            type="button"
-            onClick={() => {
-              nepaliAudio.playUiClick('default');
-              onToggleMute();
-            }}
-            aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-            className="flex items-center justify-center min-w-[40px] min-h-[40px] p-2 rounded-xl bg-black/55 hover:bg-black/75 border border-amber-400/50 text-amber-200 shadow-lg transition-colors cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-amber-300"
-          >
-            {muted ? (
-              <VolumeX className="w-4 h-4 text-amber-300" />
-            ) : (
-              <Volume2 className="w-4 h-4 text-amber-300" />
-            )}
-          </button>
           {canFullscreen && (
             <button
               type="button"
               onClick={() => {
-                nepaliAudio.playUiClick('default');
                 void toggleFullscreen().then(setIsFullscreen);
               }}
               aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
@@ -164,7 +142,6 @@ export function TitleScreen({
             <button
               type="button"
               onClick={() => {
-                nepaliAudio.playUiClick('play');
                 if (hasSavedGame) {
                   onContinue();
                 } else {
@@ -190,7 +167,6 @@ export function TitleScreen({
             <button
               type="button"
               onClick={() => {
-                nepaliAudio.playUiClick('setting');
                 setSettingsOpen(true);
               }}
               aria-label="सेटिङ · Settings"

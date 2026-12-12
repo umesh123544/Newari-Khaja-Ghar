@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { nepaliAudio } from '../audio/nepaliAudio';
 import {
   createStrayCat,
   createStreetDog,
@@ -116,34 +115,24 @@ export function createStrayAnimalsSystem(isSoftwareGl = false): StrayAnimalsHand
     nextSoundIn: 17.0,
   };
 
-  const triggerDogInteraction = (fromUserClick = true, playSound = true) => {
+  const triggerDogInteraction = (fromUserClick = true, _playSound = true) => {
     dogState.bubbleTimer = 1.5;
     dogState.bubbleKind = fromUserClick ? 'heart' : 'paw';
-    if (fromUserClick) {
+    if (fromUserClick && dogState.mode === 'roaming') {
       // Dog perks up & turns slightly toward shopkeeper if idle
-      if (dogState.mode === 'roaming') {
-        dogState.mode = 'begging_player';
-        dogState.targetX = THREE.MathUtils.clamp(dogState.x, -2.2, 2.2);
-        dogState.targetZ = -0.48;
-        dogState.stateTimer = 4.2;
-      }
-      if (playSound) nepaliAudio.playDogBark(true);
-    } else if (playSound) {
-      nepaliAudio.playDogBark(false);
+      dogState.mode = 'begging_player';
+      dogState.targetX = THREE.MathUtils.clamp(dogState.x, -2.2, 2.2);
+      dogState.targetZ = -0.48;
+      dogState.stateTimer = 4.2;
     }
   };
 
-  const triggerCatInteraction = (fromUserClick = true, playSound = true) => {
+  const triggerCatInteraction = (fromUserClick = true, _playSound = true) => {
     catState.bubbleTimer = 1.5;
     catState.bubbleKind = fromUserClick ? 'heart' : 'cat';
-    if (fromUserClick) {
-      if (catState.mode === 'napping') {
-        catState.mode = 'watching_stove';
-        catState.stateTimer = 4.5;
-      }
-      if (playSound) nepaliAudio.playCatMeow(true);
-    } else if (playSound) {
-      nepaliAudio.playCatMeow(false);
+    if (fromUserClick && catState.mode === 'napping') {
+      catState.mode = 'watching_stove';
+      catState.stateTimer = 4.5;
     }
   };
 
@@ -247,7 +236,6 @@ export function createStrayAnimalsSystem(isSoftwareGl = false): StrayAnimalsHand
           if (dogState.nextSoundIn <= 0) {
             dogState.bubbleTimer = 1.1;
             dogState.bubbleKind = 'paw';
-            nepaliAudio.playDogBark(false);
             dogState.nextSoundIn = 15 + Math.random() * 7;
           }
         } else if (!isRaining && isCooking && Math.random() < 0.45) {
@@ -391,7 +379,6 @@ export function createStrayAnimalsSystem(isSoftwareGl = false): StrayAnimalsHand
           if (catState.nextSoundIn <= 0) {
             catState.bubbleTimer = 1.25;
             catState.bubbleKind = 'cat';
-            nepaliAudio.playCatMeow(false);
             catState.nextSoundIn = 18 + Math.random() * 8;
           }
         } else if (!isRaining && isCooking && Math.random() < 0.45) {

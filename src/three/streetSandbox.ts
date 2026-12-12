@@ -688,6 +688,8 @@ export class StreetSandbox {
   private eventSeq = 0;
   private eventText: string | null = null;
   private eventClearTimer = 0;
+  private readonly focusCoordsTmp = { x: -1.9, y: 0.02, z: 2.3 };
+  private readonly heroCoordsTmp = { x: -1.9, z: 2.3 };
   private lastConfrontSpeakAt = 0;
   private lastPoliceSpeakAt = 0;
   private steeringSensitivity = 1.0;
@@ -4395,10 +4397,12 @@ export class StreetSandbox {
     const camZ = focusZ - Math.cos(this.cameraYaw) * horizDist;
     const camY = focusY + Math.sin(camPitch) * dist + (this.isGameOver ? 1.1 : 0.35);
 
+    const camSmoothTarget = 1 - Math.exp(-12.5 * dt);
+    const camSmoothPos = 1 - Math.exp(-10.5 * dt);
     _camTargetGoal.set(focusX, focusY, focusZ);
     _camGoal.set(camX, Math.max(0.85, camY), camZ);
-    orbitTarget.lerp(_camTargetGoal, Math.min(1, dt * 11));
-    camera.position.lerp(_camGoal, Math.min(1, dt * 9.5));
+    orbitTarget.lerp(_camTargetGoal, camSmoothTarget);
+    camera.position.lerp(_camGoal, camSmoothPos);
     if (this.camShakeTimer > 0) {
       this.camShakeTimer = Math.max(0, this.camShakeTimer - dt);
       const fade = Math.min(1, this.camShakeTimer / 0.48);
@@ -4422,13 +4426,21 @@ export class StreetSandbox {
 
   public getFocusCoords(): { x: number; y: number; z: number } {
     if (this.drivingVehicle) {
-      return {
-        x: this.drivingVehicle.x,
-        y: this.drivingVehicle.group.position.y,
-        z: this.drivingVehicle.z,
-      };
+      this.focusCoordsTmp.x = this.drivingVehicle.x;
+      this.focusCoordsTmp.y = this.drivingVehicle.group.position.y;
+      this.focusCoordsTmp.z = this.drivingVehicle.z;
+    } else {
+      this.focusCoordsTmp.x = this.heroX;
+      this.focusCoordsTmp.y = this.heroY;
+      this.focusCoordsTmp.z = this.heroZ;
     }
-    return { x: this.heroX, y: this.heroY, z: this.heroZ };
+    return this.focusCoordsTmp;
+  }
+
+  public getHeroCoords(): { x: number; z: number } {
+    this.heroCoordsTmp.x = this.heroX;
+    this.heroCoordsTmp.z = this.heroZ;
+    return this.heroCoordsTmp;
   }
 
   public setWarmupVisibility(active: boolean) {
@@ -5348,6 +5360,7 @@ export class StreetSandbox {
             if (i === j) continue;
             const other = this.vehicles[j];
             if (other.densityCulled || other.altitude > 1.8) continue;
+            if (Math.abs(other.x - v.x) > 17 || Math.abs(other.z - v.z) > 17) continue;
             const ofx = Math.cos(other.rotY);
             const ofz = -Math.sin(other.rotY);
             const orx = Math.sin(other.rotY);
@@ -6391,9 +6404,10 @@ export class StreetSandbox {
       }
 
       for (const v of this.vehicles) {
-        if (Math.abs(v.speed) > 0.35) continue;
+        if (v.densityCulled || v.altitude > 1.8 || Math.abs(v.speed) > 0.35) continue;
         const dx = a.x - v.x;
         const dz = a.z - v.z;
+        if (Math.abs(dx) > 7.5 || Math.abs(dz) > 7.5) continue;
         const cosR = Math.cos(v.rotY);
         const sinR = Math.sin(v.rotY);
         const localX = dx * cosR - dz * sinR;
@@ -6566,11 +6580,32 @@ export class StreetSandbox {
   }
 
   private emitHud(force: boolean) {
+    if (!force) {
+      const heroR = Math.round(this.heroRotY * 20) / 20;
+      const hx = Math.round(this.heroX * 10) / 10;
+      const hz = Math.round(this.heroZ * 10) / 10;
+      const insideRoom = this.drivingVehicle ? '' : (getHomeRoomAt(this.heroX, this.heroZ) ?? '');
+      const homeInteractKind =
+        this.drivingVehicle || this.isGameOver
+          ? ''
+          : (getHomeInteractiveZone(this.heroX, this.heroZ) ?? '');
+      const dv = this.drivingVehicle;
+      const speedKmh = dv ? Math.round(Math.abs(dv.speed) * 6.4) : 0;
+      const altM =
+        dv && (dv.kind === 'plane' || dv.kind === 'helicopter') ? Math.round(dv.altitude) : 0;
+      const chopperKey =
+        this.policeChopper && this.policeChopper.active
+          ? `${Math.round(this.policeChopper.x)}_${Math.round(this.policeChopper.z)}`
+          : '';
+      const key = `${this.hp}|${this.isGameOver}|${this.heroHurtAt}|${this.wantedStars}|${dv?.kind ?? null}|${dv ? Math.round(dv.hp) : 100}|${dv?.damageStage ?? null}|${this.nearbyVehicle?.kind ?? null}|${insideRoom}|${homeInteractKind}|${this.comboHits}|${speedKmh}|${altM}|${this.eventSeq}|${getStreetNameAt(this.heroX, this.heroZ)}|${Math.round(hx * 2)}|${Math.round(hz * 2)}|${Math.round(heroR * 6)}|${chopperKey}`;
+      if (key === this.lastHudKey) return;
+      this.lastHudKey = key;
+    }
     const snap = this.getSnapshot();
-    const posKey = `|${Math.round(snap.radar.heroX * 2)}|${Math.round(snap.radar.heroZ * 2)}|${Math.round(snap.radar.heroRotY * 6)}|${snap.radar.policeChopper ? `${Math.round(snap.radar.policeChopper.x)}_${Math.round(snap.radar.policeChopper.z)}` : ''}`;
-    const key = `${snap.hp}|${snap.isGameOver}|${snap.heroHurtAt}|${snap.wantedStars}|${snap.drivingVehicle}|${snap.drivingVehicleHp}|${snap.drivingVehicleStage}|${snap.nearbyVehicle}|${snap.insideRoom ?? ''}|${snap.homeInteractKind ?? ''}|${snap.comboHits}|${snap.speedKmh}|${snap.altitudeM}|${snap.eventId}|${snap.streetName}${posKey}`;
-    if (!force && key === this.lastHudKey) return;
-    this.lastHudKey = key;
+    if (force) {
+      const posKey = `|${Math.round(snap.radar.heroX * 2)}|${Math.round(snap.radar.heroZ * 2)}|${Math.round(snap.radar.heroRotY * 6)}|${snap.radar.policeChopper ? `${Math.round(snap.radar.policeChopper.x)}_${Math.round(snap.radar.policeChopper.z)}` : ''}`;
+      this.lastHudKey = `${snap.hp}|${snap.isGameOver}|${snap.heroHurtAt}|${snap.wantedStars}|${snap.drivingVehicle}|${snap.drivingVehicleHp}|${snap.drivingVehicleStage}|${snap.nearbyVehicle}|${snap.insideRoom ?? ''}|${snap.homeInteractKind ?? ''}|${snap.comboHits}|${snap.speedKmh}|${snap.altitudeM}|${snap.eventId}|${snap.streetName}${posKey}`;
+    }
     this.callbacks.onHudUpdate(snap);
   }
 

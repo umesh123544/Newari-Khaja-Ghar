@@ -9,15 +9,12 @@ import {
   Minimize2,
   Pause,
   Sun,
-  Volume2,
-  VolumeX,
 } from 'lucide-react';
 import {
   getNextWeather,
   getWeatherDefinition,
   type WeatherType,
 } from './game/data';
-import { nepaliAudio } from './audio/nepaliAudio';
 import { TitleScreen } from './components/TitleScreen';
 import {
   Khaja3DViewport,
@@ -97,7 +94,6 @@ export default function App() {
     initialSave?.weather ?? INITIAL_SAVE.weather
   );
 
-  const [muted, setMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(() => isInFullscreen());
   const canFullscreen = isFullscreenSupported();
   const [actionToast, setActionToast] = useState<ActionToast3D | null>(null);
@@ -136,36 +132,6 @@ export default function App() {
       if (earnTimerRef.current !== null) window.clearTimeout(earnTimerRef.current);
     };
   }, []);
-
-  // Sync audio mute & background music preferences
-  useEffect(() => {
-    const sfxMuted = muted || !settings.sfxEnabled;
-    const voiceMuted = muted || !settings.voiceEnabled;
-    const musicMuted = muted || !settings.titleMusicEnabled;
-    nepaliAudio.setMuted(sfxMuted, voiceMuted, musicMuted);
-  }, [muted, settings.sfxEnabled, settings.voiceEnabled, settings.titleMusicEnabled]);
-
-  useEffect(() => {
-    const shouldPlayMusic =
-      gameState === 'PLAYING' &&
-      sceneReady &&
-      !streetGameOver &&
-      settings.titleMusicEnabled &&
-      !muted;
-    if (shouldPlayMusic) {
-      nepaliAudio.startFolkMusic();
-    } else {
-      nepaliAudio.stopFolkMusic();
-    }
-  }, [gameState, sceneReady, streetGameOver, settings.titleMusicEnabled, muted]);
-
-  useEffect(() => {
-    const shouldRain = gameState === 'PLAYING' && sceneReady && weather === 'rainy' && !muted;
-    nepaliAudio.setRainAmbiance(shouldRain);
-    return () => {
-      nepaliAudio.setRainAmbiance(false);
-    };
-  }, [gameState, sceneReady, weather, muted]);
 
   // Persist cash, day & weather to localStorage
   useEffect(() => {
@@ -207,12 +173,7 @@ export default function App() {
     saveGameSettings(next);
   }, []);
 
-  const toggleMute = useCallback(() => {
-    setMuted((m) => !m);
-  }, []);
-
   const startNewGame = useCallback(() => {
-    nepaliAudio.unlock();
     setMoney(INITIAL_SAVE.money);
     setDay(INITIAL_SAVE.day);
     setWeather(INITIAL_SAVE.weather);
@@ -227,15 +188,9 @@ export default function App() {
       // ignore
     }
     setGameState('PLAYING');
-    nepaliAudio.speakNepali(
-      displayPlayerName,
-      'काठमाडौँ सिटीमा स्वागत छ! घरबाट सिधै शहर घुम्न निस्कन सकिन्छ।',
-      'Kathmandu City ma swagat chha! Ghar bata sidhai shahar ghumna niskana sakincha.'
-    );
-  }, [displayPlayerName]);
+  }, []);
 
   const continueGame = useCallback(() => {
-    nepaliAudio.unlock();
     setStreetGameOver(false);
     setSettingsOpen(false);
     setGameState('PLAYING');
@@ -264,8 +219,6 @@ export default function App() {
   }, [resetSavedData, showToast]);
 
   const exitToTitleMenu = useCallback(() => {
-    nepaliAudio.stopFolkMusic();
-    nepaliAudio.setRainAmbiance(false);
     setSettingsOpen(false);
     setStreetGameOver(false);
     setGameState('TITLE_MENU');
@@ -334,9 +287,7 @@ export default function App() {
       {gameState === 'TITLE_MENU' ? (
         <TitleScreen
           hasSavedGame={hasSavedGame}
-          muted={muted}
           settings={settings}
-          onToggleMute={toggleMute}
           onUpdateSettings={handleUpdateSettings}
           onResetProgress={resetSavedData}
           onStartNew={startNewGame}
@@ -394,25 +345,12 @@ export default function App() {
               </span>
             </div>
 
-            {/* RIGHT PILL: Cash + Mute + Fullscreen + Pause */}
+            {/* RIGHT PILL: Cash + Fullscreen + Pause */}
             <div className="pointer-events-auto flex items-center gap-1 sm:gap-2 px-2 py-1 sm:px-3 sm:py-1.5 rounded-xl bg-[#090d16]/88 border border-cyan-500/45 shadow-lg shrink-0">
               <span className="inline-flex items-center gap-1 font-extrabold font-mono-tabular text-emerald-300 text-xs sm:text-sm whitespace-nowrap">
                 <Coins className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                 <span>रु {money.toLocaleString()}</span>
               </span>
-
-              <button
-                type="button"
-                onClick={toggleMute}
-                aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-                className="p-1.5 rounded-full bg-slate-800 hover:bg-slate-700 text-cyan-200 cursor-pointer shrink-0"
-              >
-                {muted ? (
-                  <VolumeX className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                ) : (
-                  <Volume2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                )}
-              </button>
 
               {canFullscreen && (
                 <button

@@ -64,7 +64,7 @@ export const GRAPHICS_PRESET_VALUES: Record<
   },
   medium: {
     resolutionScale: 1.0,
-    fpsLimit: 45,
+    fpsLimit: 60,
     shadowsEnabled: false,
     drawDistance: 'medium',
     crowdDensity: 'normal',

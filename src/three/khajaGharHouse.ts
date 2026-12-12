@@ -1696,26 +1696,32 @@ export function createSideHeritageShops(
     });
   }
 
-  const update = (elapsed: number, _dt: number, rainIntensity: number) => {
+  let sideBulbAccum = 0.05;
+
+  const update = (elapsed: number, dt: number, rainIntensity: number) => {
     const weatherGlowBoost = 1.0 + rainIntensity * 0.65;
     glowWinMat.emissiveIntensity =
       (0.95 + Math.sin(elapsed * 2.0 + 0.8) * 0.08) * weatherGlowBoost;
     interiorGlowMat.emissiveIntensity = (0.42 + rainIntensity * 0.25);
 
-    for (let i = 0; i < bulbEntries.length; i++) {
-      const b = bulbEntries[i];
-      const wave = Math.sin(elapsed * 4.4 - b.phase);
-      const fastTwinkle = Math.sin(elapsed * 10.5 + b.phase * 2.3);
-      const brightness = 0.55 + 0.45 * (wave * 0.6 + fastTwinkle * 0.4 + 0.5);
+    sideBulbAccum += dt;
+    if (sideBulbAccum >= 0.042) {
+      sideBulbAccum = 0;
+      for (let i = 0; i < bulbEntries.length; i++) {
+        const b = bulbEntries[i];
+        const wave = Math.sin(elapsed * 4.4 - b.phase);
+        const fastTwinkle = Math.sin(elapsed * 10.5 + b.phase * 2.3);
+        const brightness = 0.55 + 0.45 * (wave * 0.6 + fastTwinkle * 0.4 + 0.5);
 
-      const c1 = JILI_MILI_PALETTE[b.baseColorIdx];
-      const c2 = JILI_MILI_PALETTE[(b.baseColorIdx + 1) % JILI_MILI_PALETTE.length];
-      const blend = 0.5 + 0.5 * Math.sin(elapsed * 1.4 + b.phase * 0.4);
-      _bulbColor.copy(c1).lerp(_altColor.copy(c2), blend).multiplyScalar(brightness);
-      sideBulbsMesh.setColorAt(i, _bulbColor);
-    }
-    if (sideBulbsMesh.instanceColor) {
-      sideBulbsMesh.instanceColor.needsUpdate = true;
+        const c1 = JILI_MILI_PALETTE[b.baseColorIdx];
+        const c2 = JILI_MILI_PALETTE[(b.baseColorIdx + 1) % JILI_MILI_PALETTE.length];
+        const blend = 0.5 + 0.5 * Math.sin(elapsed * 1.4 + b.phase * 0.4);
+        _bulbColor.copy(c1).lerp(_altColor.copy(c2), blend).multiplyScalar(brightness);
+        sideBulbsMesh.setColorAt(i, _bulbColor);
+      }
+      if (sideBulbsMesh.instanceColor) {
+        sideBulbsMesh.instanceColor.needsUpdate = true;
+      }
     }
 
     const breeze = 1 + rainIntensity * 0.85;

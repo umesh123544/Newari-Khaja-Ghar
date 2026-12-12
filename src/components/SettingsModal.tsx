@@ -693,28 +693,6 @@ export function SettingsModal({
                 />
               </label>
 
-              {/* Audio & Music Toggles */}
-              <div className="flex flex-col gap-2">
-                <SettingToggleRow
-                  label="नेवारी सङ्गीत (शीर्षक) · Title Folk Music"
-                  sublabel="शीर्षक पेजमा मात्र नेवारी बाजा र मुरली बज्ने"
-                  checked={settings.titleMusicEnabled}
-                  onToggle={() => update('titleMusicEnabled', !settings.titleMusicEnabled)}
-                />
-                <SettingToggleRow
-                  label="साउन्ड इफेक्ट · City & Vehicle SFX"
-                  sublabel="गाडी, प्लेन, हेलिकप्टर, कुकुर र शहरको आवाज"
-                  checked={settings.sfxEnabled}
-                  onToggle={() => update('sfxEnabled', !settings.sfxEnabled)}
-                />
-                <SettingToggleRow
-                  label="नेपाली आवाज · AI Nepali Voice"
-                  sublabel="प्रहरी, गाडी चालक र स्थानीय मानिसको आवाज"
-                  checked={settings.voiceEnabled}
-                  onToggle={() => update('voiceEnabled', !settings.voiceEnabled)}
-                />
-              </div>
-
               {/* Reset & Defaults Footer Actions */}
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#e5d5b5]">
                 <button

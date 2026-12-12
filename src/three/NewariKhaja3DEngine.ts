@@ -11,7 +11,6 @@ import {
   type CustomerRig,
   type DogRig,
 } from './models';
-import { nepaliAudio } from '../audio/nepaliAudio';
 import {
   makeBrickWallTexture,
   makeDhakaTexture,
@@ -166,6 +165,7 @@ export class NewariKhaja3DEngine {
   private activeCrowdDensity: CrowdDensityLevel = 'high';
   private steeringSensitivity = 1.0;
   private lastLoopRenderAt = 0;
+  private smoothedDt = 0;
   private rainActiveCount = RAIN_DROP_COUNT;
   private splashActiveCount = RAIN_SPLASH_COUNT;
 
@@ -1291,15 +1291,19 @@ export class NewariKhaja3DEngine {
 
       const now = performance.now();
       if (!this.isSoftwareGl && this.targetFps < 60 && this.lastLoopRenderAt > 0) {
-        const minInterval = 1000 / this.targetFps - 2;
-        if (now - this.lastLoopRenderAt < minInterval) {
+        const interval = 1000 / this.targetFps;
+        if (now - this.lastLoopRenderAt < interval - 1.5) {
           this.frameId = requestAnimationFrame(tick);
           return;
         }
+        this.lastLoopRenderAt = Math.min(now, this.lastLoopRenderAt + interval);
+      } else {
+        this.lastLoopRenderAt = now;
       }
-      this.lastLoopRenderAt = now;
-      const dt = Math.min((now - this.lastTime) / 1000, 0.065);
+      const rawDt = Math.max(0.001, Math.min((now - this.lastTime) / 1000, 0.05));
       this.lastTime = now;
+      const dt = this.smoothedDt > 0 ? this.smoothedDt * 0.35 + rawDt * 0.65 : rawDt;
+      this.smoothedDt = dt;
       this.elapsed += dt;
 
       if (this.streetSandbox) {
@@ -1322,7 +1326,15 @@ export class NewariKhaja3DEngine {
 
       this.updateWeatherSystem(dt);
       const heroInside = this.streetSandbox?.isHeroInsideHome() ?? false;
-      this.heroHouse?.update(this.elapsed, dt, this.rainIntensity, heroInside);
+      const heroCoords = this.streetSandbox?.getHeroCoords();
+      this.heroHouse?.update(
+        this.elapsed,
+        dt,
+        this.rainIntensity,
+        heroInside,
+        heroCoords?.x,
+        heroCoords?.z
+      );
       this.sideShops?.update(this.elapsed, dt, this.rainIntensity);
       this.distantLandscape?.update(this.elapsed, dt, this.rainIntensity);
 
@@ -1655,9 +1667,8 @@ export class NewariKhaja3DEngine {
     }
   }
 
-  public triggerDogBark(fromUserClick = true) {
+  public triggerDogBark(_fromUserClick = true) {
     this.dogState.barkTimer = 1.25;
-    nepaliAudio.playDogBark(fromUserClick);
   }
 
   public triggerStrayDog(fromUserClick = true, playSound = true) {

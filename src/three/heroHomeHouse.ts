@@ -121,7 +121,9 @@ export interface HeroHomeHouseHandle {
     elapsed: number,
     dt: number,
     rainIntensity: number,
-    heroInside: boolean
+    heroInside: boolean,
+    heroX?: number,
+    heroZ?: number
   ) => void;
   dispose: () => void;
 }
@@ -538,15 +540,24 @@ export function createHeroHomeHouse(
   doorLintel.position.set(-1.9, 2.22, 0.74);
   group.add(doorLintel);
 
+  const DOOR_CLOSED_ROT = Math.PI / 2;
+  const DOOR_OPEN_ROT = 0.08;
   const openDoorPivot = new THREE.Group();
-  openDoorPivot.position.set(-2.58, 0.02, 0.76);
-  openDoorPivot.rotation.y = -Math.PI * 0.44;
-  const doorLeaf = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.1, 0.92), darkWoodMat);
-  doorLeaf.position.set(0, 1.05, 0.46);
+  openDoorPivot.position.set(-2.59, 0.02, 0.76);
+  openDoorPivot.rotation.y = DOOR_CLOSED_ROT;
+  const doorLeaf = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.12, 1.38), darkWoodMat);
+  doorLeaf.position.set(0, 1.06, 0.69);
   openDoorPivot.add(doorLeaf);
-  const doorKnob = new THREE.Mesh(new THREE.SphereGeometry(0.04, 8, 8), brassMat);
-  doorKnob.position.set(0.05, 1.02, 0.82);
-  openDoorPivot.add(doorKnob);
+  [-0.036, 0.036].forEach((fx) => {
+    [0.62, 1.54].forEach((py) => {
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.66, 0.96), carvedWoodMat);
+      panel.position.set(fx, py, 0.69);
+      openDoorPivot.add(panel);
+    });
+    const doorKnob = new THREE.Mesh(new THREE.SphereGeometry(0.042, 8, 8), brassMat);
+    doorKnob.position.set(fx + Math.sign(fx) * 0.025, 1.02, 1.2);
+    openDoorPivot.add(doorKnob);
+  });
   group.add(openDoorPivot);
 
   // Front Exterior Kitchen Window (visible low waist trim + upper glow window in cutaway)
@@ -1006,12 +1017,31 @@ export function createHeroHomeHouse(
     });
   }
 
+  let bulbColorAccum = 0.05;
+
   const update = (
     elapsed: number,
-    _dt: number,
+    dt: number,
     rainIntensity: number,
-    heroInside: boolean
+    heroInside: boolean,
+    heroX = -1.9,
+    heroZ = 2.3
   ) => {
+    // Open front door smoothly as Hero nears threshold; close automatically once exited or deep inside
+    const nearFrontDoor =
+      Math.abs(heroX + 1.9) < 1.15 && heroZ > -0.22 && heroZ < 2.12;
+    const targetDoorRot = nearFrontDoor ? DOOR_OPEN_ROT : DOOR_CLOSED_ROT;
+    if (Math.abs(openDoorPivot.rotation.y - targetDoorRot) > 0.002) {
+      openDoorPivot.rotation.y = THREE.MathUtils.damp(
+        openDoorPivot.rotation.y,
+        targetDoorRot,
+        nearFrontDoor ? 11.5 : 8.5,
+        dt
+      );
+    } else {
+      openDoorPivot.rotation.y = targetDoorRot;
+    }
+
     // Architectural dollhouse cutaway when Hero walks inside any of the 4 rooms!
     cutawayExteriorGroup.visible = !heroInside;
     interiorLight.intensity = heroInside ? 2.15 : 1.15 + rainIntensity * 0.45;
@@ -1019,22 +1049,32 @@ export function createHeroHomeHouse(
     const weatherGlowBoost = 1.0 + rainIntensity * 0.65;
     glowWinMat.emissiveIntensity =
       (0.98 + Math.sin(elapsed * 2.1) * 0.08) * weatherGlowBoost;
-    tvScreenMat.emissiveIntensity = 0.48 + Math.sin(elapsed * 5.2) * 0.14;
+    if (heroInside) {
+      tvScreenMat.emissiveIntensity = 0.48 + Math.sin(elapsed * 5.2) * 0.14;
+    }
 
     if (!heroInside) {
-      for (let i = 0; i < bulbEntries.length; i++) {
-        const b = bulbEntries[i];
-        const wave = Math.sin(elapsed * 4.4 - b.phase);
-        const fast = Math.sin(elapsed * 10.5 + b.phase * 2.3);
-        const brightness = 0.55 + 0.45 * (wave * 0.6 + fast * 0.4 + 0.5);
-        const c1 = JILI_MILI_PALETTE[b.baseColorIdx];
-        const c2 = JILI_MILI_PALETTE[(b.baseColorIdx + 1) % JILI_MILI_PALETTE.length];
-        const blend = 0.5 + 0.5 * Math.sin(elapsed * 1.4 + b.phase * 0.4);
-        _bulbColor.copy(c1).lerp(_altColor.copy(c2), blend).multiplyScalar(brightness);
-        fairyBulbsMesh.setColorAt(i, _bulbColor);
-      }
-      if (fairyBulbsMesh.instanceColor) {
-        fairyBulbsMesh.instanceColor.needsUpdate = true;
+      const dxHome = heroX;
+      const dzHome = heroZ - 4.65;
+      if (dxHome * dxHome + dzHome * dzHome < 1024) {
+        bulbColorAccum += dt;
+        if (bulbColorAccum >= 0.042) {
+          bulbColorAccum = 0;
+          for (let i = 0; i < bulbEntries.length; i++) {
+            const b = bulbEntries[i];
+            const wave = Math.sin(elapsed * 4.4 - b.phase);
+            const fast = Math.sin(elapsed * 10.5 + b.phase * 2.3);
+            const brightness = 0.55 + 0.45 * (wave * 0.6 + fast * 0.4 + 0.5);
+            const c1 = JILI_MILI_PALETTE[b.baseColorIdx];
+            const c2 = JILI_MILI_PALETTE[(b.baseColorIdx + 1) % JILI_MILI_PALETTE.length];
+            const blend = 0.5 + 0.5 * Math.sin(elapsed * 1.4 + b.phase * 0.4);
+            _bulbColor.copy(c1).lerp(_altColor.copy(c2), blend).multiplyScalar(brightness);
+            fairyBulbsMesh.setColorAt(i, _bulbColor);
+          }
+          if (fairyBulbsMesh.instanceColor) {
+            fairyBulbsMesh.instanceColor.needsUpdate = true;
+          }
+        }
       }
     }
   };
