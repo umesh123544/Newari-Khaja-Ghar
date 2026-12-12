@@ -55,6 +55,7 @@ const DEFAULT_STREET_HUD: StreetHudSnapshot = {
   nearbyVehicle: null,
   insideRoom: 'hall',
   homeInteractKind: null,
+  bankInteract: null,
   comboHits: 0,
   speedKmh: 0,
   altitudeM: 0,
@@ -363,9 +364,13 @@ export function Khaja3DViewport({
       }
 
       if (e.code === 'KeyR' || e.key === 'r' || e.key === 'R') {
-        if (engineRef.current?.getStreetSnapshot()?.homeInteractKind) {
+        const snap = engineRef.current?.getStreetSnapshot();
+        if (snap?.homeInteractKind) {
           e.preventDefault();
-          engineRef.current.triggerHomeInteraction();
+          engineRef.current?.triggerHomeInteraction();
+        } else if (snap?.bankInteract) {
+          e.preventDefault();
+          engineRef.current?.triggerBankLoot();
         }
         return;
       }
@@ -612,7 +617,7 @@ export function Khaja3DViewport({
             </div>
           )}
 
-          {/* Desktop Quick Prompt for Bedroom Rest / Kitchen Snack */}
+          {/* Desktop Quick Prompt for Bedroom Rest / Kitchen Snack / Bank Loot */}
           {!showTouchHud && !streetHud.isDriving && streetHud.homeInteractKind !== null && (
             <button
               type="button"
@@ -624,6 +629,32 @@ export function Khaja3DViewport({
                 : '[R] 🍳 खाजा खानुहोस् · Kitchen Snack (+35 HP)'}
             </button>
           )}
+          {!showTouchHud &&
+            !streetHud.isDriving &&
+            streetHud.homeInteractKind === null &&
+            streetHud.bankInteract !== null && (
+              <button
+                type="button"
+                onClick={() => engineRef.current?.triggerBankLoot()}
+                className={`pointer-events-auto fixed bottom-6 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-xl border-2 text-xs sm:text-sm font-extrabold shadow-xl cursor-pointer ${
+                  streetHud.bankInteract.ready
+                    ? 'bg-gradient-to-r from-amber-500 to-yellow-400 hover:brightness-110 text-[#261404] border-white animate-bounce'
+                    : 'bg-[#161f30]/95 text-slate-300 border-slate-500/80'
+                }`}
+              >
+                {streetHud.bankInteract.ready
+                  ? `[R] ${
+                      streetHud.bankInteract.zone === 'vault'
+                        ? '💰 Vault लुट्नुहोस् · Loot Vault'
+                        : streetHud.bankInteract.zone === 'teller'
+                          ? '💵 Counter लुट्नुहोस् · Loot Cash'
+                          : streetHud.bankInteract.zone === 'crate'
+                            ? '💼 Box लुट्नुहोस् · Loot Cash Crate'
+                            : '🏧 ATM लुट्नुहोस् · Loot ATM'
+                    } (+Rs ${streetHud.bankInteract.payout.toLocaleString()})`
+                  : `⏳ ${streetHud.bankInteract.bankName} · Restocking (${streetHud.bankInteract.cooldownSec}s)`}
+              </button>
+            )}
 
           {/* Customizable Mobile / Touch On-Screen Controls */}
           {showTouchHud && (
@@ -904,7 +935,7 @@ export function Khaja3DViewport({
                           : '🚗 Hijack'}
               </button>
 
-              {/* 4. Home Room Interactive Action (Bedroom Rest / Kitchen Snack) */}
+              {/* 4. Home Room or Bank Loot Interactive Action */}
               {!streetHud.isDriving && streetHud.homeInteractKind !== null && (
                 <button
                   type="button"
@@ -917,6 +948,32 @@ export function Khaja3DViewport({
                     : '🍳 Snack · +35 HP'}
                 </button>
               )}
+              {!streetHud.isDriving &&
+                streetHud.homeInteractKind === null &&
+                streetHud.bankInteract !== null && (
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.triggerBankLoot()}
+                    style={getTouchSlotStyle('homeAction', touchControls.buttonSize)}
+                    className={`pointer-events-auto fixed z-20 min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-extrabold border-2 shadow-xl cursor-pointer whitespace-nowrap touch-none select-none ${
+                      streetHud.bankInteract.ready
+                        ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-[#261404] border-white ring-2 ring-amber-300 animate-bounce'
+                        : 'bg-[#161f30]/95 text-slate-300 border-slate-500'
+                    }`}
+                  >
+                    {streetHud.bankInteract.ready
+                      ? `${
+                          streetHud.bankInteract.zone === 'vault'
+                            ? '💰 Loot Vault'
+                            : streetHud.bankInteract.zone === 'teller'
+                              ? '💵 Loot Cash'
+                              : streetHud.bankInteract.zone === 'crate'
+                                ? '💼 Loot Crate'
+                                : '🏧 Loot ATM'
+                        } +Rs ${streetHud.bankInteract.payout.toLocaleString()}`
+                      : `⏳ ${streetHud.bankInteract.cooldownSec}s`}
+                  </button>
+                )}
 
               {/* 5. Brake / Reverse Pedal when driving */}
               {streetHud.isDriving && (

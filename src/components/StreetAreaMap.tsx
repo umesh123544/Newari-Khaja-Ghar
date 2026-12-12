@@ -1,5 +1,6 @@
 import { Compass, Map as MapIcon, Maximize2, X } from 'lucide-react';
 import {
+  AREA_BANKS,
   AREA_BRIDGES,
   AREA_BUILDINGS,
   AREA_CITIES,
@@ -298,6 +299,26 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
           strokeOpacity={0.45}
           strokeWidth={detailedLabels ? 0.45 : 0.22}
         />
+      ))}
+
+      {/* Enterable Banks Across Kathmandu, Pokhara, Bhaktapur & Chitwan */}
+      {AREA_BANKS.map((bank) => (
+        <g
+          key={bank.id}
+          transform={`translate(${bank.centerX} ${bank.centerZ}) rotate(${(-bank.rotY * 180) / Math.PI})`}
+        >
+          <rect
+            x={-4.4}
+            y={-3.1}
+            width={8.8}
+            height={6.2}
+            rx={0.4}
+            fill="#065f46"
+            stroke="#fde047"
+            strokeWidth={detailedLabels ? 0.65 : 0.35}
+          />
+          <rect x={-3.6} y={3.1} width={7.2} height={0.75} fill="#047857" />
+        </g>
       ))}
 
       {/* Prominent Regional City Labels in Full Map */}
@@ -613,6 +634,10 @@ export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
                 <span className="flex items-center gap-1">
                   <span className="inline-block w-2.5 h-2.5 rounded-full bg-blue-600 border border-red-500" />
                   Nepal Police / Heli
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="inline-block w-3 h-2 rounded-sm bg-emerald-700 border border-yellow-300" />
+                  Bank (🏦)
                 </span>
                 <span className="flex items-center gap-1">
                   <span className="inline-block w-2 h-2 rounded-full bg-rose-400" />

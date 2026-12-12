@@ -26,6 +26,7 @@ import {
   type HomeRoomId,
 } from './heroHomeHouse';
 import {
+  AREA_BANKS,
   AREA_BRIDGES,
   AREA_BUILDINGS,
   AREA_ROADS,
@@ -38,7 +39,22 @@ import {
   isWaterHazard,
 } from './streetAreaConfig';
 import {
+  BANK_FLOOR_Y,
+  BANK_HALF_D,
+  BANK_HALF_W,
+  bankLocalToWorld,
+  createBankBuilding,
+  createSharedBankAssets,
+  getNearestBankLootZone,
+  isPointInsideBank,
+  resolveBankPersonCollision,
+  worldToBankLocal,
+  type BankInteractInfo,
+  type ManagedBankInstance,
+} from './bankBuilding';
+import {
   makeBrickWallTexture,
+  makeDhakaTexture,
   makeNewariWindowTexture,
   makeRoadTexture,
   makeSignTexture,
@@ -78,6 +94,7 @@ export interface StreetHudSnapshot {
   nearbyVehicle: VehicleKind | null;
   insideRoom: HomeRoomId | null;
   homeInteractKind: HomeInteractKind | null;
+  bankInteract: BankInteractInfo | null;
   comboHits: number;
   speedKmh: number;
   altitudeM: number;
@@ -215,8 +232,10 @@ interface ManagedNpc {
   isEjectedTemp: boolean;
   isPolice?: boolean;
   stationGuard?: boolean;
+  bankId?: string;
   homeX?: number;
   homeZ?: number;
+  homeRotY?: number;
   visible: boolean;
   densityCulled?: boolean;
 }
@@ -695,10 +714,16 @@ export class StreetSandbox {
   private lastPoliceSpeakAt = 0;
   private steeringSensitivity = 1.0;
   private activeDensity: CrowdDensityLevel = 'high';
+  private cullUpdateAccum = 0;
+  private lastCullX = -9999;
+  private lastCullZ = -9999;
+  private readonly cullScoreVehicles: { idx: number; distSq: number }[] = [];
+  private readonly cullScoreNpcs: { idx: number; distSq: number }[] = [];
   private policeOfficeBeacons: {
     red: THREE.MeshStandardMaterial;
     blue: THREE.MeshStandardMaterial;
-  } | null = null;
+  }[] = [];
+  private bankInstances: ManagedBankInstance[] = [];
   private policeChopper: {
     group: THREE.Group;
     propellers: THREE.Object3D[];
@@ -1959,40 +1984,64 @@ export class StreetSandbox {
       areaGroup.add(stripeInst);
     }
 
-    // 3. Batched Stone-Paved City Block Plazas & Curbs strictly inside Non-Road Blocks
+    // 3. Batched Stone-Paved City Block Plazas & Curbs across Kathmandu & Regional Cities
     const blockPads: { x: number; z: number; w: number; d: number }[] = [
-      // Mid Tier Blocks (between Khaja Marg sidewalk z=0.6 and Patan Durbar Rd z=14.6)
+      // Kathmandu Mid Tier Blocks (between Khaja Marg sidewalk z=0.6 and Patan Durbar Rd z=14.6)
       { x: -51.6, z: 7.6, w: 4.4, d: 14.0 },
       { x: -34.0, z: 7.6, w: 17.2, d: 14.0 },
-      { x: 0.0, z: 9.0, w: 37.2, d: 11.2 }, // Behind Khaja Ghar down to Patan Durbar Rd
+      { x: 0.0, z: 9.0, w: 37.2, d: 11.2 }, // Behind Hero Home down to Patan Durbar Rd
       { x: 34.0, z: 7.6, w: 17.2, d: 14.0 },
       { x: 51.6, z: 7.6, w: 4.4, d: 14.0 },
-      // South Tier Blocks (between Patan Durbar Rd z=21.4 and Ring Rd z=34.6)
+      // Kathmandu South Tier Blocks (between Patan Durbar Rd z=21.4 and Ring Rd z=34.6)
       { x: -51.6, z: 28.0, w: 4.4, d: 13.2 },
       { x: -34.0, z: 28.0, w: 17.2, d: 13.2 },
       { x: 0.0, z: 28.0, w: 37.2, d: 13.2 },
       { x: 34.0, z: 28.0, w: 17.2, d: 13.2 },
       { x: 51.6, z: 28.0, w: 4.4, d: 13.2 },
-      // Outer South Sidewalk Borders (South of Ring Rd z=41.4, split cleanly around Swayambhu & Bhaktapur roads!)
+      // Kathmandu Outer South Sidewalk Borders (South of Ring Rd z=41.4)
       { x: -51.6, z: 43.0, w: 4.4, d: 3.2 },
       { x: 0.0, z: 43.0, w: 85.2, d: 3.2 },
       { x: 51.6, z: 43.0, w: 4.4, d: 3.2 },
+      // Pokhara Lakeside Plazas
+      { x: -266.0, z: -24.8, w: 36.0, d: 6.4 },
+      { x: -266.0, z: -0.15, w: 36.8, d: 28.9 },
+      { x: -266.0, z: 36.15, w: 36.8, d: 28.9 },
+      { x: -266.0, z: 62.6, w: 36.8, d: 10.4 },
+      { x: -227.0, z: 62.6, w: 26.0, d: 10.4 },
+      // Bhaktapur Heritage Durbar Brick Plazas
+      { x: 271.5, z: 9.2, w: 39.8, d: 10.4 },
+      { x: 271.5, z: 37.9, w: 39.8, d: 32.6 },
+      { x: 271.5, z: 77.15, w: 39.8, d: 30.7 },
+      { x: 319.5, z: 9.2, w: 41.8, d: 10.4 },
+      { x: 315.5, z: 44.5, w: 28.0, d: 18.0 },
+      { x: 319.5, z: 77.15, w: 41.8, d: 30.7 },
+      // Chitwan Sauraha Plazas
+      { x: -23.0, z: 154.7, w: 38.0, d: 7.4 },
+      { x: 23.0, z: 154.7, w: 38.0, d: 7.4 },
+      { x: -22.8, z: 177.0, w: 38.8, d: 22.8 },
+      { x: 22.8, z: 177.0, w: 38.8, d: 22.8 },
+      { x: -22.8, z: 206.05, w: 38.8, d: 20.9 },
+      { x: 22.8, z: 206.05, w: 38.8, d: 20.9 },
+      // Nagarkot Hill Town Ridge Plazas (elevated at y=7.5m)
+      { x: 105.0, z: -176.0, w: 46.0, d: 28.0 },
+      { x: 151.5, z: -176.0, w: 32.0, d: 28.0 },
     ];
     const plazaGeos: THREE.BufferGeometry[] = [];
     const curbGeos: THREE.BufferGeometry[] = [];
     for (const pad of blockPads) {
+      const padY = getSurfaceHeight(pad.x, pad.z);
       const baseGeo = new THREE.BoxGeometry(pad.w, 0.08, pad.d);
-      baseGeo.translate(pad.x, -0.04, pad.z);
+      baseGeo.translate(pad.x, padY - 0.04, pad.z);
       plazaGeos.push(baseGeo);
 
-      // North & South road-facing curbs (skip Khaja Ghar rear edge z=3.4)
+      // North & South road-facing curbs (skip Hero Home rear edge z=3.4)
       if (pad.z !== 9.0) {
         const curbN = new THREE.BoxGeometry(pad.w, 0.04, 0.16);
-        curbN.translate(pad.x, 0.005, pad.z - pad.d * 0.5 + 0.08);
+        curbN.translate(pad.x, padY + 0.005, pad.z - pad.d * 0.5 + 0.08);
         curbGeos.push(curbN);
       }
       const curbS = new THREE.BoxGeometry(pad.w, 0.04, 0.16);
-      curbS.translate(pad.x, 0.005, pad.z + pad.d * 0.5 - 0.08);
+      curbS.translate(pad.x, padY + 0.005, pad.z + pad.d * 0.5 - 0.08);
       curbGeos.push(curbS);
     }
     const mergedPlazas = mergeGeoList(plazaGeos);
@@ -2006,7 +2055,7 @@ export class StreetSandbox {
       areaGroup.add(new THREE.Mesh(mergedCurbs, curbMat));
     }
 
-    // 4. All 17 Named Kathmandu Area Buildings (Bricks, Jhingati Roofs, Ankhijhya Windows, Signboards)
+    // 4. All Named Nepali Area Buildings across Kathmandu, Pokhara, Bhaktapur, Chitwan & Nagarkot
     const winTex = makeNewariWindowTexture(this.maxAniso);
     const winMat = new THREE.MeshStandardMaterial({ map: winTex, roughness: 0.52 });
     const roofMat = new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.78 });
@@ -2016,6 +2065,23 @@ export class StreetSandbox {
       roughness: 0.5,
       metalness: 0.45,
     });
+    const plinthStoneMat = new THREE.MeshStandardMaterial({ color: 0x57534e, roughness: 0.88 });
+    const balconyWoodMat = new THREE.MeshStandardMaterial({ color: 0x4a2511, roughness: 0.78 });
+    const awningMat = new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.74 });
+    const dhakaMat = new THREE.MeshStandardMaterial({
+      map: makeDhakaTexture(this.maxAniso, 1, 1),
+      roughness: 0.82,
+    });
+    const marigoldMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.62 });
+    const tankMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55 });
+    const tankStandMat = new THREE.MeshStandardMaterial({
+      color: 0x64748b,
+      roughness: 0.5,
+      metalness: 0.6,
+    });
+    const balconyBalGeo = new THREE.CylinderGeometry(0.022, 0.028, 0.54, 6);
+    const tankGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.92, 12);
+    const tankCapGeo = new THREE.CylinderGeometry(0.18, 0.42, 0.14, 12);
 
     const brickMatCache = new Map<string, THREE.MeshStandardMaterial>();
     const getBrickMat = (hex: string, repeatX: number): THREE.MeshStandardMaterial => {
@@ -2029,31 +2095,44 @@ export class StreetSandbox {
       return mat;
     };
 
-    for (const b of AREA_BUILDINGS) {
-      if (b.id === 'police_office') {
+    AREA_BUILDINGS.forEach((b, bIdx) => {
+      const groundY = getSurfaceHeight(b.x, b.z);
+      if (b.id === 'police_office' || b.id.endsWith('_police')) {
         const stationMesh = createPoliceStationMesh(this.maxAniso);
-        stationMesh.position.set(b.x, 0, b.z);
+        stationMesh.position.set(b.x, groundY, b.z);
         stationMesh.rotation.y = b.rotY;
         this.enableShadows(stationMesh);
         areaGroup.add(stationMesh);
         const redMat = stationMesh.userData.policeRedMat as THREE.MeshStandardMaterial | undefined;
         const blueMat = stationMesh.userData.policeBlueMat as THREE.MeshStandardMaterial | undefined;
         if (redMat && blueMat) {
-          this.policeOfficeBeacons = { red: redMat, blue: blueMat };
+          this.policeOfficeBeacons.push({ red: redMat, blue: blueMat });
         }
+        const absSin = Math.abs(Math.sin(b.rotY));
+        const halfX = (absSin > 0.7 ? 2.4 : 4.0);
+        const halfZ = (absSin > 0.7 ? 4.0 : 2.4);
         this.buildingObstacles.push({
-          minX: b.x - 4.0,
-          maxX: b.x + 4.0,
-          minZ: b.z - 2.0,
-          maxZ: b.z + 2.8,
+          minX: b.x - halfX,
+          maxX: b.x + halfX,
+          minZ: b.z - halfZ,
+          maxZ: b.z + halfZ,
         });
-        continue;
+        return;
       }
 
       const bGroup = new THREE.Group();
-      bGroup.position.set(b.x, getSurfaceHeight(b.x, b.z), b.z);
+      bGroup.position.set(b.x, groundY, b.z);
       bGroup.rotation.y = b.rotY;
 
+      // 1. Granite Foundation Plinth
+      const plinth = new THREE.Mesh(
+        new THREE.BoxGeometry(b.w + 0.3, 0.16, b.d + 0.3),
+        plinthStoneMat
+      );
+      plinth.position.set(0, 0.08, 0);
+      bGroup.add(plinth);
+
+      // 2. Main Textured Brick/Stucco Facade & Jhingati Roof
       const brickRepeatX = Math.max(1, Math.round(b.w / 2.2));
       const body = new THREE.Mesh(
         new THREE.BoxGeometry(b.w, b.h, b.d),
@@ -2085,12 +2164,72 @@ export class StreetSandbox {
       shutter.position.set(0, 0.94, frontZ);
       bGroup.add(shutter);
 
-      const winSpread = Math.min(b.w * 0.28, 1.6);
+      // Ground-floor Timber Entrance Awning
+      const awning = new THREE.Mesh(
+        new THREE.BoxGeometry(b.w * 0.62, 0.11, 0.64),
+        awningMat
+      );
+      awning.position.set(0, 1.98, frontZ + 0.28);
+      awning.rotation.x = 0.14;
+      bGroup.add(awning);
+
+      // Upper Ankhijhya Carved Windows (Front + Side walls on wide buildings)
+      const winSpread = Math.min(b.w * 0.28, 1.8);
       [-winSpread, winSpread].forEach((wx) => {
-        const win = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.8, 0.08), winMat);
-        win.position.set(wx, b.h * 0.65, frontZ);
+        const win = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.82, 0.08), winMat);
+        win.position.set(wx, b.h * 0.66, frontZ);
         bGroup.add(win);
       });
+      if (b.w >= 7.0) {
+        [-1, 1].forEach((sideSign) => {
+          const sWin = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.78, 0.82), winMat);
+          sWin.position.set(sideSign * (b.w * 0.5 + 0.04), b.h * 0.66, 0);
+          bGroup.add(sWin);
+        });
+      }
+
+      // Carved Newari Timber Balcony + Dhaka Tapestry + Marigold Accent
+      if (b.h >= 4.35) {
+        const balY = b.h * 0.54;
+        const bDeck = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.56, 0.09, 0.56), balconyWoodMat);
+        bDeck.position.set(0, balY, frontZ + 0.24);
+        bGroup.add(bDeck);
+
+        const bRail = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.56, 0.07, 0.08), balconyWoodMat);
+        bRail.position.set(0, balY + 0.55, frontZ + 0.48);
+        bGroup.add(bRail);
+
+        const balHalf = b.w * 0.24;
+        const balStep = Math.max(0.32, balHalf * 0.48);
+        for (let rx = -balHalf; rx <= balHalf + 0.01; rx += balStep) {
+          const bal = new THREE.Mesh(balconyBalGeo, balconyWoodMat);
+          bal.position.set(rx, balY + 0.28, frontZ + 0.48);
+          bGroup.add(bal);
+        }
+
+        const rugDrape = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.5, 0.04), dhakaMat);
+        rugDrape.position.set(bIdx % 2 === 0 ? -0.35 : 0.35, balY + 0.31, frontZ + 0.53);
+        bGroup.add(rugDrape);
+
+        const bloom = new THREE.Mesh(new THREE.SphereGeometry(0.11, 7, 7), marigoldMat);
+        bloom.position.set(bIdx % 2 === 0 ? 0.65 : -0.65, balY + 0.14, frontZ + 0.36);
+        bGroup.add(bloom);
+      }
+
+      // Nepali Rooftop Water Tank on alternating buildings
+      if (bIdx % 2 === 0) {
+        const tx = (bIdx % 4 === 0 ? -1 : 1) * Math.max(0.8, b.w * 0.26);
+        const ty = b.h + 0.62;
+        const stand = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.24, 0.76), tankStandMat);
+        stand.position.set(tx, ty, -b.d * 0.18);
+        bGroup.add(stand);
+        const tank = new THREE.Mesh(tankGeo, tankMat);
+        tank.position.set(tx, ty + 0.58, -b.d * 0.18);
+        bGroup.add(tank);
+        const cap = new THREE.Mesh(tankCapGeo, tankMat);
+        cap.position.set(tx, ty + 1.11, -b.d * 0.18);
+        bGroup.add(cap);
+      }
 
       const signTex = makeSignTexture(
         `${b.nepaliName} · ${b.name}`,
@@ -2102,7 +2241,7 @@ export class StreetSandbox {
         new THREE.PlaneGeometry(b.w * 0.78, 0.54),
         new THREE.MeshBasicMaterial({ map: signTex })
       );
-      sign.position.set(0, 2.24, frontZ + 0.04);
+      sign.position.set(0, 2.26, frontZ + 0.05);
       bGroup.add(sign);
 
       areaGroup.add(bGroup);
@@ -2117,7 +2256,7 @@ export class StreetSandbox {
         minZ: b.z - halfZ,
         maxZ: b.z + halfZ,
       });
-    }
+    });
 
     // Also register the 4 existing North opposite buildings from NewariKhaja3DEngine
     for (const bx of [-8.9, -3.9, 4.1, 9.1]) {
@@ -2219,8 +2358,9 @@ export class StreetSandbox {
     areaGroup.add(viewGroup);
     this.buildingObstacles.push({ minX: -2.4, maxX: 2.4, minZ: -51.6, maxZ: -47.2 });
 
-    // 6. Neighborhood Block Trees, Jungle Shoulder Trees (Solid Trunks!) & Instanced Brass Streetlamps
+    // 6. Neighborhood Block Trees, Regional City Trees, Jungle Shoulder Trees & Instanced Streetlamps
     const districtTrees: [number, number, 'peepal' | 'blossom', boolean][] = [
+      // Kathmandu Valley Trees
       [-17.2, 2.0, 'peepal', true],
       [17.2, 2.0, 'blossom', true],
       [-26.6, 13.0, 'blossom', true],
@@ -2246,6 +2386,45 @@ export class StreetSandbox {
       [-26.0, -49.0, 'peepal', false],
       [26.0, -49.0, 'blossom', false],
       [62.0, -39.0, 'peepal', false],
+      // Pokhara Lakeside Trees & Phewa Promenade
+      [-282.5, 4.0, 'peepal', true],
+      [-249.5, 4.0, 'blossom', true],
+      [-282.5, 36.0, 'blossom', true],
+      [-249.5, 36.0, 'peepal', true],
+      [-282.5, 62.0, 'peepal', true],
+      [-249.5, 62.0, 'blossom', true],
+      [-294.5, -6.0, 'blossom', false],
+      [-294.5, 40.0, 'peepal', false],
+      // Bhaktapur Heritage Squares & Ring Greenery
+      [256.0, 12.0, 'peepal', true],
+      [288.0, 12.0, 'blossom', true],
+      [256.0, 38.0, 'blossom', true],
+      [288.0, 38.0, 'peepal', true],
+      [304.0, 12.0, 'peepal', true],
+      [304.0, 38.0, 'blossom', true],
+      [256.0, 74.0, 'peepal', true],
+      [304.0, 74.0, 'blossom', true],
+      [351.0, 36.0, 'peepal', false],
+      [241.0, 42.0, 'blossom', false],
+      // Chitwan Sauraha & Rapti Riverbank Trees
+      [-38.0, 174.0, 'peepal', true],
+      [-8.0, 174.0, 'blossom', true],
+      [8.0, 174.0, 'peepal', true],
+      [38.0, 174.0, 'blossom', true],
+      [-38.0, 206.0, 'blossom', true],
+      [38.0, 206.0, 'peepal', true],
+      [-55.0, 198.0, 'peepal', false],
+      [-32.0, 227.5, 'blossom', false],
+      [16.0, 227.5, 'peepal', false],
+      // Nagarkot Hill Town Ridge Trees (y=7.5m)
+      [85.0, -174.0, 'blossom', true],
+      [125.0, -174.0, 'peepal', true],
+      [141.0, -174.0, 'blossom', true],
+      [164.0, -164.0, 'peepal', true],
+      [96.0, -201.5, 'blossom', false],
+      [162.0, -201.5, 'peepal', false],
+      [110.0, -151.0, 'blossom', false],
+      [158.0, -151.0, 'peepal', false],
     ];
     for (const [tx, tz, variant, withPlanter] of districtTrees) {
       const { group: t } = createRealisticTree(variant, withPlanter, this.maxAniso);
@@ -2265,6 +2444,7 @@ export class StreetSandbox {
       emissiveIntensity: 1.8,
     });
     const lampCoords: [number, number][] = [
+      // Kathmandu Streetlamps
       [-18.0, 14.1],
       [18.0, 14.1],
       [-26.0, 14.1],
@@ -2275,6 +2455,48 @@ export class StreetSandbox {
       [18.0, 34.1],
       [-24.0, -40.2],
       [24.0, -40.2],
+      // Pokhara Lakeside Lamps
+      [-283.8, -6.0],
+      [-283.8, 12.5],
+      [-283.8, 24.0],
+      [-283.8, 42.0],
+      [-283.8, 60.0],
+      [-248.2, -6.0],
+      [-248.2, 12.5],
+      [-248.2, 24.0],
+      [-248.2, 42.0],
+      [-248.2, 60.0],
+      // Bhaktapur Heritage Lamps
+      [256.0, 14.0],
+      [286.0, 14.0],
+      [256.0, 22.0],
+      [286.0, 22.0],
+      [256.0, 53.8],
+      [286.0, 53.8],
+      [304.0, 14.0],
+      [332.0, 14.0],
+      [304.0, 53.8],
+      [332.0, 53.8],
+      // Chitwan Sauraha Lamps
+      [-36.0, 188.0],
+      [-10.0, 188.0],
+      [10.0, 188.0],
+      [36.0, 188.0],
+      [-36.0, 196.0],
+      [-10.0, 196.0],
+      [10.0, 196.0],
+      [36.0, 196.0],
+      [-12.0, 216.2],
+      [12.0, 216.2],
+      // Nagarkot Hill Town Lamps
+      [88.0, -190.0],
+      [118.0, -190.0],
+      [142.0, -190.0],
+      [166.0, -190.0],
+      [88.0, -162.0],
+      [118.0, -162.0],
+      [142.0, -162.0],
+      [166.0, -162.0],
     ];
     const poleInst = new THREE.InstancedMesh(
       new THREE.CylinderGeometry(0.06, 0.08, 4.2, 8),
@@ -2301,6 +2523,43 @@ export class StreetSandbox {
     poleInst.computeBoundingSphere();
     bulbInst.computeBoundingSphere();
     areaGroup.add(poleInst, bulbInst);
+
+    // 6a. Regional Colorful Street-Spanning Nepali Prayer Flags (Lungta)
+    const regionalFlagMats = [0x2563eb, 0xf8fafc, 0xdc2626, 0x16a34a, 0xeab308].map(
+      (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.78, side: THREE.DoubleSide })
+    );
+    const regionalFlagGeo = new THREE.PlaneGeometry(0.32, 0.38);
+    const regionalRopeMat = new THREE.MeshBasicMaterial({ color: 0x18181b });
+    const regionalSwags: [number, number, number, number, number][] = [
+      // [x1, z1, x2, z2, flagCount]
+      [-283.8, 12.5, -248.2, 12.5, 16], // Pokhara Lakeside Chowk
+      [-283.8, 24.0, -248.2, 24.0, 16],
+      [256.0, 14.0, 286.0, 14.0, 16], // Bhaktapur Durbar Square
+      [286.0, 22.0, 304.0, 22.0, 14], // Nyatapola Crossing
+      [-10.0, 188.0, 10.0, 188.0, 14], // Chitwan Tharu Chowk
+      [-10.0, 196.0, 10.0, 196.0, 14],
+      [88.0, -190.0, 118.0, -190.0, 16], // Nagarkot Sunrise Plaza
+      [88.0, -162.0, 118.0, -162.0, 16],
+    ];
+    regionalSwags.forEach(([x1, z1, x2, z2, count], sIdx) => {
+      const y1 = getSurfaceHeight(x1, z1) + 4.15;
+      const y2 = getSurfaceHeight(x2, z2) + 4.15;
+      const sPt = new THREE.Vector3(x1, y1, z1);
+      const ePt = new THREE.Vector3(x2, y2, z2);
+      const mid = new THREE.Vector3().addVectors(sPt, ePt).multiplyScalar(0.5);
+      mid.y -= 0.72;
+      const curve = new THREE.QuadraticBezierCurve3(sPt, mid, ePt);
+      areaGroup.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 16, 0.012, 4, false), regionalRopeMat));
+      for (let f = 1; f <= count; f++) {
+        const pt = curve.getPoint(f / (count + 1));
+        const flag = new THREE.Mesh(
+          regionalFlagGeo,
+          regionalFlagMats[(f + sIdx) % regionalFlagMats.length]
+        );
+        flag.position.set(pt.x, pt.y - 0.19, pt.z);
+        areaGroup.add(flag);
+      }
+    });
 
     // 6b. Tribhuvan International Airport District (East Plateau x: 100..160, z: -10..46)
     const airportGroup = new THREE.Group();
@@ -2637,20 +2896,38 @@ export class StreetSandbox {
     this.spawnStaticVehicle('parked_runway_plane_2', 'plane', 145.0, 39.0, Math.PI / 2);
     this.spawnStaticVehicle('parked_airport_helicopter', 'helicopter', 123.5, 31.0, Math.PI * 0.75);
 
-    // Regional Parked Planes, Helicopters & Ground Vehicles
+    // Regional Parked Planes, Helicopters, Police Cars & Ground Vehicles
     this.spawnStaticVehicle('parked_pokhara_plane', 'plane', -220.0, 29.0, Math.PI / 2);
     this.spawnStaticVehicle('parked_pokhara_heli', 'helicopter', -232.0, 36.0, 0.0);
+    this.spawnStaticVehicle('parked_pkr_police_1', 'police_car', -282.0, 10.8, 0.0);
     this.spawnStaticVehicle('parked_pokhara_car', 'car', -274.0, 10.0, 0.0);
     this.spawnStaticVehicle('parked_pokhara_scooter', 'scooter', -260.0, 6.0, Math.PI);
+    this.spawnStaticVehicle('parked_pkr_bus', 'sajha_bus', -226.0, 59.0, 0.0);
+    this.spawnStaticVehicle('parked_pkr_tempo', 'safa_tempo', -266.0, 49.4, Math.PI);
+    this.spawnStaticVehicle('parked_pkr_bike', 'motorbike', -256.5, 13.2, -Math.PI / 2);
+
     this.spawnStaticVehicle('parked_bhaktapur_heli', 'helicopter', 334.0, 26.0, Math.PI);
+    this.spawnStaticVehicle('parked_bkt_police_1', 'police_car', 265.4, 12.2, 0.0);
     this.spawnStaticVehicle('parked_bhaktapur_car', 'car', 272.0, 22.5, 0.0);
     this.spawnStaticVehicle('parked_bhaktapur_bus', 'sajha_bus', 284.0, 62.5, 0.0);
+    this.spawnStaticVehicle('parked_bkt_scooter', 'scooter', 283.0, 22.6, Math.PI);
+    this.spawnStaticVehicle('parked_bkt_bike', 'motorbike', 318.0, 13.4, -Math.PI / 2);
+    this.spawnStaticVehicle('parked_bkt_bus_2', 'sajha_bus', 324.0, 62.6, 0.0);
+
     this.spawnStaticVehicle('parked_chitwan_plane', 'plane', 60.0, 205.0, 0.0);
     this.spawnStaticVehicle('parked_chitwan_heli', 'helicopter', 56.0, 180.0, -Math.PI / 2);
+    this.spawnStaticVehicle('parked_ctw_police_1', 'police_car', -30.5, 185.6, 0.0);
     this.spawnStaticVehicle('parked_chitwan_car', 'car', -18.0, 187.5, 0.0);
     this.spawnStaticVehicle('parked_chitwan_tempo', 'safa_tempo', 18.0, 196.5, Math.PI);
+    this.spawnStaticVehicle('parked_ctw_car_2', 'car', 24.0, 180.5, 0.0);
+    this.spawnStaticVehicle('parked_ctw_bike', 'motorbike', -12.5, 197.2, Math.PI);
+    this.spawnStaticVehicle('parked_ctw_bus', 'sajha_bus', -34.0, 156.2, 0.0);
+
     this.spawnStaticVehicle('parked_nagarkot_heli', 'helicopter', 173.0, -178.0, Math.PI);
+    this.spawnStaticVehicle('parked_ngk_police_1', 'police_car', 97.6, -164.5, 0.0);
     this.spawnStaticVehicle('parked_nagarkot_car', 'car', 104.0, -189.0, 0.0);
+    this.spawnStaticVehicle('parked_ngk_bike', 'motorbike', 116.0, -162.4, Math.PI / 2);
+    this.spawnStaticVehicle('parked_ngk_scooter', 'scooter', 158.0, -171.2, 0.0);
 
     // 8. Live Cruising Traffic Across City Grid, Highways & Regional Cities
     this.spawnAreaTrafficVehicle('traffic_patan_tempo', 'safa_tempo', 'x', -24, 19.6, 3.2, -74, 74);
@@ -2667,24 +2944,122 @@ export class StreetSandbox {
     // Inter-City Highways & Regional City Traffic
     this.spawnAreaTrafficVehicle('traffic_prithvi_bus', 'sajha_bus', 'x', -160, 19.6, -5.2, -286, -84);
     this.spawnAreaTrafficVehicle('traffic_pokhara_scooter', 'scooter', 'z', -286.4, 10.0, 3.3, -20, 58);
+    this.spawnAreaTrafficVehicle('traffic_pokhara_lakeside_car', 'car', 'z', -289.6, 20.0, -3.8, -22, 62);
+    this.spawnAreaTrafficVehicle('traffic_pokhara_seti_bus', 'sajha_bus', 'z', -242.4, 10.0, 3.0, -22, 62);
+    this.spawnAreaTrafficVehicle('traffic_pokhara_hallan_tempo', 'safa_tempo', 'x', -266.0, 55.6, -3.1, -288, -210);
     this.spawnAreaTrafficVehicle('traffic_araniko_car', 'car', 'x', 180, 59.5, 5.5, 86, 344);
     this.spawnAreaTrafficVehicle('traffic_bhaktapur_tempo', 'safa_tempo', 'x', 290, 19.6, -3.2, 248, 344);
+    this.spawnAreaTrafficVehicle('traffic_bhaktapur_durbar_car', 'car', 'x', 310.0, 16.4, 4.0, 248, 344);
+    this.spawnAreaTrafficVehicle('traffic_bhaktapur_nyatapola_scooter', 'scooter', 'z', 293.4, 42.0, 3.1, 8, 102);
+    this.spawnAreaTrafficVehicle('traffic_bhaktapur_surya_bus', 'sajha_bus', 'x', 280.0, 97.6, -2.9, 248, 344);
     this.spawnAreaTrafficVehicle('traffic_chitwan_highway_car', 'car', 'z', -44.4, 130.0, 5.4, 66, 218);
     this.spawnAreaTrafficVehicle('traffic_chitwan_bus', 'sajha_bus', 'x', 10, 193.6, -3.6, -58, 78);
+    this.spawnAreaTrafficVehicle('traffic_chitwan_east_car', 'car', 'z', 44.4, 140.0, -4.8, 66, 218);
+    this.spawnAreaTrafficVehicle('traffic_chitwan_safari_tempo', 'safa_tempo', 'x', -18.0, 190.4, 3.1, -56, 76);
+    this.spawnAreaTrafficVehicle('traffic_chitwan_rapti_scooter', 'scooter', 'x', 12.0, 221.4, -3.2, -56, 76);
     this.spawnAreaTrafficVehicle('traffic_nagarkot_highway_car', 'car', 'z', 79.5, -120.0, -4.6, -190, -52);
+    this.spawnAreaTrafficVehicle('traffic_nagarkot_sunrise_car', 'car', 'x', 115.0, -192.4, 3.4, 82, 184);
+    this.spawnAreaTrafficVehicle('traffic_nagarkot_ridge_tempo', 'safa_tempo', 'x', 145.0, -159.4, -2.9, 82, 184);
 
     // 9. Extra District & Regional City Sidewalk Pedestrians
     this.spawnPatrolNpc('dist_ped_0', 'college_didi', -12.0, 13.8, 'x', -18, 6.2, 1.0, 0.5);
-    this.spawnPatrolNpc('dist_ped_1', 'local_sahuji', 10.5, 22.0, 'x', -18, 18, -0.95, 1.4);
+    this.spawnPatrolNpc('dist_ped_1', 'local_sahuji', 10.5, 21.55, 'x', -18, 18, -0.95, 1.4);
     this.spawnPatrolNpc('dist_ped_2', 'doctor_didi', -34.0, 13.8, 'x', -41.5, -26.5, 1.05, 2.1);
     this.spawnPatrolNpc('dist_ped_3', 'mountain_trekker', 34.0, 13.8, 'x', 26.5, 41.5, -0.95, 3.0);
     this.spawnPatrolNpc('dist_ped_4', 'festive_aama', -18.2, 6.0, 'z', 2.0, 13.5, 0.9, 1.1);
     this.spawnPatrolNpc('dist_ped_5', 'sarangi_artist', 18.2, 29.0, 'z', 22.5, 33.8, -0.95, 2.4);
     this.spawnPatrolNpc('hill_ped_trekker', 'mountain_trekker', -6.0, -47.0, 'x', -22, 22, 0.9, 1.6);
+    // Pokhara Lakeside Pedestrians
     this.spawnPatrolNpc('pokhara_ped_0', 'mountain_trekker', -268.0, 14.2, 'x', -284, -248, 1.0, 0.8);
+    this.spawnPatrolNpc('pokhara_ped_1', 'college_didi', -265.0, 22.8, 'x', -282, -249, -0.95, 1.4);
+    this.spawnPatrolNpc('pokhara_ped_2', 'local_sahuji', -266.0, 49.8, 'x', -282, -249, 0.92, 2.2);
+    this.spawnPatrolNpc('pokhara_ped_3', 'sarangi_artist', -283.4, 24.0, 'z', -12, 48, 0.88, 0.4);
+    this.spawnPatrolNpc('pokhara_ped_4', 'doctor_didi', -226.0, -13.6, 'x', -238, -214, -1.0, 2.8);
+    // Bhaktapur Heritage Pedestrians
     this.spawnPatrolNpc('bhaktapur_ped_0', 'festive_aama', 280.0, 22.0, 'x', 252, 316, 0.95, 1.2);
+    this.spawnPatrolNpc('bhaktapur_ped_1', 'sarangi_artist', 265.0, 13.8, 'x', 252, 290, -0.9, 0.6);
+    this.spawnPatrolNpc('bhaktapur_ped_2', 'local_sahuji', 314.0, 22.2, 'x', 300, 338, 1.0, 1.9);
+    this.spawnPatrolNpc('bhaktapur_ped_3', 'college_didi', 290.6, 40.0, 'z', 24, 52, -0.95, 2.5);
+    this.spawnPatrolNpc('bhaktapur_ped_4', 'office_kanchha', 272.0, 62.5, 'x', 252, 290, 0.92, 0.3);
+    // Chitwan Sauraha Pedestrians
     this.spawnPatrolNpc('chitwan_ped_0', 'local_sahuji', 0.0, 188.0, 'x', -36, 36, -1.0, 2.0);
+    this.spawnPatrolNpc('chitwan_ped_1', 'mountain_trekker', 20.0, 187.6, 'x', 6, 40, 0.95, 0.7);
+    this.spawnPatrolNpc('chitwan_ped_2', 'festive_aama', -20.0, 196.6, 'x', -40, -6, -0.9, 1.5);
+    this.spawnPatrolNpc('chitwan_ped_3', 'doctor_didi', 24.0, 157.8, 'x', 8, 40, 1.0, 2.3);
+    this.spawnPatrolNpc('chitwan_ped_4', 'college_didi', -4.2, 178.0, 'z', 166, 188, 0.92, 1.1);
+    // Nagarkot Hill Town Pedestrians
     this.spawnPatrolNpc('nagarkot_ped_0', 'college_didi', 118.0, -190.0, 'x', 86, 152, 0.9, 1.5);
+    this.spawnPatrolNpc('nagarkot_ped_1', 'mountain_trekker', 148.0, -189.8, 'x', 136, 178, -0.9, 0.9);
+    this.spawnPatrolNpc('nagarkot_ped_2', 'festive_aama', 106.0, -161.8, 'x', 84, 126, 0.92, 1.8);
+    this.spawnPatrolNpc('nagarkot_ped_3', 'sarangi_artist', 136.0, -176.0, 'z', -188, -164, 0.85, 2.4);
+
+    // 10. Enterable Detailed Nepali Bank Buildings (Lobby, Vault, Gold Bars, Money Stacks & Guards)
+    const sharedBankAssets = createSharedBankAssets(this.maxAniso);
+    for (const bankSpec of AREA_BANKS) {
+      const groundY = getSurfaceHeight(bankSpec.centerX, bankSpec.centerZ);
+      const bankInst = createBankBuilding(
+        bankSpec,
+        groundY,
+        this.maxAniso,
+        this.isSoftwareGl,
+        sharedBankAssets
+      );
+      this.scene.add(bankInst.group);
+      this.bankInstances.push(bankInst);
+
+      // Station uniformed armed Bank Security Guards outside entrance / lobby
+      const guardOffsets: [number, number][] =
+        bankSpec.guardCount >= 2 ? [[-1.95, 4.1], [1.95, 4.1]] : [[1.95, 4.1]];
+      guardOffsets.forEach(([lx, lz], gIdx) => {
+        const gw = bankLocalToWorld(bankSpec, lx, lz);
+        const gy = getSurfaceHeight(gw.x, gw.z);
+        const rig = createPoliceOfficerMesh(this.maxAniso);
+        rig.group.position.set(gw.x, gy, gw.z);
+        rig.group.rotation.y = bankSpec.rotY;
+        rig.group.visible = true;
+        this.enableShadows(rig.group);
+        this.scene.add(rig.group);
+        this.bonusObjects.push(rig.group);
+        this.npcs.push({
+          id: `bank_guard_${bankSpec.id}_${gIdx}`,
+          rig,
+          x: gw.x,
+          y: gy,
+          z: gw.z,
+          rotY: bankSpec.rotY,
+          patrolAxis: 'x',
+          patrolMin: -400,
+          patrolMax: 420,
+          baseSpeed: 0,
+          patrolCoord: gw.z,
+          stridePhase: 0,
+          hp: 95,
+          maxHp: 95,
+          vx: 0,
+          vz: 0,
+          stunTimer: 0,
+          koTimer: 0,
+          angryTimer: 0,
+          neuCooldown: 0,
+          calmWalkTimer: 0,
+          isDead: false,
+          attackCooldown: 0,
+          swingTimer: 0,
+          bumpCooldown: 0,
+          fallTimer: 0,
+          bumpCount: 0,
+          payoutAwarded: false,
+          isEjectedTemp: false,
+          isPolice: true,
+          stationGuard: true,
+          bankId: bankSpec.id,
+          homeX: gw.x,
+          homeZ: gw.z,
+          homeRotY: bankSpec.rotY,
+          visible: true,
+        });
+      });
+    }
   }
 
   private enableShadows(obj: THREE.Object3D) {
@@ -2701,25 +3076,68 @@ export class StreetSandbox {
     this.steeringSensitivity = THREE.MathUtils.clamp(steeringSensitivity, 0.5, 1.8);
     if (this.activeDensity === density) return;
     this.activeDensity = density;
+    this.updateProximityCulling(true);
 
-    const maxTraffic = density === 'low' ? 6 : density === 'normal' ? 12 : Infinity;
-    let trafficShown = 0;
+    const maxBirds = density === 'low' ? 4 : density === 'normal' ? 8 : this.skyBirds.length;
+    for (let i = 0; i < this.skyBirds.length; i++) {
+      this.skyBirds[i].group.visible = i < maxBirds;
+    }
+  }
+
+  private updateProximityCulling(force = false) {
+    const focusX = this.drivingVehicle ? this.drivingVehicle.x : this.heroX;
+    const focusZ = this.drivingVehicle ? this.drivingVehicle.z : this.heroZ;
+    if (!force && Math.hypot(focusX - this.lastCullX, focusZ - this.lastCullZ) < 6.0) {
+      return;
+    }
+    this.lastCullX = focusX;
+    this.lastCullZ = focusZ;
+
+    // 1. Proximity-stream traffic vehicles around the active hero location
+    const maxTraffic =
+      this.activeDensity === 'low' ? 14 : this.activeDensity === 'normal' ? 24 : Infinity;
+    let vCount = 0;
     for (let i = 0; i < this.vehicles.length; i++) {
       const v = this.vehicles[i];
       if (v.isPolicePursuit) continue;
       if (v.state === 'traffic') {
-        const show = trafficShown < maxTraffic;
-        if (show) trafficShown += 1;
-        v.densityCulled = !show;
-        v.group.visible = show;
+        if (maxTraffic === Infinity) {
+          v.densityCulled = false;
+          v.group.visible = true;
+        } else {
+          const dx = v.x - focusX;
+          const dz = v.z - focusZ;
+          const distSq = dx * dx + dz * dz;
+          if (vCount >= this.cullScoreVehicles.length) {
+            this.cullScoreVehicles.push({ idx: i, distSq });
+          } else {
+            this.cullScoreVehicles[vCount].idx = i;
+            this.cullScoreVehicles[vCount].distSq = distSq;
+          }
+          vCount += 1;
+        }
       } else {
         v.densityCulled = false;
         v.group.visible = true;
       }
     }
+    if (maxTraffic !== Infinity && vCount > 0) {
+      if (this.cullScoreVehicles.length !== vCount) {
+        this.cullScoreVehicles.length = vCount;
+      }
+      this.cullScoreVehicles.sort((a, b) => a.distSq - b.distSq);
+      for (let k = 0; k < vCount; k++) {
+        const v = this.vehicles[this.cullScoreVehicles[k].idx];
+        const show = k < maxTraffic;
+        v.densityCulled = !show;
+        v.group.visible = show;
+      }
+    }
 
-    const maxPeds = density === 'low' ? 6 : density === 'normal' ? 12 : Infinity;
-    let pedsShown = 0;
+    // 2. Proximity-stream civilian pedestrians around the active hero location
+    const maxPeds =
+      this.activeDensity === 'low' ? 14 : this.activeDensity === 'normal' ? 26 : Infinity;
+    let pCount = 0;
     for (let i = 0; i < this.npcs.length; i++) {
       const npc = this.npcs[i];
       if (npc.isPolice || npc.isEjectedTemp) continue;
@@ -2727,16 +3145,35 @@ export class StreetSandbox {
         npc.densityCulled = false;
         continue;
       }
-      const show = pedsShown < maxPeds;
-      if (show) pedsShown += 1;
-      npc.densityCulled = !show;
-      npc.visible = show;
-      npc.rig.group.visible = show;
+      if (maxPeds === Infinity) {
+        npc.densityCulled = false;
+        npc.visible = true;
+        npc.rig.group.visible = true;
+      } else {
+        const dx = npc.x - focusX;
+        const dz = npc.z - focusZ;
+        const distSq = dx * dx + dz * dz;
+        if (pCount >= this.cullScoreNpcs.length) {
+          this.cullScoreNpcs.push({ idx: i, distSq });
+        } else {
+          this.cullScoreNpcs[pCount].idx = i;
+          this.cullScoreNpcs[pCount].distSq = distSq;
+        }
+        pCount += 1;
+      }
     }
-
-    const maxBirds = density === 'low' ? 4 : density === 'normal' ? 8 : this.skyBirds.length;
-    for (let i = 0; i < this.skyBirds.length; i++) {
-      this.skyBirds[i].group.visible = i < maxBirds;
+    if (maxPeds !== Infinity && pCount > 0) {
+      if (this.cullScoreNpcs.length !== pCount) {
+        this.cullScoreNpcs.length = pCount;
+      }
+      this.cullScoreNpcs.sort((a, b) => a.distSq - b.distSq);
+      for (let k = 0; k < pCount; k++) {
+        const npc = this.npcs[this.cullScoreNpcs[k].idx];
+        const show = k < maxPeds;
+        npc.densityCulled = !show;
+        npc.visible = show;
+        npc.rig.group.visible = show;
+      }
     }
   }
 
@@ -2759,11 +3196,27 @@ export class StreetSandbox {
     if (isPointInsideHeroHome(x, z, 0.02)) {
       return HERO_HOME_BOUNDS.floorY;
     }
+    for (let i = 0; i < this.bankInstances.length; i++) {
+      const bank = this.bankInstances[i];
+      if (isPointInsideBank(bank.spec, x, z, 0.02)) {
+        return bank.groundY + BANK_FLOOR_Y;
+      }
+    }
     return getSurfaceHeight(x, z);
   }
 
   public isHeroInsideHome(): boolean {
     return !this.drivingVehicle && isPointInsideHeroHome(this.heroX, this.heroZ, 0.05);
+  }
+
+  public isHeroInsideAnyBank(): boolean {
+    if (this.drivingVehicle) return false;
+    for (let i = 0; i < this.bankInstances.length; i++) {
+      if (isPointInsideBank(this.bankInstances[i].spec, this.heroX, this.heroZ, 0.05)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   public resetForNewGame() {
@@ -2815,11 +3268,11 @@ export class StreetSandbox {
         npc.x = npc.homeX;
         npc.z = npc.homeZ;
         npc.y = getSurfaceHeight(npc.x, npc.z);
-        npc.rotY = 0;
+        npc.rotY = npc.homeRotY ?? 0;
         npc.visible = true;
         npc.rig.group.visible = true;
         npc.rig.group.position.set(npc.x, npc.y, npc.z);
-        npc.rig.group.rotation.set(0, 0, 0);
+        npc.rig.group.rotation.set(0, npc.rotY, 0);
         npc.rig.leftLeg.rotation.x = 0;
         npc.rig.rightLeg.rotation.x = 0;
         npc.rig.leftArm.rotation.x = 0;
@@ -2831,6 +3284,10 @@ export class StreetSandbox {
         npc.visible = true;
         npc.rig.group.visible = true;
       }
+    }
+
+    for (const bank of this.bankInstances) {
+      bank.resetLoot();
     }
 
     for (const v of this.vehicles) {
@@ -2874,6 +3331,7 @@ export class StreetSandbox {
     this.cameraYaw = Math.PI * 0.92;
     this.cameraPitch = 0.44;
     this.cameraDist = 4.6;
+    this.updateProximityCulling(true);
     this.pushEvent('🏠 Kathmandu City — Hero Home!');
   }
 
@@ -2903,13 +3361,17 @@ export class StreetSandbox {
     this.cameraYaw = Math.PI * 0.92;
     this.cameraPitch = 0.58;
     this.cameraDist = 3.5;
+    this.updateProximityCulling(true);
     this.pushEvent('🏠 Ghar Pugiyo — Hero Home!');
   }
 
   public triggerHomeInteraction() {
     if (this.isGameOver || this.drivingVehicle) return;
     const kind = getHomeInteractiveZone(this.heroX, this.heroZ);
-    if (!kind) return;
+    if (!kind) {
+      this.triggerBankLoot();
+      return;
+    }
 
     if (kind === 'rest') {
       this.hp = this.maxHp;
@@ -2936,6 +3398,70 @@ export class StreetSandbox {
       this.pushEvent('🍳 Mitho Khaja! +35 HP');
     }
     this.emitHud(true);
+  }
+
+  public triggerBankLoot(): boolean {
+    if (this.isGameOver || this.drivingVehicle || this.respawnLockTimer > 0) return false;
+    const info = getNearestBankLootZone(this.bankInstances, this.heroX, this.heroZ);
+    if (!info) return false;
+    if (!info.ready) {
+      this.pushEvent(`⏳ Paisa restock huna ${info.cooldownSec}s baki chha!`);
+      return false;
+    }
+
+    const bank = this.bankInstances.find((b) => b.spec.id === info.bankId);
+    if (!bank) return false;
+    const zone = bank.zones.find((z) => z.kind === info.zone);
+    if (!zone || zone.cooldownTimer > 0) return false;
+
+    zone.cooldownTimer = 45;
+    bank.alarmTimer = 20;
+
+    // Alert stationed Bank Security Guards to defend the bank on foot
+    for (const npc of this.npcs) {
+      if (npc.bankId === bank.spec.id && !npc.isDead && npc.koTimer <= 0 && npc.visible) {
+        npc.angryTimer = 28.0;
+        npc.attackCooldown = 0.6;
+      }
+    }
+
+    // Golden cash & coin spark burst around looted cash pile
+    const wz = bankLocalToWorld(bank.spec, zone.localX, zone.localZ);
+    const sparkY = bank.groundY + (info.zone === 'vault' || info.zone === 'teller' ? 1.05 : 0.75);
+    for (let s = 0; s < 16; s++) {
+      const ang = (s / 16) * Math.PI * 2;
+      const spd = 1.8 + Math.random() * 2.4;
+      this.spawnPlume(
+        'spark',
+        wz.x,
+        sparkY,
+        wz.z,
+        Math.cos(ang) * spd,
+        2.6 + Math.random() * 2.2,
+        Math.sin(ang) * spd,
+        0.26,
+        0.08,
+        0.55,
+        s % 2 === 0 ? 0xfde047 : 0x4ade80,
+        0.98
+      );
+    }
+    this.camShakeTimer = 0.2;
+    this.camShakeIntensity = 0.08;
+
+    const label =
+      info.zone === 'vault'
+        ? '💰 Bank Vault Heist!'
+        : info.zone === 'teller'
+          ? '💵 Bank Teller Loot!'
+          : info.zone === 'atm'
+            ? '🏧 Bank ATM Loot!'
+            : '💼 Cash Crate Loot!';
+    this.callbacks.onCashEarned(zone.payout, `${info.bankName} · ${label}`);
+    this.pushEvent(`🚨 ${label} +Rs ${zone.payout.toLocaleString()}`);
+    nepaliAudio.playCoinEarned(zone.payout);
+    this.emitHud(true);
+    return true;
   }
 
   public setInput(moveX: number, moveY: number, sprint: boolean) {
@@ -3177,10 +3703,23 @@ export class StreetSandbox {
   }
 
   private initPolicePool() {
-    // 1. 2 Stationed Nepal Police Duty Guards standing outside the Police Office portico
+    // 1. Stationed Nepal Police Duty Guards across Kathmandu & All Regional City Police Posts
     const guardSpots: { x: number; z: number }[] = [
+      // Kathmandu Police Office
       { x: 10.2, z: 13.15 },
       { x: 13.4, z: 13.15 },
+      // Pokhara Police Office
+      { x: -277.1, z: 13.0 },
+      { x: -273.9, z: 13.0 },
+      // Bhaktapur Police Post
+      { x: 270.4, z: 13.3 },
+      { x: 273.6, z: 13.3 },
+      // Chitwan Sauraha Police Office
+      { x: -25.6, z: 187.3 },
+      { x: -22.4, z: 187.3 },
+      // Nagarkot Hill Police Post
+      { x: 89.4, z: -162.6 },
+      { x: 92.6, z: -162.6 },
     ];
     guardSpots.forEach((gs, gIdx) => {
       const rig = createPoliceOfficerMesh(this.maxAniso);
@@ -3962,6 +4501,14 @@ export class StreetSandbox {
       else px = HERO_HOME_BOUNDS.maxX + homePad;
     }
 
+    // Bank building interior wall colliders (so bank guards & chasing officers stay inside walls/doorways cleanly)
+    for (let bIdx = 0; bIdx < this.bankInstances.length; bIdx++) {
+      const bank = this.bankInstances[bIdx];
+      const bRes = resolveBankPersonCollision(bank.spec, px, pz, PERSON_RADIUS * 0.72);
+      px = bRes.x;
+      pz = bRes.z;
+    }
+
     return {
       x: THREE.MathUtils.clamp(
         px,
@@ -4044,6 +4591,18 @@ export class StreetSandbox {
     const pushedObs = this.pushOutOfBuildingObstacles(x, z, PERSON_RADIUS, PERSON_RADIUS);
     x = pushedObs.x;
     z = pushedObs.z;
+
+    // Enterable Bank exterior/interior walls, vault door walls, teller counters, ATM & cash crates
+    for (let bIdx = 0; bIdx < this.bankInstances.length; bIdx++) {
+      const bRes = resolveBankPersonCollision(
+        this.bankInstances[bIdx].spec,
+        x,
+        z,
+        PERSON_RADIUS * 0.72
+      );
+      x = bRes.x;
+      z = bRes.z;
+    }
 
     // Prevent stepping off riverbanks/streams into deep water (bridges remain fully walkable!)
     if (isWaterHazard(x, z)) {
@@ -4194,6 +4753,33 @@ export class StreetSandbox {
         } else {
           z = maxShopZ;
         }
+        hitWall = true;
+      }
+    }
+
+    // Prevent driving vehicles inside Bank buildings & porch ATM/crates
+    for (let bIdx = 0; bIdx < this.bankInstances.length; bIdx++) {
+      const bankSpec = this.bankInstances[bIdx].spec;
+      const local = worldToBankLocal(bankSpec, x, z);
+      const bMinX = -BANK_HALF_W - 0.12 - v.halfWid;
+      const bMaxX = BANK_HALF_W + 0.12 + v.halfWid;
+      const bMinZ = -BANK_HALF_D - 0.12 - v.halfWid;
+      const bMaxZ = BANK_HALF_D + 0.68 + v.halfWid;
+      if (local.lx > bMinX && local.lx < bMaxX && local.lz > bMinZ && local.lz < bMaxZ) {
+        let lx = local.lx;
+        let lz = local.lz;
+        const dL = lx - bMinX;
+        const dR = bMaxX - lx;
+        const dN = lz - bMinZ;
+        const dS = bMaxZ - lz;
+        const m = Math.min(dL, dR, dN, dS);
+        if (m === dN) lz = bMinZ;
+        else if (m === dS) lz = bMaxZ;
+        else if (m === dL) lx = bMinX;
+        else lx = bMaxX;
+        const pushedWorld = bankLocalToWorld(bankSpec, lx, lz);
+        x = pushedWorld.x;
+        z = pushedWorld.z;
         hitWall = true;
       }
     }
@@ -4449,18 +5035,35 @@ export class StreetSandbox {
       b.rightOuterWing.rotation.z = outerFlex;
     }
 
+    // 0b. Proximity-based crowd & traffic streaming across regional cities
+    this.cullUpdateAccum += dt;
+    if (this.cullUpdateAccum >= 0.35) {
+      this.cullUpdateAccum = 0;
+      this.updateProximityCulling(false);
+    }
+
     // 1. Update All Vehicles (Traffic AI + Police Pursuit + Player Driving + Solid OBB Collisions)
     this.updateVehicles(dt);
     this.updatePoliceHelicopter(dt);
 
-    // Pulse Nepal Police Office rooftop emergency beacons
-    if (this.policeOfficeBeacons) {
+    // Pulse Nepal Police Office rooftop emergency beacons across all cities
+    if (this.policeOfficeBeacons.length > 0) {
       const rate = this.wantedStars > 0 ? 7.5 : 1.4;
       const alt = Math.floor(this.simTime * rate) % 2 === 0;
       const hi = this.wantedStars > 0 ? 3.2 : 1.45;
       const lo = this.wantedStars > 0 ? 0.25 : 0.45;
-      this.policeOfficeBeacons.red.emissiveIntensity = alt ? hi : lo;
-      this.policeOfficeBeacons.blue.emissiveIntensity = alt ? lo : hi;
+      for (let i = 0; i < this.policeOfficeBeacons.length; i++) {
+        const b = this.policeOfficeBeacons[i];
+        b.red.emissiveIntensity = alt ? hi : lo;
+        b.blue.emissiveIntensity = alt ? lo : hi;
+      }
+    }
+
+    // 1b. Update Bank Doors, Cutaway Roofs, Vault Alarm Lights & Restock Cooldowns
+    const bankFocusX = this.drivingVehicle ? -9999 : this.heroX;
+    const bankFocusZ = this.drivingVehicle ? -9999 : this.heroZ;
+    for (let i = 0; i < this.bankInstances.length; i++) {
+      this.bankInstances[i].update(this.simTime, dt, bankFocusX, bankFocusZ);
     }
 
     // 2. Update Hero Locomotion / Driving Pose / Brawl Attacks / Death Collapse
@@ -4508,9 +5111,10 @@ export class StreetSandbox {
       : this.isGameOver
         ? 2.2
         : 0;
-    const heroIndoors = this.isHeroInsideHome() && !this.isGameOver;
+    const heroInBank = this.isHeroInsideAnyBank() && !this.isGameOver;
+    const heroIndoors = (this.isHeroInsideHome() && !this.isGameOver) || heroInBank;
     const dist = heroIndoors
-      ? Math.min(this.cameraDist, 3.6)
+      ? Math.min(this.cameraDist, heroInBank ? 4.2 : 3.6)
       : this.cameraDist + speedDistBoost;
     const camPitch = heroIndoors
       ? Math.max(this.cameraPitch, 0.58)
@@ -4876,7 +5480,9 @@ export class StreetSandbox {
     }
 
     if (!hitAny) {
-      nepaliAudio.playPunchHit(false);
+      if (!this.triggerBankLoot()) {
+        nepaliAudio.playPunchHit(false);
+      }
     }
   }
 
@@ -5827,6 +6433,11 @@ export class StreetSandbox {
               return true;
             }
             if (isPointInsideHeroHome(px, pz, v.halfWid + 0.45)) return true;
+            for (let bIdx = 0; bIdx < this.bankInstances.length; bIdx++) {
+              if (isPointInsideBank(this.bankInstances[bIdx].spec, px, pz, -v.halfWid - 0.45)) {
+                return true;
+              }
+            }
             if (pz > -0.6 && pz < 3.6 && Math.abs(px) > 5.1 && Math.abs(px) < 15.2) return true;
             return false;
           };
@@ -6203,13 +6814,13 @@ export class StreetSandbox {
             npc.x = npc.homeX;
             npc.z = npc.homeZ;
             npc.y = getSurfaceHeight(npc.x, npc.z);
-            npc.rotY = 0;
+            npc.rotY = npc.homeRotY ?? 0;
             npc.isDead = false;
             npc.hp = npc.maxHp;
             npc.angryTimer = 0;
             npc.payoutAwarded = false;
             npc.rig.group.position.set(npc.x, npc.y, npc.z);
-            npc.rig.group.rotation.set(0, 0, 0);
+            npc.rig.group.rotation.set(0, npc.rotY, 0);
             npc.rig.leftArm.rotation.x = 0;
             npc.rig.rightArm.rotation.x = 0;
             npc.rig.leftLeg.rotation.x = 0;
@@ -6289,8 +6900,17 @@ export class StreetSandbox {
 
       if (npc.isPolice) {
         const heroHighAirborne = Boolean(this.drivingVehicle && this.drivingVehicle.altitude > 4.0);
-        if (!this.isGameOver && this.wantedStars > 0 && !heroHighAirborne) {
-          npc.angryTimer = 28.0;
+        if (npc.bankId && npc.angryTimer > 0 && this.wantedStars <= 0) {
+          npc.angryTimer = Math.max(0, npc.angryTimer - dt);
+        }
+        const isChasing =
+          !this.isGameOver &&
+          !heroHighAirborne &&
+          (this.wantedStars > 0 || Boolean(npc.bankId && npc.angryTimer > 0));
+        if (isChasing) {
+          if (this.wantedStars > 0) {
+            npc.angryTimer = 28.0;
+          }
           if (npc.attackCooldown > 0) npc.attackCooldown -= dt;
           if (npc.swingTimer > 0) npc.swingTimer -= dt;
 
@@ -6332,7 +6952,7 @@ export class StreetSandbox {
               this.damageHero(this.drivingVehicle ? 10 : 14, npc.x, npc.z);
             }
 
-            npc.y = getSurfaceHeight(npc.x, npc.z);
+            npc.y = this.getHeroSurfaceHeight(npc.x, npc.z);
             npc.rig.group.position.set(npc.x, npc.y, npc.z);
             npc.rig.group.rotation.y = npc.rotY;
 
@@ -6351,7 +6971,7 @@ export class StreetSandbox {
           }
         }
 
-        // Stationed police guards return calmly to Police Office duty; reserve officers stand down
+        // Stationed police & bank guards return calmly to post; reserve officers stand down
         npc.angryTimer = 0;
         if (npc.stationGuard && npc.homeX !== undefined && npc.homeZ !== undefined) {
           const gdx = npc.homeX - npc.x;
@@ -6375,14 +6995,14 @@ export class StreetSandbox {
           } else {
             npc.x = npc.homeX;
             npc.z = npc.homeZ;
-            npc.rotY = 0;
+            npc.rotY = npc.homeRotY ?? 0;
             npc.rig.leftLeg.rotation.x = 0;
             npc.rig.rightLeg.rotation.x = 0;
             npc.rig.leftArm.rotation.x = 0;
             npc.rig.rightArm.rotation.x = 0;
             npc.rig.head.rotation.y = Math.sin(this.simTime * 0.7 + i * 2.1) * 0.16;
           }
-          npc.y = getSurfaceHeight(npc.x, npc.z);
+          npc.y = this.getHeroSurfaceHeight(npc.x, npc.z);
           npc.rig.group.position.set(npc.x, npc.y, npc.z);
           npc.rig.group.rotation.y = npc.rotY;
           continue;
@@ -6664,6 +7284,10 @@ export class StreetSandbox {
       this.drivingVehicle || this.isGameOver
         ? null
         : getHomeInteractiveZone(this.heroX, this.heroZ);
+    const bankInteract =
+      this.drivingVehicle || this.isGameOver || homeInteractKind
+        ? null
+        : getNearestBankLootZone(this.bankInstances, this.heroX, this.heroZ);
 
     return {
       hp: this.hp,
@@ -6677,6 +7301,7 @@ export class StreetSandbox {
       nearbyVehicle: this.nearbyVehicle?.kind ?? null,
       insideRoom,
       homeInteractKind,
+      bankInteract,
       comboHits: this.comboHits,
       speedKmh: this.drivingVehicle ? Math.round(Math.abs(this.drivingVehicle.speed) * 6.4) : 0,
       altitudeM:
@@ -6716,6 +7341,13 @@ export class StreetSandbox {
         this.drivingVehicle || this.isGameOver
           ? ''
           : (getHomeInteractiveZone(this.heroX, this.heroZ) ?? '');
+      const bankZone =
+        this.drivingVehicle || this.isGameOver || homeInteractKind
+          ? null
+          : getNearestBankLootZone(this.bankInstances, this.heroX, this.heroZ);
+      const bankKey = bankZone
+        ? `${bankZone.bankId}_${bankZone.zone}_${bankZone.ready ? 'R' : bankZone.cooldownSec}`
+        : '';
       const dv = this.drivingVehicle;
       const speedKmh = dv ? Math.round(Math.abs(dv.speed) * 6.4) : 0;
       const altM =
@@ -6724,14 +7356,17 @@ export class StreetSandbox {
         this.policeChopper && this.policeChopper.active
           ? `${Math.round(this.policeChopper.x)}_${Math.round(this.policeChopper.z)}`
           : '';
-      const key = `${this.hp}|${this.isGameOver}|${this.heroHurtAt}|${this.wantedStars}|${dv?.kind ?? null}|${dv ? Math.round(dv.hp) : 100}|${dv?.damageStage ?? null}|${this.nearbyVehicle?.kind ?? null}|${insideRoom}|${homeInteractKind}|${this.comboHits}|${speedKmh}|${altM}|${this.eventSeq}|${getStreetNameAt(this.heroX, this.heroZ)}|${Math.round(hx * 2)}|${Math.round(hz * 2)}|${Math.round(heroR * 6)}|${chopperKey}`;
+      const key = `${this.hp}|${this.isGameOver}|${this.heroHurtAt}|${this.wantedStars}|${dv?.kind ?? null}|${dv ? Math.round(dv.hp) : 100}|${dv?.damageStage ?? null}|${this.nearbyVehicle?.kind ?? null}|${insideRoom}|${homeInteractKind}|${bankKey}|${this.comboHits}|${speedKmh}|${altM}|${this.eventSeq}|${getStreetNameAt(this.heroX, this.heroZ)}|${Math.round(hx * 2)}|${Math.round(hz * 2)}|${Math.round(heroR * 6)}|${chopperKey}`;
       if (key === this.lastHudKey) return;
       this.lastHudKey = key;
     }
     const snap = this.getSnapshot();
     if (force) {
+      const bankKey = snap.bankInteract
+        ? `${snap.bankInteract.bankId}_${snap.bankInteract.zone}_${snap.bankInteract.ready ? 'R' : snap.bankInteract.cooldownSec}`
+        : '';
       const posKey = `|${Math.round(snap.radar.heroX * 2)}|${Math.round(snap.radar.heroZ * 2)}|${Math.round(snap.radar.heroRotY * 6)}|${snap.radar.policeChopper ? `${Math.round(snap.radar.policeChopper.x)}_${Math.round(snap.radar.policeChopper.z)}` : ''}`;
-      this.lastHudKey = `${snap.hp}|${snap.isGameOver}|${snap.heroHurtAt}|${snap.wantedStars}|${snap.drivingVehicle}|${snap.drivingVehicleHp}|${snap.drivingVehicleStage}|${snap.nearbyVehicle}|${snap.insideRoom ?? ''}|${snap.homeInteractKind ?? ''}|${snap.comboHits}|${snap.speedKmh}|${snap.altitudeM}|${snap.eventId}|${snap.streetName}${posKey}`;
+      this.lastHudKey = `${snap.hp}|${snap.isGameOver}|${snap.heroHurtAt}|${snap.wantedStars}|${snap.drivingVehicle}|${snap.drivingVehicleHp}|${snap.drivingVehicleStage}|${snap.nearbyVehicle}|${snap.insideRoom ?? ''}|${snap.homeInteractKind ?? ''}|${bankKey}|${snap.comboHits}|${snap.speedKmh}|${snap.altitudeM}|${snap.eventId}|${snap.streetName}${posKey}`;
     }
     this.callbacks.onHudUpdate(snap);
   }
@@ -6740,6 +7375,10 @@ export class StreetSandbox {
     nepaliAudio.updateVehicleEngine(null, 0, false, false);
     nepaliAudio.setOutdoorSkyBirds(false);
     nepaliAudio.setPoliceChopperAudio(false);
+    for (const bank of this.bankInstances) {
+      this.scene.remove(bank.group);
+      bank.dispose();
+    }
     for (const obj of this.bonusObjects) {
       this.scene.remove(obj);
       obj.traverse((ch) => {

@@ -3185,6 +3185,271 @@ export function makeSideShopSignTexture(
   return tex;
 }
 
+export function makeNepaliBanknoteTexture(
+  denomination: 1000 | 500 = 1000,
+  maxAniso = 4
+): THREE.CanvasTexture {
+  const isThousand = denomination === 1000;
+  const canvas = getOrDrawCanvas(`nepaliNote:${denomination}`, 512, 256, (ctx) => {
+    const baseBg = isThousand ? '#f3e8ff' : '#fef3c7';
+    const ink = isThousand ? '#6b21a8' : '#78350f';
+    const accent = isThousand ? '#be185d' : '#b45309';
+
+    ctx.fillStyle = baseBg;
+    ctx.fillRect(0, 0, 512, 256);
+
+    // Subtle guilloche security wave pattern
+    ctx.strokeStyle = isThousand ? 'rgba(126, 34, 206, 0.14)' : 'rgba(180, 83, 9, 0.14)';
+    ctx.lineWidth = 1.5;
+    for (let y = 18; y < 240; y += 14) {
+      ctx.beginPath();
+      for (let x = 14; x <= 498; x += 12) {
+        const wy = y + Math.sin(x * 0.045 + y * 0.1) * 4;
+        if (x === 14) ctx.moveTo(x, wy);
+        else ctx.lineTo(x, wy);
+      }
+      ctx.stroke();
+    }
+
+    // Ornate banknote security borders
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 8;
+    ctx.strokeRect(10, 10, 492, 236);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(20, 20, 472, 216);
+
+    // Watermark medallion on left & Himalayan crest silhouette
+    ctx.fillStyle = isThousand ? 'rgba(147, 51, 234, 0.14)' : 'rgba(217, 119, 6, 0.16)';
+    ctx.beginPath();
+    ctx.arc(106, 134, 52, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = isThousand ? 'rgba(107, 33, 168, 0.25)' : 'rgba(146, 64, 14, 0.25)';
+    ctx.beginPath();
+    ctx.moveTo(165, 195);
+    ctx.lineTo(222, 112);
+    ctx.lineTo(268, 152);
+    ctx.lineTo(318, 96);
+    ctx.lineTo(382, 195);
+    ctx.closePath();
+    ctx.fill();
+
+    // Vertical metallic security thread
+    ctx.fillStyle = 'rgba(217, 119, 6, 0.65)';
+    ctx.fillRect(356, 20, 8, 216);
+
+    // Corner denomination badges
+    ctx.fillStyle = ink;
+    ctx.font = 'bold 34px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText(`रु ${denomination}`, 30, 28);
+
+    ctx.textAlign = 'right';
+    ctx.fillText(`${denomination}`, 482, 28);
+
+    ctx.textBaseline = 'bottom';
+    ctx.fillText(`Rs ${denomination}`, 482, 228);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = accent;
+    ctx.font = 'bold 20px "Noto Sans Devanagari", sans-serif';
+    ctx.fillText('नेपाल राष्ट्र बैंक · NEPAL BANK', 258, 52);
+
+    ctx.fillStyle = ink;
+    ctx.font = 'bold 54px sans-serif';
+    ctx.fillText(`रु ${denomination}`, 248, 136);
+
+    // Center currency strap mark when bundled
+    ctx.fillStyle = 'rgba(220, 38, 38, 0.18)';
+    ctx.fillRect(216, 12, 80, 232);
+  });
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+export function makeBanknoteStrapSideTexture(
+  paperHex = '#f5f0e6',
+  strapHex = '#b91c1c',
+  maxAniso = 4
+): THREE.CanvasTexture {
+  const canvas = getOrDrawCanvas(`noteStackSide:${paperHex}:${strapHex}`, 256, 128, (ctx) => {
+    ctx.fillStyle = paperHex;
+    ctx.fillRect(0, 0, 256, 128);
+
+    // Crisp individual stacked paper bill edges
+    for (let y = 0; y < 128; y += 4) {
+      ctx.fillStyle = y % 8 === 0 ? 'rgba(60, 45, 30, 0.24)' : 'rgba(255, 255, 255, 0.35)';
+      ctx.fillRect(0, y, 256, 1.5);
+    }
+
+    // Tight red/gold currency wrapper band around middle
+    ctx.fillStyle = strapHex;
+    ctx.fillRect(88, 0, 80, 128);
+    ctx.strokeStyle = '#fde68a';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(91, 2, 74, 124);
+
+    ctx.fillStyle = '#fef08a';
+    ctx.font = 'bold 22px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('रु 100K', 128, 64);
+  });
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+export function makeMoneySackTexture(maxAniso = 4): THREE.CanvasTexture {
+  const canvas = getOrDrawCanvas('moneySackWeave', 256, 256, (ctx) => {
+    const rand = seededRand(9281);
+    ctx.fillStyle = '#b79563';
+    ctx.fillRect(0, 0, 256, 256);
+
+    for (let y = 0; y < 256; y += 6) {
+      ctx.fillStyle = y % 12 === 0 ? 'rgba(72, 48, 22, 0.15)' : 'rgba(255, 240, 210, 0.1)';
+      ctx.fillRect(0, y, 256, 2);
+    }
+    for (let x = 0; x < 256; x += 6) {
+      ctx.fillStyle = x % 12 === 0 ? 'rgba(72, 48, 22, 0.12)' : 'rgba(255, 240, 210, 0.08)';
+      ctx.fillRect(x, 0, 2, 256);
+    }
+    for (let i = 0; i < 600; i++) {
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(55, 36, 14, 0.12)' : 'rgba(255, 244, 220, 0.1)';
+      ctx.fillRect(rand() * 256, rand() * 256, 2, 2);
+    }
+
+    // Printed green & gold Rupee emblem on front & back of sack
+    for (const cx of [64, 192]) {
+      ctx.fillStyle = '#14532d';
+      ctx.beginPath();
+      ctx.arc(cx, 138, 34, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+
+      ctx.fillStyle = '#fef08a';
+      ctx.font = 'bold 34px "Noto Sans Devanagari", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('रु', cx, 138);
+    }
+  });
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+export function makeVaultSteelTexture(maxAniso = 4): THREE.CanvasTexture {
+  const canvas = getOrDrawCanvas('vaultSteel', 512, 512, (ctx) => {
+    const grad = ctx.createLinearGradient(0, 0, 512, 512);
+    grad.addColorStop(0, '#475569');
+    grad.addColorStop(0.5, '#64748b');
+    grad.addColorStop(1, '#334155');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 512);
+
+    // Armored steel panel seams
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 6;
+    for (let i = 0; i <= 512; i += 128) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i, 512);
+      ctx.moveTo(0, i);
+      ctx.lineTo(512, i);
+      ctx.stroke();
+    }
+
+    // Heavy steel rivets around each panel
+    for (let py = 0; py < 512; py += 128) {
+      for (let px = 0; px < 512; px += 128) {
+        const pts = [
+          [px + 14, py + 14],
+          [px + 114, py + 14],
+          [px + 14, py + 114],
+          [px + 114, py + 114],
+          [px + 64, py + 14],
+          [px + 64, py + 114],
+        ];
+        for (const [rx, ry] of pts) {
+          ctx.fillStyle = '#94a3b8';
+          ctx.beginPath();
+          ctx.arc(rx, ry, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#0f172a';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+      }
+    }
+  });
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+export function makeBankMarbleFloorTexture(maxAniso = 4): THREE.CanvasTexture {
+  const canvas = getOrDrawCanvas('bankMarbleFloor', 512, 512, (ctx) => {
+    const rand = seededRand(5523);
+    const tile = 128;
+    for (let r = 0; r < 4; r++) {
+      for (let c = 0; c < 4; c++) {
+        const dark = (r + c) % 2 === 1;
+        ctx.fillStyle = dark ? '#d6cfc2' : '#f5f1e8';
+        ctx.fillRect(c * tile, r * tile, tile, tile);
+
+        // Delicate marble mineral veins
+        ctx.strokeStyle = dark ? 'rgba(120, 108, 92, 0.24)' : 'rgba(168, 152, 128, 0.22)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        const sx = c * tile + rand() * 30;
+        const sy = r * tile + rand() * 40;
+        ctx.moveTo(sx, sy);
+        ctx.bezierCurveTo(
+          sx + 40,
+          sy + 18,
+          sx + 70,
+          sy + 68,
+          c * tile + tile - 8,
+          r * tile + tile - 12
+        );
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(148, 134, 114, 0.45)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(c * tile, r * tile, tile, tile);
+      }
+    }
+  });
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 2);
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+
 
 
 

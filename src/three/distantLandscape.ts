@@ -32,6 +32,8 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 }
 
 import {
+  AREA_BANKS,
+  AREA_BUILDINGS,
   AREA_ROADS,
   PHEWA_BARAHI_ISLAND,
   getDrivableSurfaceHeight,
@@ -1550,8 +1552,8 @@ export function buildDistantNepalLandscape(
     animatedCanopies.push({ obj: canopyGroup, phase: idx * 0.9 });
   });
 
-  // Sculpted 4-Part Himalayan Pine / Deodar Forest across hills & highway corridors
-  const pineCount = isSoftwareGl ? 240 : 420;
+  // Sculpted 4-Part Himalayan Pine / Deodar Forest across hills, Nagarkot & mountain corridors
+  const pineCount = isSoftwareGl ? 380 : 680;
   const trunkGeo = new THREE.CylinderGeometry(0.1, 0.17, 1.7, 7);
   trunkGeo.translate(0, 0.85, 0);
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x452d1e, roughness: 0.94 });
@@ -1570,69 +1572,87 @@ export function buildDistantNepalLandscape(
 
   const isValidForestSpot = (tx: number, tz: number): boolean => {
     // Keep clear of every drivable road, bridge, and shoulder across all 5 cities
-    if (getDistToNearestOuterRoad(tx, tz) < 3.0) return false;
+    if (getDistToNearestOuterRoad(tx, tz) < 3.4) return false;
     // Clear Kathmandu central district & Tribhuvan Airport plateau
     if (Math.abs(tx) < 55.5 && tz > -14.8 && tz < 45.5) return false;
     if (tx > 86.0 && tx < 164.0 && tz > -15.5 && tz < 50.5) return false;
-    // Clear Pokhara Lakeside basin & Phewa Lake
-    if (tx > -358.0 && tx < -190.0 && tz > -52.0 && tz < 80.0) return false;
-    // Clear Bhaktapur Heritage basin
-    if (tx > 228.0 && tx < 368.0 && tz > -12.0 && tz < 122.0) return false;
-    // Clear Chitwan Safari basin & Bharatpur Airstrip
-    if (tx > -78.0 && tx < 104.0 && tz > 144.0 && tz < 236.0) return false;
-    // Clear Nagarkot Mountain Town central plaza & Helipad
-    if (tx > 64.0 && tx < 200.0 && tz > -216.0 && tz < -144.0) return false;
+    // Clear Pokhara Airstrip, Helipad & Phewa Lake water
+    if (tx > -242.0 && tx < -212.0 && tz > 16.0 && tz < 54.0) return false;
+    if (isInsidePhewaIsland(tx, tz) || isInsidePhewaLake(tx, tz)) return false;
+    if (tx > -301.0 && tx < -294.0 && tz > -30.0 && tz < 70.0) return false;
+    // Clear Bhaktapur Helipad & Nyatapola Plaza
+    if (Math.hypot(tx - 334.0, tz - 26.0) < 7.2) return false;
+    if (Math.hypot(tx - 295.0, tz - 34.0) < 6.8) return false;
+    // Clear Bharatpur Airstrip & Helipad
+    if (tx > 48.0 && tx < 88.0 && tz > 172.0 && tz < 216.0) return false;
+    // Clear Nagarkot Helipad & View Tower
+    if (Math.hypot(tx - 173.0, tz - -178.0) < 7.2) return false;
+    if (Math.hypot(tx - 132.0, tz - -206.0) < 7.5) return false;
+    // Clear all named regional buildings & banks with generous 2.4m setback
+    for (let i = 0; i < AREA_BUILDINGS.length; i++) {
+      const b = AREA_BUILDINGS[i];
+      const absSin = Math.abs(Math.sin(b.rotY));
+      const hx = (absSin > 0.7 ? b.d : b.w) * 0.5 + 2.6;
+      const hz = (absSin > 0.7 ? b.w : b.d) * 0.5 + 2.6;
+      if (Math.abs(tx - b.x) < hx && Math.abs(tz - b.z) < hz) return false;
+    }
+    for (let i = 0; i < AREA_BANKS.length; i++) {
+      const bk = AREA_BANKS[i];
+      if (Math.abs(tx - bk.centerX) < 7.2 && Math.abs(tz - bk.centerZ) < 6.2) return false;
+    }
     // Clear Bagmati, Godawari, and Rapti waterways
-    if (tx >= -196.0 && tx <= 218.0) {
+    if (tx >= -196.0 && xRangeBagmati(tx)) {
       const distR = Math.abs(tz - getRiverCenterZ(tx));
-      if (distR < getRiverHalfWidth(tx) + 1.8) return false;
+      if (distR < getRiverHalfWidth(tx) + 2.1) return false;
     }
     if (tz > 45.0 && tz < 94.0) {
       const distG = Math.abs(tx - getGodawariStreamCenterX(tz));
-      if (distG < getGodawariStreamHalfWidth(tz) + 1.8) return false;
+      if (distG < getGodawariStreamHalfWidth(tz) + 2.0) return false;
     }
-    if (tx >= -110.0 && tx <= 130.0 && tz >= 230.0 && tz <= 260.0) {
-      if (Math.abs(tz - getRaptiRiverCenterZ(tx)) < getRaptiRiverHalfWidth(tx) + 2.0) return false;
+    if (tx >= -112.0 && tx <= 132.0 && tz >= 228.0 && tz <= 262.0) {
+      if (Math.abs(tz - getRaptiRiverCenterZ(tx)) < getRaptiRiverHalfWidth(tx) + 2.2) return false;
     }
     if (Math.abs(tx) < 3.0 && tz <= -10 && tz >= -23) return false;
     if (Math.hypot(tx - -0.7, tz - -26.0) < 4.5) return false;
     if (Math.hypot(tx - 5.8, tz - -33.5) < 4.8) return false;
     if (Math.hypot(tx - 14.8, tz - -24.2) < 4.0) return false;
     if (Math.hypot(tx - -12.8, tz - -23.6) < 3.8) return false;
-    if (Math.hypot(tx - 132.0, tz - -206.0) < 6.5) return false;
     return true;
   };
+  function xRangeBagmati(tx: number): boolean {
+    return tx <= 218.0;
+  }
 
   let placedPines = 0;
   let attempts = 0;
-  while (placedPines < pineCount && attempts < pineCount * 10) {
+  while (placedPines < pineCount && attempts < pineCount * 12) {
     attempts++;
     const zone = rand();
     let tx: number;
     let tz: number;
     if (zone < 0.28) {
-      // North Dandakanda & Nagarkot foothills
-      tx = -220 + rand() * 480;
-      tz = -24.0 - rand() * 195;
-    } else if (zone < 0.52) {
-      // West Nagarjun -> Prithvi Highway -> Pokhara hills
-      tx = -58.0 - rand() * 310;
-      tz = -95 + rand() * 210;
-    } else if (zone < 0.76) {
-      // East Gokarna -> Araniko Highway -> Bhaktapur hills
-      tx = 58.0 + rand() * 330;
-      tz = -95 + rand() * 235;
+      // North Dandakanda & Nagarkot alpine pine forest (including town outskirts!)
+      tx = -220 + rand() * 520;
+      tz = -24.0 - rand() * 212;
+    } else if (zone < 0.54) {
+      // West Nagarjun -> Prithvi Highway -> Pokhara Rani Ban & Phewa hills
+      tx = -58.0 - rand() * 318;
+      tz = -98 + rand() * 214;
+    } else if (zone < 0.80) {
+      // East Gokarna -> Araniko Highway -> Bhaktapur Surya Binayak & Changunarayan pines
+      tx = 58.0 + rand() * 336;
+      tz = -98 + rand() * 238;
     } else {
-      // South Phulchoki -> Chitwan jungle corridor
+      // South Phulchoki -> Chitwan corridor hills
       tx = -190 + rand() * 380;
-      tz = 46.0 + rand() * 205;
+      tz = 46.0 + rand() * 140;
     }
 
     if (!isValidForestSpot(tx, tz)) continue;
     const ty = getValleyTerrainHeight(tx, tz);
-    if (ty < 0.12) continue;
+    if (ty < -0.08) continue;
 
-    const s = (0.85 + rand() * 0.72) * (tz < -90 ? 1.35 : 1.05);
+    const s = (0.85 + rand() * 0.72) * (tz < -90 ? 1.32 : 1.06);
     dummy.position.set(tx, ty - 0.08, tz);
     dummy.rotation.set((rand() - 0.5) * 0.08, rand() * Math.PI * 2, (rand() - 0.5) * 0.08);
     dummy.scale.set(
@@ -1667,8 +1687,8 @@ export function buildDistantNepalLandscape(
   });
   group.add(pineTrunks, pineTiers1, pineTiers2, pineTiers3);
 
-  // Broadleaf Sal & Blooming Laliguras Trees across Valley & Safari Corridors
-  const broadCount = isSoftwareGl ? 130 : 230;
+  // Broadleaf Sal, Tropical Terai Canopy & Blooming Laliguras Trees across ALL 5 Cities & Safari Jungles
+  const broadCount = isSoftwareGl ? 260 : 460;
   const broadTrunkGeo = new THREE.CylinderGeometry(0.09, 0.15, 1.45, 7);
   broadTrunkGeo.translate(0, 0.72, 0);
   const crownGeo1 = new THREE.IcosahedronGeometry(0.88, 1);
@@ -1686,35 +1706,41 @@ export function buildDistantNepalLandscape(
   const broadCanopyB = new THREE.InstancedMesh(crownGeo2, pineLeafMat, broadCount);
   const broadCanopyC = new THREE.InstancedMesh(crownGeo3, pineLeafMat, broadCount);
 
-  const broadGreens = [0x2e6f3a, 0x3b7d3e, 0x4b8742, 0x265c32];
+  const broadGreens = [0x2e6f3a, 0x3b7d3e, 0x4b8742, 0x265c32, 0x1e5a2c];
   const laligurasReds = [0xbe294b, 0xd63b5c, 0xc93152];
 
   let placedBroad = 0;
   attempts = 0;
-  while (placedBroad < broadCount && attempts < broadCount * 10) {
+  while (placedBroad < broadCount && attempts < broadCount * 12) {
     attempts++;
     const zZone = rand();
     let tx: number;
     let tz: number;
-    if (zZone < 0.28) {
+    if (zZone < 0.2) {
+      // North foothills & Nagarkot ridge blooming Laliguras groves
       tx = -210 + rand() * 440;
-      tz = -22.5 - rand() * 175;
-    } else if (zZone < 0.65) {
-      const side = rand() > 0.5 ? 1 : -1;
-      tx = side * (58.0 + rand() * 290);
-      tz = -80 + rand() * 210;
+      tz = -22.5 - rand() * 195;
+    } else if (zZone < 0.44) {
+      // Pokhara Lakeside & Phewa forest belt
+      tx = -356.0 + rand() * 165;
+      tz = -48 + rand() * 130;
+    } else if (zZone < 0.68) {
+      // Bhaktapur outskirts & Araniko green corridor
+      tx = 175.0 + rand() * 205;
+      tz = -20 + rand() * 155;
     } else {
-      tx = -160 + rand() * 320;
-      tz = 46.0 + rand() * 205;
+      // Dense Chitwan Terai Sal Jungle & Rapti Safari National Park!
+      tx = -125 + rand() * 255;
+      tz = 115.0 + rand() * 152;
     }
     if (!isValidForestSpot(tx, tz)) continue;
     const ty = getValleyTerrainHeight(tx, tz);
-    if (ty < 0.08) continue;
+    if (ty < -0.24) continue;
 
-    const s = 0.86 + rand() * 0.65;
+    const s = (0.86 + rand() * 0.65) * (tz > 135 ? 1.18 : 1.0);
     dummy.position.set(tx, ty - 0.06, tz);
     dummy.rotation.set(0, rand() * Math.PI * 2, 0);
-    dummy.scale.set(s, s * (0.9 + rand() * 0.22), s);
+    dummy.scale.set(s, s * (0.9 + rand() * 0.24), s);
     dummy.updateMatrix();
 
     broadTrunks.setMatrixAt(placedBroad, dummy.matrix);
@@ -1722,7 +1748,7 @@ export function buildDistantNepalLandscape(
     broadCanopyB.setMatrixAt(placedBroad, dummy.matrix);
     broadCanopyC.setMatrixAt(placedBroad, dummy.matrix);
 
-    const isRhododendron = placedBroad % 4 === 0;
+    const isRhododendron = tz < -20 && placedBroad % 4 === 0;
     cTmp.setHex(
       isRhododendron
         ? laligurasReds[placedBroad % laligurasReds.length]
@@ -1746,6 +1772,105 @@ export function buildDistantNepalLandscape(
     m.computeBoundingSphere();
   });
   group.add(broadTrunks, broadCanopyA, broadCanopyB, broadCanopyC);
+
+  // Dense Multi-Lobed Jungle Undergrowth Bushes & Ferns around Chitwan, Pokhara, Bhaktapur, Nagarkot & Highways
+  const bushCount = isSoftwareGl ? 240 : 440;
+  const bushGeo = new THREE.DodecahedronGeometry(0.58, 1);
+  bushGeo.scale(1.32, 0.72, 1.24);
+  bushGeo.translate(0, 0.34, 0);
+  const bushInst = new THREE.InstancedMesh(bushGeo, pineLeafMat, bushCount);
+  const bushShades = [0x2a6631, 0x397a3a, 0x1e4d26, 0x4b893d, 0x316e35];
+  let placedBushes = 0;
+  attempts = 0;
+  while (placedBushes < bushCount && attempts < bushCount * 10) {
+    attempts++;
+    const bZone = rand();
+    let bx: number;
+    let bz: number;
+    if (bZone < 0.28) {
+      // Chitwan Rapti & Safari jungle floor
+      bx = -115 + rand() * 230;
+      bz = 140 + rand() * 124;
+    } else if (bZone < 0.54) {
+      // Pokhara Phewa shore & hills
+      bx = -355 + rand() * 165;
+      bz = -46 + rand() * 126;
+    } else if (bZone < 0.78) {
+      // Bhaktapur & Nagarkot green slopes
+      bx = 64 + rand() * 310;
+      bz = bZone < 0.66 ? -224 + rand() * 92 : -6 + rand() * 134;
+    } else {
+      // Kathmandu Valley outer jungle rims
+      bx = -120 + rand() * 240;
+      bz = -64 + rand() * 144;
+    }
+    if (!isValidForestSpot(bx, bz)) continue;
+    const by = getValleyTerrainHeight(bx, bz);
+    if (by < -0.24) continue;
+
+    const sc = 0.72 + rand() * 0.95;
+    dummy.position.set(bx, by - 0.04, bz);
+    dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+    dummy.scale.set(sc * (0.9 + rand() * 0.35), sc * (0.75 + rand() * 0.38), sc * (0.9 + rand() * 0.35));
+    dummy.updateMatrix();
+    bushInst.setMatrixAt(placedBushes, dummy.matrix);
+    cTmp.setHex(bushShades[placedBushes % bushShades.length]);
+    bushInst.setColorAt(placedBushes, cTmp);
+    placedBushes++;
+  }
+  bushInst.count = placedBushes;
+  bushInst.instanceMatrix.needsUpdate = true;
+  if (bushInst.instanceColor) bushInst.instanceColor.needsUpdate = true;
+  bushInst.computeBoundingSphere();
+  group.add(bushInst);
+
+  // Mossy Regional Hillside & Rapti Riverbank Jungle Boulders
+  const jungleRockCount = isSoftwareGl ? 85 : 150;
+  const jungleRockInst = new THREE.InstancedMesh(boulderGeo, boulderMat, jungleRockCount);
+  let placedRocks = 0;
+  attempts = 0;
+  while (placedRocks < jungleRockCount && attempts < jungleRockCount * 10) {
+    attempts++;
+    const rZone = rand();
+    let rx: number;
+    let rz: number;
+    if (rZone < 0.36) {
+      // Chitwan Rapti riverbanks
+      rx = -102 + rand() * 224;
+      const rc = getRaptiRiverCenterZ(rx);
+      const rh = getRaptiRiverHalfWidth(rx);
+      rz = rc + (rand() > 0.5 ? 1 : -1) * (rh + 0.9 + rand() * 2.2);
+    } else if (rZone < 0.68) {
+      // Pokhara Phewa eastern shore & Nagarkot ridge slopes
+      if (rand() > 0.5) {
+        rx = -302 - rand() * 52;
+        rz = -42 + rand() * 114;
+      } else {
+        rx = 60 + rand() * 150;
+        rz = -218 + rand() * 88;
+      }
+    } else {
+      // Bhaktapur & highway mountain outcrops
+      rx = 180 + rand() * 190;
+      rz = -24 + rand() * 145;
+    }
+    if (getDistToNearestOuterRoad(rx, rz) < 3.5) continue;
+    const ry = getValleyTerrainHeight(rx, rz);
+    if (ry < -0.3) continue;
+    dummy.position.set(rx, ry - 0.08, rz);
+    dummy.rotation.set(rand() * 0.5, rand() * Math.PI * 2, rand() * 0.5);
+    dummy.scale.set(0.8 + rand() * 1.5, 0.5 + rand() * 0.8, 0.75 + rand() * 1.4);
+    dummy.updateMatrix();
+    jungleRockInst.setMatrixAt(placedRocks, dummy.matrix);
+    cTmp.setHex(boulderColors[placedRocks % boulderColors.length]);
+    jungleRockInst.setColorAt(placedRocks, cTmp);
+    placedRocks++;
+  }
+  jungleRockInst.count = placedRocks;
+  jungleRockInst.instanceMatrix.needsUpdate = true;
+  if (jungleRockInst.instanceColor) jungleRockInst.instanceColor.needsUpdate = true;
+  jungleRockInst.computeBoundingSphere();
+  group.add(jungleRockInst);
 
   return {
     group,

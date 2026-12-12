@@ -444,6 +444,10 @@ export class NewariKhaja3DEngine {
     this.streetSandbox?.triggerHomeInteraction();
   }
 
+  public triggerBankLoot() {
+    this.streetSandbox?.triggerBankLoot();
+  }
+
   public teleportHome() {
     this.streetSandbox?.teleportHome();
   }
