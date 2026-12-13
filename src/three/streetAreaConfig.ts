@@ -235,6 +235,18 @@ export function isInsidePhewaIsland(x: number, z: number): boolean {
   return Math.hypot(x - PHEWA_BARAHI_ISLAND.x, z - PHEWA_BARAHI_ISLAND.z) <= PHEWA_BARAHI_ISLAND.radius;
 }
 
+export function isPointOnPhewaPier(x: number, z: number): boolean {
+  // Pokhara Lakeside Ghat Pier (east shore out into Phewa Lake)
+  if (x >= -302.9 && x <= -290.7 && Math.abs(z - 18.0) <= 1.4) {
+    return true;
+  }
+  // Tal Barahi Temple Island Ghat Pier
+  if (x >= -318.0 && x <= -312.8 && Math.abs(z - 18.0) <= 1.25) {
+    return true;
+  }
+  return false;
+}
+
 export function isInsidePhewaLake(x: number, z: number): boolean {
   if (isInsidePhewaIsland(x, z)) return false;
   const eastShore = -298.0 + Math.sin(z * 0.065) * 2.6;
@@ -1713,6 +1725,10 @@ function isInsideRegionalFlatCity(x: number, z: number): boolean {
  * Exact drivable road surface height at any (x, z) coordinate across cities, highways, bridges, hills, and trails.
  */
 export function getDrivableSurfaceHeight(x: number, z: number): number {
+  if (isPointOnPhewaPier(x, z)) {
+    return 0.24;
+  }
+
   const bridge = isPointInsideBridge(x, z);
   if (bridge) {
     return getBridgeSurfaceHeight(bridge, x, z);
@@ -1782,10 +1798,11 @@ export function getDrivableSurfaceHeight(x: number, z: number): number {
 
 /**
  * Returns true if (x, z) lies inside Bagmati River, Godawari Khola, Phewa Lake, or Rapti Stream
- * and is NOT supported by a bridge deck.
+ * and is NOT supported by a bridge deck or Phewa ghat pier.
  */
 export function isWaterHazard(x: number, z: number): boolean {
   if (isPointInsideBridge(x, z)) return false;
+  if (isPointOnPhewaPier(x, z)) return false;
 
   // West Pokhara Phewa Lake (Barahi temple island in the middle is dry land!)
   if (isInsidePhewaLake(x, z)) return true;

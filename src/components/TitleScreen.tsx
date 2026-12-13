@@ -3,6 +3,7 @@ import { Maximize2, Minimize2, Play, Settings } from 'lucide-react';
 import kathmanduHomeBg from '../assets/images/kathmandu_city_home_1796978126017.jpg';
 import { isFullscreenSupported, isInFullscreen, toggleFullscreen } from '../utils/fullscreen';
 import { DEFAULT_GAME_SETTINGS, type GameSettings } from '../game/settings';
+import { nepaliAudio } from '../audio/nepaliAudio';
 import { SettingsModal } from './SettingsModal';
 
 interface TitleScreenProps {
@@ -50,6 +51,8 @@ export function TitleScreen({
       }
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
+        nepaliAudio.unlock();
+        nepaliAudio.playUiClick('play');
         if (hasSavedGame) {
           onContinue();
         } else {
@@ -97,6 +100,8 @@ export function TitleScreen({
             <button
               type="button"
               onClick={() => {
+                nepaliAudio.unlock();
+                nepaliAudio.playUiClick('setting');
                 void toggleFullscreen().then(setIsFullscreen);
               }}
               aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
@@ -142,6 +147,8 @@ export function TitleScreen({
             <button
               type="button"
               onClick={() => {
+                nepaliAudio.unlock();
+                nepaliAudio.playUiClick('play');
                 if (hasSavedGame) {
                   onContinue();
                 } else {
@@ -167,6 +174,8 @@ export function TitleScreen({
             <button
               type="button"
               onClick={() => {
+                nepaliAudio.unlock();
+                nepaliAudio.playUiClick('setting');
                 setSettingsOpen(true);
               }}
               aria-label="सेटिङ · Settings"

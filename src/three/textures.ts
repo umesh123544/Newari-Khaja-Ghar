@@ -741,91 +741,124 @@ export function makeFabricTexture(baseHex: string, maxAniso = 4): THREE.Texture 
 
 export function makeGarmentTexture(
   baseHex: string,
-  style: 'formal' | 'kurta' | 'puffer' | 'wool' | 'denim' | 'leather',
+  style: 'formal' | 'kurta' | 'puffer' | 'wool' | 'denim' | 'leather' | 'cotton',
   maxAniso = 4
 ): THREE.Texture {
   const canvas = getOrDrawCanvas(`garment:${baseHex}:${style}`, 256, 256, (ctx) => {
     const rand = seededRand(baseHex.charCodeAt(1) * 41 + style.length);
 
-  ctx.fillStyle = baseHex;
-  ctx.fillRect(0, 0, 256, 256);
+    ctx.fillStyle = baseHex;
+    ctx.fillRect(0, 0, 256, 256);
 
-  if (style === 'formal') {
-    // Crisp oxford cotton weave + subtle vertical pinstripes
-    for (let x = 0; x < 256; x += 8) {
-      ctx.fillStyle = x % 16 === 0 ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)';
-      ctx.fillRect(x, 0, 1, 256);
-    }
-    for (let y = 0; y < 256; y += 2) {
-      ctx.fillStyle = 'rgba(0,0,0,0.035)';
-      ctx.fillRect(0, y, 256, 1);
-    }
-  } else if (style === 'kurta') {
-    // Festive Nepali embroidered floral border & golden zari trim along bottom
-    for (let y = 0; y < 256; y += 3) {
-      ctx.fillStyle = 'rgba(255,255,255,0.04)';
-      ctx.fillRect(0, y, 256, 1);
-    }
-    ctx.fillStyle = '#f59e0b';
-    ctx.fillRect(0, 214, 256, 6);
-    ctx.fillRect(0, 242, 256, 4);
-    for (let x = 12; x < 256; x += 24) {
-      ctx.fillStyle = '#fde047';
+    if (style === 'cotton') {
+      // Authentic handloom Nepali cotton weave + clear vertical cloth drape folds
+      for (let x = 0; x < 256; x += 2) {
+        ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.045)' : 'rgba(60,48,36,0.045)';
+        ctx.fillRect(x, 0, 1, 256);
+      }
+      for (let y = 0; y < 256; y += 2) {
+        ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.035)' : 'rgba(60,48,36,0.05)';
+        ctx.fillRect(0, y, 256, 1);
+      }
+      // Natural vertical cloth drape ripples & fold shadows
+      for (let fx = 18; fx < 256; fx += 40) {
+        const foldGrad = ctx.createLinearGradient(fx - 16, 0, fx + 16, 0);
+        foldGrad.addColorStop(0, 'rgba(0,0,0,0)');
+        foldGrad.addColorStop(0.45, 'rgba(65,52,38,0.11)');
+        foldGrad.addColorStop(0.68, 'rgba(255,255,255,0.075)');
+        foldGrad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = foldGrad;
+        ctx.fillRect(fx - 16, 0, 32, 256);
+      }
+      // Fine double-stitched hem line near bottom edge
+      ctx.strokeStyle = 'rgba(60,48,36,0.14)';
+      ctx.setLineDash([4, 3]);
+      ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.arc(x, 230, 5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#dc2626';
-      ctx.beginPath();
-      ctx.arc(x, 230, 2.2, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  } else if (style === 'puffer') {
-    // Horizontal quilted jacket baffle stitching + light sheen
-    for (let y = 32; y < 256; y += 42) {
-      const g = ctx.createLinearGradient(0, y - 20, 0, y + 20);
-      g.addColorStop(0, 'rgba(255,255,255,0.12)');
-      g.addColorStop(0.5, 'rgba(0,0,0,0)');
-      g.addColorStop(1, 'rgba(0,0,0,0.28)');
-      ctx.fillStyle = g;
-      ctx.fillRect(0, y - 20, 256, 40);
-
-      ctx.strokeStyle = 'rgba(0,0,0,0.5)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(256, y);
+      ctx.moveTo(0, 244);
+      ctx.lineTo(256, 244);
       ctx.stroke();
-    }
-  } else if (style === 'wool') {
-    // Herringbone woven wool for Askot / Bhoto waistcoats
-    for (let y = 0; y < 256; y += 6) {
-      for (let x = 0; x < 256; x += 12) {
-        ctx.strokeStyle = 'rgba(255,255,255,0.08)';
-        ctx.lineWidth = 1.5;
+      ctx.setLineDash([]);
+    } else if (style === 'formal') {
+      // Crisp oxford cotton weave + subtle vertical pinstripes
+      for (let x = 0; x < 256; x += 8) {
+        ctx.fillStyle = x % 16 === 0 ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.045)';
+        ctx.fillRect(x, 0, 1, 256);
+      }
+      for (let y = 0; y < 256; y += 2) {
+        ctx.fillStyle = 'rgba(0,0,0,0.032)';
+        ctx.fillRect(0, y, 256, 1);
+      }
+    } else if (style === 'kurta') {
+      // Handloom textured cotton weave with refined metallic zari hem trim
+      for (let x = 0; x < 256; x += 3) {
+        ctx.fillStyle = 'rgba(0,0,0,0.025)';
+        ctx.fillRect(x, 0, 1, 256);
+      }
+      for (let y = 0; y < 256; y += 3) {
+        ctx.fillStyle = 'rgba(255,255,255,0.04)';
+        ctx.fillRect(0, y, 256, 1);
+      }
+      ctx.fillStyle = 'rgba(217, 159, 44, 0.72)';
+      ctx.fillRect(0, 232, 256, 3);
+      ctx.fillRect(0, 245, 256, 2);
+      for (let x = 10; x < 256; x += 16) {
+        ctx.fillStyle = 'rgba(245, 198, 92, 0.75)';
         ctx.beginPath();
-        ctx.moveTo(x, y);
-        ctx.lineTo(x + 6, y + 4);
-        ctx.lineTo(x + 12, y);
+        ctx.arc(x, 239, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (style === 'puffer') {
+      // Horizontal quilted jacket baffle stitching + light sheen
+      for (let y = 32; y < 256; y += 42) {
+        const g = ctx.createLinearGradient(0, y - 20, 0, y + 20);
+        g.addColorStop(0, 'rgba(255,255,255,0.12)');
+        g.addColorStop(0.5, 'rgba(0,0,0,0)');
+        g.addColorStop(1, 'rgba(0,0,0,0.28)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, y - 20, 256, 40);
+
+        ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(256, y);
         ctx.stroke();
       }
+    } else if (style === 'wool') {
+      // Tailored woven wool twill + subtle slub grain for Nepali Istakot / Topi
+      for (let y = 0; y < 256; y += 5) {
+        for (let x = 0; x < 256; x += 10) {
+          ctx.strokeStyle = 'rgba(255,255,255,0.065)';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(x + 5, y + 3.5);
+          ctx.lineTo(x + 10, y);
+          ctx.stroke();
+        }
+      }
+      for (let i = 0; i < 900; i++) {
+        ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.05)';
+        ctx.fillRect(rand() * 256, rand() * 256, 2, 1.5);
+      }
+    } else if (style === 'denim') {
+      // Diagonal denim twill + subtle seam fade
+      for (let y = -256; y < 512; y += 4) {
+        ctx.strokeStyle = y % 8 === 0 ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.1)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(256, y + 256);
+        ctx.stroke();
+      }
+    } else {
+      // Grained riding leather
+      for (let i = 0; i < 1800; i++) {
+        ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.12)';
+        ctx.fillRect(rand() * 256, rand() * 256, 2, 2);
+      }
     }
-  } else if (style === 'denim') {
-    // Diagonal denim twill + subtle seam fade
-    for (let y = -256; y < 512; y += 4) {
-      ctx.strokeStyle = y % 8 === 0 ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.1)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(256, y + 256);
-      ctx.stroke();
-    }
-  } else {
-    // Grained riding leather
-    for (let i = 0; i < 1800; i++) {
-      ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.12)';
-      ctx.fillRect(rand() * 256, rand() * 256, 2, 2);
-    }
-  }
   });
 
   const tex = createSafeCanvasTexture(canvas);
@@ -905,6 +938,7 @@ export function makeFaceTexture(
     browHex?: string;
     mustache?: boolean;
     tika?: boolean;
+    tikaStyle?: 'dot' | 'tilak';
     stubble?: boolean;
     wrinkles?: boolean;
     mood?: PatienceMood;
@@ -912,7 +946,8 @@ export function makeFaceTexture(
   maxAniso = 4
 ): THREE.Texture {
   const mood: PatienceMood = opts.mood ?? 'happy';
-  const faceKey = `face:${skinHex}:${opts.browHex ?? ''}:${opts.mustache ? 1 : 0}:${opts.tika ? 1 : 0}:${opts.stubble ? 1 : 0}:${opts.wrinkles ? 1 : 0}:${mood}`;
+  const tikaStyle = opts.tikaStyle ?? 'tilak';
+  const faceKey = `face:${skinHex}:${opts.browHex ?? ''}:${opts.mustache ? 1 : 0}:${opts.tika ? tikaStyle : 0}:${opts.stubble ? 1 : 0}:${opts.wrinkles ? 1 : 0}:${mood}`;
   const canvas = getOrDrawCanvas(faceKey, 1024, 512, (ctx) => {
     const rand = seededRand(skinHex.charCodeAt(1) * 29 + 11);
 
@@ -984,17 +1019,18 @@ export function makeFaceTexture(
 
   // Cheekbone blush + realistic zygomatic highlight + under-eye tear-trough & orbital AO
   const cheekAlpha =
-    mood === 'angry' ? 0.34 : mood === 'happy' ? 0.25 : mood === 'calm' ? 0.18 : 0.11;
+    mood === 'angry' ? 0.36 : mood === 'happy' ? 0.32 : mood === 'calm' ? 0.28 : 0.16;
   const cheekColor =
-    mood === 'angry' ? `rgba(214, 44, 36, ${cheekAlpha})` : `rgba(196, 82, 58, ${cheekAlpha})`;
+    mood === 'angry' ? `rgba(218, 48, 38, ${cheekAlpha})` : `rgba(224, 86, 62, ${cheekAlpha})`;
 
-  [-36, 36].forEach((ox) => {
-    const cheek = ctx.createRadialGradient(cx + ox, 152, 2, cx + ox, 152, 26);
+  [-35, 35].forEach((ox) => {
+    const cheek = ctx.createRadialGradient(cx + ox, 151, 3, cx + ox, 151, 29);
     cheek.addColorStop(0, cheekColor);
-    cheek.addColorStop(1, 'rgba(196, 82, 58, 0)');
+    cheek.addColorStop(0.55, `rgba(220, 82, 58, ${cheekAlpha * 0.45})`);
+    cheek.addColorStop(1, 'rgba(220, 82, 58, 0)');
     ctx.fillStyle = cheek;
     ctx.beginPath();
-    ctx.arc(cx + ox, 152, 26, 0, Math.PI * 2);
+    ctx.arc(cx + ox, 151, 29, 0, Math.PI * 2);
     ctx.fill();
 
     // Soft cheekbone upper highlight
@@ -1031,10 +1067,10 @@ export function makeFaceTexture(
   // Photorealistic multi-layered human eyes + tear ducts + radial iris + hair-stroke brows
   [-25.5, 25.5].forEach((ex) => {
     const sideSign = ex < 0 ? -1 : 1;
-    const eyeRy = mood === 'worried' ? 6.6 : mood === 'angry' ? 5.1 : 5.8;
+    const eyeRy = mood === 'worried' ? 6.8 : mood === 'angry' ? 5.1 : 6.4;
 
     // Pinkish inner tear-duct caruncle
-    const innerCornerX = cx + ex - sideSign * 10.4;
+    const innerCornerX = cx + ex - sideSign * 10.6;
     ctx.fillStyle = 'rgba(205, 108, 96, 0.72)';
     ctx.beginPath();
     ctx.ellipse(innerCornerX, 124.5, 2.3, 1.5, 0, 0, Math.PI * 2);
@@ -1043,34 +1079,34 @@ export function makeFaceTexture(
     // Almond-shaped sclera with subtle edge shadow (not stark white cutout)
     ctx.save();
     ctx.beginPath();
-    ctx.moveTo(cx + ex - 11.0, 124.4);
-    ctx.quadraticCurveTo(cx + ex, 124 - eyeRy * 1.45, cx + ex + 11.0, 124.4);
-    ctx.quadraticCurveTo(cx + ex, 124 + eyeRy * 1.38, cx + ex - 11.0, 124.4);
+    ctx.moveTo(cx + ex - 11.4, 124.4);
+    ctx.quadraticCurveTo(cx + ex, 124 - eyeRy * 1.48, cx + ex + 11.4, 124.4);
+    ctx.quadraticCurveTo(cx + ex, 124 + eyeRy * 1.42, cx + ex - 11.4, 124.4);
     ctx.closePath();
 
     const scleraGrad = ctx.createRadialGradient(cx + ex, 124, 2, cx + ex, 124, 12);
-    scleraGrad.addColorStop(0, '#faf7f2');
-    scleraGrad.addColorStop(0.72, '#eee6dc');
-    scleraGrad.addColorStop(1, '#d6c6b8');
+    scleraGrad.addColorStop(0, '#fcfaf7');
+    scleraGrad.addColorStop(0.75, '#f2ece4');
+    scleraGrad.addColorStop(1, '#d8c9bc');
     ctx.fillStyle = scleraGrad;
     ctx.fill();
     ctx.clip();
 
     // Upper eyelid ambient cast shadow on top of eyeball
-    ctx.fillStyle = 'rgba(58, 28, 16, 0.22)';
-    ctx.fillRect(cx + ex - 12, 117, 24, 4.6);
+    ctx.fillStyle = 'rgba(58, 28, 16, 0.18)';
+    ctx.fillRect(cx + ex - 12, 116.5, 24, 4.2);
 
     // Rich radial-fibred Nepali dark hazel-brown iris + limbal ring
     const pupilShiftY = mood === 'angry' ? 0.65 : mood === 'worried' ? -0.35 : 0;
     const irisY = 124.1 + pupilShiftY;
-    const irisGrad = ctx.createRadialGradient(cx + ex, irisY, 1.2, cx + ex, irisY, 5.2);
+    const irisGrad = ctx.createRadialGradient(cx + ex, irisY, 1.2, cx + ex, irisY, 5.6);
     irisGrad.addColorStop(0, '#5a3219');
     irisGrad.addColorStop(0.55, '#3b2010');
     irisGrad.addColorStop(0.88, '#221006');
     irisGrad.addColorStop(1, '#120803');
     ctx.fillStyle = irisGrad;
     ctx.beginPath();
-    ctx.arc(cx + ex, irisY, 5.15, 0, Math.PI * 2);
+    ctx.arc(cx + ex, irisY, 5.55, 0, Math.PI * 2);
     ctx.fill();
 
     // Subtle radial iris crypt lines
@@ -1455,20 +1491,45 @@ export function makeFaceTexture(
   }
 
   if (opts.tika) {
-    // Authentic Nepali sindoor/vermilion tika with subtle rice-grain glint
-    const tikaGrad = ctx.createRadialGradient(cx, 102, 0.5, cx, 102, 4.8);
-    tikaGrad.addColorStop(0, '#ef4444');
-    tikaGrad.addColorStop(0.7, '#dc2626');
-    tikaGrad.addColorStop(1, '#991b1b');
-    ctx.fillStyle = tikaGrad;
-    ctx.beginPath();
-    ctx.arc(cx, 102, 4.4, 0, Math.PI * 2);
-    ctx.fill();
+    if (tikaStyle === 'tilak') {
+      // Crisp vertical elongated red Nepali tilak/tika centered on the forehead
+      const tilakGrad = ctx.createLinearGradient(cx, 91, cx, 110);
+      tilakGrad.addColorStop(0, '#b91c1c');
+      tilakGrad.addColorStop(0.45, '#ef4444');
+      tilakGrad.addColorStop(1, '#dc2626');
+      ctx.fillStyle = tilakGrad;
+      ctx.beginPath();
+      ctx.moveTo(cx - 3.6, 92.5);
+      ctx.lineTo(cx + 3.6, 92.5);
+      ctx.quadraticCurveTo(cx + 3.4, 102, cx, 109.5);
+      ctx.quadraticCurveTo(cx - 3.4, 102, cx - 3.6, 92.5);
+      ctx.closePath();
+      ctx.fill();
 
-    ctx.fillStyle = 'rgba(254, 240, 138, 0.75)';
-    ctx.beginPath();
-    ctx.arc(cx - 1.1, 100.8, 1.1, 0, Math.PI * 2);
-    ctx.fill();
+      ctx.strokeStyle = 'rgba(127, 29, 29, 0.65)';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(254, 226, 226, 0.45)';
+      ctx.beginPath();
+      ctx.ellipse(cx - 0.8, 97.5, 1.0, 2.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Classic round sindoor tika with subtle highlight
+      const tikaGrad = ctx.createRadialGradient(cx, 102, 0.5, cx, 102, 4.8);
+      tikaGrad.addColorStop(0, '#ef4444');
+      tikaGrad.addColorStop(0.7, '#dc2626');
+      tikaGrad.addColorStop(1, '#991b1b');
+      ctx.fillStyle = tikaGrad;
+      ctx.beginPath();
+      ctx.arc(cx, 102, 4.4, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(254, 240, 138, 0.75)';
+      ctx.beginPath();
+      ctx.arc(cx - 1.1, 100.8, 1.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   ctx.restore();

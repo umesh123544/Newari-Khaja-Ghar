@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Compass, Map as MapIcon, Maximize2, X } from 'lucide-react';
 import {
   AREA_BANKS,
@@ -32,6 +33,7 @@ const VEHICLE_COLOR: Record<VehicleKind, string> = {
   sajha_bus: '#22c55e',
   plane: '#e0f2fe',
   helicopter: '#fb923c',
+  boat: '#0ea5e9',
 };
 
 function buildBagmatiSvgPath(): string {
@@ -154,6 +156,9 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
         stroke="#fde68a"
         strokeWidth={detailedLabels ? 0.8 : 0.35}
       />
+      {/* Lakeside Ghat & Barahi Wooden Piers */}
+      <rect x={-302.9} y={16.6} width={12.2} height={2.8} rx={0.4} fill="#92400e" stroke="#fde68a" strokeWidth={0.35} />
+      <rect x={-318.0} y={16.75} width={5.2} height={2.5} rx={0.35} fill="#92400e" stroke="#fde68a" strokeWidth={0.32} />
 
       {/* Tribhuvan International Airport Plateau, Apron, Runway 02/20 & Buildings */}
       <rect x={92} y={-11.5} width={70} height={59.5} fill="#1e293b" stroke="#334155" strokeWidth={0.4} />
@@ -460,6 +465,17 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
               stroke={v.isPlayer ? '#ffffff' : '#090d16'}
               strokeWidth={0.38}
             />
+          ) : v.kind === 'boat' ? (
+            <g>
+              <polygon
+                points="-1.95,0 -0.92,-0.64 0.92,-0.64 1.95,0 0.92,0.64 -0.92,0.64"
+                fill={VEHICLE_COLOR.boat}
+                stroke={v.isPlayer ? '#ffffff' : '#fef08a'}
+                strokeWidth={0.36}
+                strokeLinejoin="round"
+              />
+              <line x1={-0.9} y1={0} x2={0.9} y2={0} stroke="#fde68a" strokeWidth={0.3} />
+            </g>
           ) : (
             <circle
               cx={0}
@@ -506,6 +522,28 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
 }
 
 export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
+  const [isCompactMobile, setIsCompactMobile] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true;
+    return window.matchMedia(
+      '(max-width: 960px), (max-height: 580px), (hover: none), (pointer: coarse)'
+    ).matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia(
+      '(max-width: 960px), (max-height: 580px), (hover: none), (pointer: coarse)'
+    );
+    const sync = () => setIsCompactMobile(mq.matches);
+    sync();
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', sync);
+      return () => mq.removeEventListener('change', sync);
+    }
+    mq.addListener(sync);
+    return () => mq.removeListener(sync);
+  }, []);
+
   const { heroX, heroZ } = hud.radar;
   const radarSize =
     hud.drivingVehicle === 'plane' || hud.drivingVehicle === 'helicopter' ? 145 : 58;
@@ -514,26 +552,62 @@ export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
 
   return (
     <>
-      {/* TOP-LEFT RADAR MINIMAP (Extra compact on mobile portrait & landscape, standard on desktop) */}
-      <div className="pointer-events-auto fixed top-2 sm:top-14 [@media(max-height:540px)]:top-2 left-[max(0.4rem,env(safe-area-inset-left))] min-[640px]:[@media(min-height:541px)]:left-3 z-20 flex flex-col items-start gap-1">
+      {/* TOP-LEFT RADAR MINIMAP (Extra tiny below top bar on mobile, full radar on desktop) */}
+      <div
+        className={`pointer-events-auto fixed z-20 flex flex-col items-start gap-1 ${
+          isCompactMobile
+            ? 'top-9 sm:top-11 left-[max(0.35rem,env(safe-area-inset-left))]'
+            : 'top-14 left-3'
+        }`}
+      >
         <button
           type="button"
           onClick={onToggleOpen}
           title="Open Full Nepal Cities Map"
           aria-label="Open area map"
-          className="group relative rounded-md min-[640px]:[@media(min-height:541px)]:rounded-xl bg-[#090d16]/95 border border-cyan-400/80 min-[640px]:[@media(min-height:541px)]:border-2 shadow-[0_0_12px_rgba(34,211,238,0.22)] overflow-hidden cursor-pointer flex flex-col min-w-[44px] min-h-[44px]"
+          className={`group relative bg-[#090d16]/95 border-cyan-400/80 shadow-[0_0_12px_rgba(34,211,238,0.22)] overflow-hidden cursor-pointer flex flex-col ${
+            isCompactMobile
+              ? 'rounded-md border'
+              : 'rounded-xl border-2'
+          }`}
         >
-          <div className="w-full px-1 py-[1px] min-[640px]:[@media(min-height:541px)]:px-2 min-[640px]:[@media(min-height:541px)]:py-0.5 bg-[#0f172a] border-b border-cyan-500/40 flex items-center justify-between gap-0.5 min-[640px]:[@media(min-height:541px)]:gap-2 text-[7px] min-[640px]:[@media(min-height:541px)]:text-[10px] font-extrabold text-cyan-200 leading-tight">
-            <span className="flex items-center gap-0.5 min-[640px]:[@media(min-height:541px)]:gap-1 truncate max-w-[36px] min-[640px]:[@media(min-height:541px)]:max-w-[112px]">
-              <Compass className="w-2 h-2 min-[640px]:[@media(min-height:541px)]:w-3 min-[640px]:[@media(min-height:541px)]:h-3 text-pink-400 shrink-0" />
+          <div
+            className={`w-full bg-[#0f172a] border-b border-cyan-500/40 flex items-center justify-between font-extrabold text-cyan-200 leading-tight ${
+              isCompactMobile
+                ? 'px-1 py-[1px] gap-0.5 text-[7px]'
+                : 'px-2 py-0.5 gap-2 text-[10px]'
+            }`}
+          >
+            <span
+              className={`flex items-center truncate ${
+                isCompactMobile ? 'gap-0.5 max-w-[34px]' : 'gap-1 max-w-[112px]'
+              }`}
+            >
+              <Compass
+                className={`text-pink-400 shrink-0 ${
+                  isCompactMobile ? 'w-2 h-2' : 'w-3 h-3'
+                }`}
+              />
               <span className="truncate">{hud.streetName}</span>
             </span>
-            <span className="p-[1px] min-[640px]:[@media(min-height:541px)]:px-1 rounded bg-cyan-500/20 text-cyan-200 border border-cyan-400/40 flex items-center shrink-0">
-              <Maximize2 className="w-1.5 h-1.5 min-[640px]:[@media(min-height:541px)]:w-2.5 min-[640px]:[@media(min-height:541px)]:h-2.5" />
+            <span
+              className={`rounded bg-cyan-500/20 text-cyan-200 border border-cyan-400/40 flex items-center shrink-0 ${
+                isCompactMobile ? 'p-[1px]' : 'px-1 py-[1px]'
+              }`}
+            >
+              <Maximize2
+                className={isCompactMobile ? 'w-1.5 h-1.5' : 'w-2.5 h-2.5'}
+              />
             </span>
           </div>
 
-          <div className="relative w-[50px] h-[40px] min-[640px]:[@media(min-height:541px)]:w-[136px] min-[640px]:[@media(min-height:541px)]:h-[116px]">
+          <div
+            className={
+              isCompactMobile
+                ? 'relative w-[46px] h-[34px]'
+                : 'relative w-[136px] h-[116px]'
+            }
+          >
             <svg
               viewBox={`${viewBoxMinX} ${viewBoxMinZ} ${radarSize} ${radarSize}`}
               className="w-full h-full block"
@@ -541,7 +615,11 @@ export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
             >
               {renderWorldSvgContents(hud, false)}
             </svg>
-            <div className="pointer-events-none absolute top-0.5 left-1/2 -translate-x-1/2 px-0.5 rounded bg-[#090d16]/80 text-[6px] min-[640px]:[@media(min-height:541px)]:text-[8px] font-extrabold text-cyan-300 leading-tight">
+            <div
+              className={`pointer-events-none absolute top-0.5 left-1/2 -translate-x-1/2 px-0.5 rounded bg-[#090d16]/80 font-extrabold text-cyan-300 leading-tight ${
+                isCompactMobile ? 'text-[6px]' : 'text-[8px]'
+              }`}
+            >
               N
             </div>
           </div>
@@ -551,21 +629,21 @@ export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
       {/* EXPANDABLE FULL NEPAL 5-CITY MAP MODAL */}
       {open && (
         <div
-          className="pointer-events-auto fixed inset-0 z-40 bg-[#050811]/88 flex items-center justify-center p-2 sm:p-4"
+          className="pointer-events-auto fixed inset-0 z-40 bg-[#050811]/88 flex items-center justify-center p-1.5 sm:p-4"
           onClick={onToggleOpen}
         >
           <div
-            className="w-full max-w-5xl rounded-2xl bg-[#0b1120] border-2 border-cyan-400/80 shadow-[0_0_40px_rgba(34,211,238,0.25)] overflow-hidden flex flex-col max-h-[92dvh]"
+            className="w-full max-w-5xl rounded-2xl bg-[#0b1120] border-2 border-cyan-400/80 shadow-[0_0_40px_rgba(34,211,238,0.25)] overflow-hidden flex flex-col max-h-[90%]"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-4 py-2.5 bg-[#0f172a] border-b border-cyan-500/40 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-cyan-100">
+            <div className="px-3 py-1.5 sm:px-4 sm:py-2.5 bg-[#0f172a] border-b border-cyan-500/40 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 text-cyan-100 min-w-0">
                 <MapIcon className="w-4 h-4 text-pink-400 shrink-0" />
-                <div>
-                  <h2 className="text-sm sm:text-base font-extrabold leading-tight">
+                <div className="min-w-0">
+                  <h2 className="text-xs sm:text-base font-extrabold leading-tight truncate">
                     Nepal Cities Map · काठमाडौँ, पोखरा, भक्तपुर, चितवन र नगरकोट नक्सा
                   </h2>
-                  <p className="text-[11px] text-cyan-300/85 font-semibold">
+                  <p className="text-[10px] sm:text-[11px] text-cyan-300/85 font-semibold truncate">
                     Current Location: <span className="text-amber-300">{hud.streetName}</span>
                   </p>
                 </div>
@@ -575,29 +653,29 @@ export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
                 type="button"
                 onClick={onToggleOpen}
                 aria-label="Close map"
-                className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-100 border border-cyan-500/40 text-xs font-extrabold flex items-center gap-1 cursor-pointer"
+                className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-100 border border-cyan-500/40 text-xs font-extrabold flex items-center gap-1 cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
                 <span>Close</span>
               </button>
             </div>
 
-            <div className="relative flex-1 min-h-[260px] bg-[#0b111c] p-2 sm:p-3 overflow-hidden flex items-center justify-center">
+            <div className="relative flex-1 min-h-0 bg-[#0b111c] p-1.5 sm:p-3 overflow-hidden flex items-center justify-center">
               <svg
                 viewBox={`${STREET_WORLD_BOUNDS.minX - 16} ${STREET_WORLD_BOUNDS.minZ - 14} ${
                   STREET_WORLD_BOUNDS.maxX - STREET_WORLD_BOUNDS.minX + 32
                 } ${STREET_WORLD_BOUNDS.maxZ - STREET_WORLD_BOUNDS.minZ + 28}`}
-                className="w-full h-full max-h-[68dvh] rounded-xl border border-slate-700"
+                className="w-full h-full rounded-xl border border-slate-700"
               >
                 {renderWorldSvgContents(hud, true)}
               </svg>
             </div>
 
-            <div className="px-4 py-2 bg-[#0f172a] border-t border-cyan-500/30 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-200 font-semibold">
-              <div className="flex flex-wrap items-center gap-3">
+            <div className="px-3 py-1.5 sm:px-4 sm:py-2 bg-[#0f172a] border-t border-cyan-500/30 flex flex-wrap items-center justify-between gap-1.5 text-[10px] sm:text-[11px] text-slate-200 font-semibold shrink-0">
+              <div className="flex flex-wrap items-center gap-2 sm:gap-3">
                 <span className="flex items-center gap-1">
                   <span className="inline-block w-2.5 h-2.5 rounded-full bg-pink-400 border border-white" />
-                  Hero (You)
+                  Hero
                 </span>
                 <span className="flex items-center gap-1">
                   <span className="inline-block w-3 h-2 rounded-sm bg-sky-100 border border-sky-400" />
@@ -605,7 +683,11 @@ export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
                 </span>
                 <span className="flex items-center gap-1">
                   <span className="inline-block w-2.5 h-2.5 rounded-full bg-orange-400 border border-white" />
-                  Helicopter
+                  Heli
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="inline-block w-3 h-2 rounded-sm bg-sky-500 border border-yellow-200" />
+                  Phewa Boat
                 </span>
                 <span className="flex items-center gap-1">
                   <span className="inline-block w-3 h-2 rounded-sm bg-rose-500" />
@@ -629,23 +711,19 @@ export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
                 </span>
                 <span className="flex items-center gap-1">
                   <span className="inline-block w-3 h-2 rounded-sm bg-blue-600 border border-red-400" />
-                  Police Mobile
-                </span>
-                <span className="flex items-center gap-1">
-                  <span className="inline-block w-2.5 h-2.5 rounded-full bg-blue-600 border border-red-500" />
-                  Nepal Police / Heli
+                  Police
                 </span>
                 <span className="flex items-center gap-1">
                   <span className="inline-block w-3 h-2 rounded-sm bg-emerald-700 border border-yellow-300" />
-                  Bank (🏦)
+                  Bank
                 </span>
                 <span className="flex items-center gap-1">
                   <span className="inline-block w-2 h-2 rounded-full bg-rose-400" />
                   Angry Local
                 </span>
               </div>
-              <span className="text-cyan-300/90 text-[10px]">
-                🏙️ Kathmandu · ⛵ Pokhara · 🏯 Bhaktapur · 🦏 Chitwan · 🏔️ Nagarkot · 🛫 Airstrips & Helipads
+              <span className="hidden sm:inline text-cyan-300/90 text-[10px]">
+                🏙️ Kathmandu · ⛵ Pokhara · 🏯 Bhaktapur · 🦏 Chitwan · 🏔️ Nagarkot
               </span>
             </div>
           </div>

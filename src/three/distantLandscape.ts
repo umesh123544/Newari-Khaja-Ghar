@@ -1278,27 +1278,34 @@ export function buildDistantNepalLandscape(
   phewaMesh.receiveShadow = !isSoftwareGl;
   group.add(phewaMesh);
 
-  // Colorful moored Phewa Lake wooden rowboats (Doonga) & Lakeside Ghat Pier
+  // Pokhara Lakeside Ghat Pier & Tal Barahi Island Pier with pilings & bollards (real rideable boats spawn in streetSandbox)
   const pierWoodMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.85 });
-  const lakesidePier = new THREE.Mesh(new THREE.BoxGeometry(8.5, 0.24, 2.6), pierWoodMat);
-  lakesidePier.position.set(-298.5, 0.12, 18.0);
-  group.add(lakesidePier);
+  const pierTrimMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.78 });
+  const pilingMat = new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.92 });
 
-  const boatColors = [0x0ea5e9, 0xf59e0b, 0xef4444, 0x10b981];
-  boatColors.forEach((bHex, bIdx) => {
-    const boatGroup = new THREE.Group();
-    const hull = new THREE.Mesh(
-      new THREE.BoxGeometry(3.2, 0.42, 1.05),
-      new THREE.MeshStandardMaterial({ color: bHex, roughness: 0.65 })
-    );
-    boatGroup.add(hull);
-    const bench = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.96), pierWoodMat);
-    bench.position.y = 0.22;
-    boatGroup.add(bench);
-    boatGroup.position.set(-304.0 - bIdx * 3.8, -0.16, 10.0 + bIdx * 6.5);
-    boatGroup.rotation.y = 0.25 + bIdx * 0.4;
-    group.add(boatGroup);
-  });
+  const buildDetailedPier = (cx: number, cz: number, lengthX: number, widthZ: number) => {
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(lengthX, 0.24, widthZ), pierWoodMat);
+    deck.position.set(cx, 0.12, cz);
+    group.add(deck);
+    const curbGeo = new THREE.BoxGeometry(lengthX, 0.08, 0.1);
+    [-widthZ * 0.48, widthZ * 0.48].forEach((oz) => {
+      const curb = new THREE.Mesh(curbGeo, pierTrimMat);
+      curb.position.set(cx, 0.26, cz + oz);
+      group.add(curb);
+    });
+    const postCount = Math.max(2, Math.round(lengthX / 3.4));
+    for (let p = 0; p < postCount; p++) {
+      const px = cx - lengthX * 0.44 + (p / Math.max(1, postCount - 1)) * lengthX * 0.88;
+      [-widthZ * 0.46, widthZ * 0.46].forEach((oz) => {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 1.35, 8), pilingMat);
+        post.position.set(px, -0.22, cz + oz);
+        group.add(post);
+      });
+    }
+  };
+
+  buildDetailedPier(-296.8, 18.0, 12.2, 2.8);
+  buildDetailedPier(-315.4, 18.0, 5.2, 2.5);
 
   // Chitwan Rapti River channel south of Sauraha Safari City
   const raptiSegX = 64;

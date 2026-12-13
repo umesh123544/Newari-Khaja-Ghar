@@ -27,6 +27,7 @@ import {
   type TouchControlSlotId,
   type TouchVisibilityMode,
 } from '../game/settings';
+import { nepaliAudio } from '../audio/nepaliAudio';
 
 type SettingsTab = 'general' | 'graphics' | 'controls';
 
@@ -692,6 +693,21 @@ export function SettingsModal({
                   className="w-full px-2.5 py-1.5 rounded-lg bg-[#fbf6ee] border border-[#d5ba91] focus:border-amber-600 focus:outline-none text-xs sm:text-sm font-bold text-[#2b1810] select-text touch-auto"
                 />
               </label>
+
+              <SettingToggleRow
+                label="ध्वनि प्रभाव · Sound Effects"
+                sublabel="गाडी, हर्न, चरा, खोला र हिँडाइको आवाज · Vehicles, horn, birds, water & footsteps"
+                checked={settings.sfxEnabled}
+                onToggle={() => {
+                  const nextVal = !settings.sfxEnabled;
+                  update('sfxEnabled', nextVal);
+                  nepaliAudio.setMuted(!nextVal, true, true);
+                  if (nextVal) {
+                    nepaliAudio.unlock();
+                    nepaliAudio.playUiClick('setting');
+                  }
+                }}
+              />
 
               {/* Reset & Defaults Footer Actions */}
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#e5d5b5]">

@@ -35,6 +35,7 @@ import {
   isInFullscreen,
   toggleFullscreen,
 } from './utils/fullscreen';
+import { nepaliAudio } from './audio/nepaliAudio';
 
 type GameState = 'TITLE_MENU' | 'PLAYING' | 'PAUSED';
 
@@ -168,12 +169,17 @@ export default function App() {
     };
   }, [gameState]);
 
+  useEffect(() => {
+    nepaliAudio.setMuted(!settings.sfxEnabled, true, true);
+  }, [settings.sfxEnabled]);
+
   const handleUpdateSettings = useCallback((next: GameSettings) => {
     setSettings(next);
     saveGameSettings(next);
   }, []);
 
   const startNewGame = useCallback(() => {
+    nepaliAudio.unlock();
     setMoney(INITIAL_SAVE.money);
     setDay(INITIAL_SAVE.day);
     setWeather(INITIAL_SAVE.weather);
@@ -191,6 +197,7 @@ export default function App() {
   }, []);
 
   const continueGame = useCallback(() => {
+    nepaliAudio.unlock();
     setStreetGameOver(false);
     setSettingsOpen(false);
     setGameState('PLAYING');

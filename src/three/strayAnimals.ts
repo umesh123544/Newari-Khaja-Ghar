@@ -5,6 +5,7 @@ import {
   type CatRig,
   type DogRig,
 } from './models';
+import { nepaliAudio } from '../audio/nepaliAudio';
 
 export interface StrayCustomerSnapshot {
   instanceId: string;
@@ -115,9 +116,12 @@ export function createStrayAnimalsSystem(isSoftwareGl = false): StrayAnimalsHand
     nextSoundIn: 17.0,
   };
 
-  const triggerDogInteraction = (fromUserClick = true, _playSound = true) => {
+  const triggerDogInteraction = (fromUserClick = true, playSound = true) => {
     dogState.bubbleTimer = 1.5;
     dogState.bubbleKind = fromUserClick ? 'heart' : 'paw';
+    if (playSound) {
+      nepaliAudio.playDogBark(fromUserClick);
+    }
     if (fromUserClick && dogState.mode === 'roaming') {
       // Dog perks up & turns slightly toward shopkeeper if idle
       dogState.mode = 'begging_player';
@@ -127,9 +131,12 @@ export function createStrayAnimalsSystem(isSoftwareGl = false): StrayAnimalsHand
     }
   };
 
-  const triggerCatInteraction = (fromUserClick = true, _playSound = true) => {
+  const triggerCatInteraction = (fromUserClick = true, playSound = true) => {
     catState.bubbleTimer = 1.5;
     catState.bubbleKind = fromUserClick ? 'heart' : 'cat';
+    if (playSound) {
+      nepaliAudio.playCatMeow(fromUserClick);
+    }
     if (fromUserClick && catState.mode === 'napping') {
       catState.mode = 'watching_stove';
       catState.stateTimer = 4.5;

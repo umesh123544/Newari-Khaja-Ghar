@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { nepaliAudio } from '../audio/nepaliAudio';
+import { nepaliAudio, type FootstepSurface } from '../audio/nepaliAudio';
 import type { CustomerArchetypeId } from '../game/data';
 import type { CrowdDensityLevel } from '../game/settings';
 import {
@@ -33,9 +33,16 @@ import {
   STREET_WORLD_BOUNDS,
   getBridgeSurfaceHeight,
   getDrivableSurfaceHeight,
+  getGodawariStreamCenterX,
+  getRaptiRiverCenterZ,
+  getRiverCenterZ,
+  getRiverHalfWidth,
   getStreetNameAt,
+  isInsidePhewaIsland,
+  isInsidePhewaLake,
   isPointInsideBridge,
   isPointOnAsphaltRoad,
+  isPointOnPhewaPier,
   isWaterHazard,
 } from './streetAreaConfig';
 import {
@@ -70,7 +77,8 @@ export type VehicleKind =
   | 'car'
   | 'police_car'
   | 'plane'
-  | 'helicopter';
+  | 'helicopter'
+  | 'boat';
 
 export interface StreetRadarData {
   heroX: number;
@@ -147,10 +155,13 @@ interface ManagedVehicle {
     x: number;
     y: number;
     z: number;
-    pose: 'bike' | 'tempo' | 'bus' | 'car' | 'plane' | 'helicopter';
+    pose: 'bike' | 'tempo' | 'bus' | 'car' | 'plane' | 'helicopter' | 'boat';
   };
   wheels: THREE.Object3D[];
   propellers: THREE.Object3D[];
+  oars?: THREE.Object3D[];
+  wakeGroup?: THREE.Object3D | null;
+  oarPhase?: number;
   state: 'traffic' | 'parked' | 'player' | 'wrecked' | 'police_chase';
   trafficAxis: 'x' | 'z';
   trafficMin: number;
@@ -199,6 +210,7 @@ interface ManagedVehicle {
   policeBlueMat?: THREE.MeshStandardMaterial;
   policeWhiteMat?: THREE.MeshStandardMaterial;
   dismountCooldown?: number;
+  sirenActive?: boolean;
 }
 
 interface ManagedNpc {
@@ -281,8 +293,8 @@ function getVehicleStats(kind: VehicleKind) {
         reverseSpeed: 3.4,
         accel: 11.2,
         turnRate: 2.65,
-        halfLen: 0.74,
-        halfWid: 0.35,
+        halfLen: 0.94,
+        halfWid: 0.44,
         centerOffset: 0,
       };
     case 'motorbike':
@@ -291,8 +303,8 @@ function getVehicleStats(kind: VehicleKind) {
         reverseSpeed: 3.6,
         accel: 14.5,
         turnRate: 2.8,
-        halfLen: 0.84,
-        halfWid: 0.37,
+        halfLen: 1.08,
+        halfWid: 0.47,
         centerOffset: 0,
       };
     case 'safa_tempo':
@@ -301,8 +313,8 @@ function getVehicleStats(kind: VehicleKind) {
         reverseSpeed: 3.8,
         accel: 8.8,
         turnRate: 2.15,
-        halfLen: 1.08,
-        halfWid: 0.56,
+        halfLen: 1.42,
+        halfWid: 0.72,
         centerOffset: 0,
       };
     case 'sajha_bus':
@@ -311,8 +323,8 @@ function getVehicleStats(kind: VehicleKind) {
         reverseSpeed: 3.2,
         accel: 6.2,
         turnRate: 1.45,
-        halfLen: 2.08,
-        halfWid: 0.72,
+        halfLen: 2.98,
+        halfWid: 1.0,
         centerOffset: 0,
       };
     case 'car':
@@ -321,8 +333,8 @@ function getVehicleStats(kind: VehicleKind) {
         reverseSpeed: 4.5,
         accel: 12.2,
         turnRate: 2.35,
-        halfLen: 1.28,
-        halfWid: 0.6,
+        halfLen: 1.76,
+        halfWid: 0.82,
         centerOffset: 0,
       };
     case 'police_car':
@@ -331,8 +343,8 @@ function getVehicleStats(kind: VehicleKind) {
         reverseSpeed: 4.8,
         accel: 13.8,
         turnRate: 2.55,
-        halfLen: 1.32,
-        halfWid: 0.62,
+        halfLen: 1.82,
+        halfWid: 0.85,
         centerOffset: 0,
       };
     case 'plane':
@@ -355,6 +367,16 @@ function getVehicleStats(kind: VehicleKind) {
         halfWid: 0.86,
         centerOffset: -0.45,
       };
+    case 'boat':
+      return {
+        maxSpeed: 9.8,
+        reverseSpeed: 3.4,
+        accel: 7.5,
+        turnRate: 2.15,
+        halfLen: 1.92,
+        halfWid: 0.62,
+        centerOffset: 0,
+      };
   }
 }
 
@@ -366,6 +388,8 @@ function getVehicleMaxHp(kind: VehicleKind): number {
       return 85;
     case 'safa_tempo':
       return 115;
+    case 'boat':
+      return 135;
     case 'car':
       return 140;
     case 'police_car':
@@ -492,6 +516,8 @@ function getVehicleMass(kind: VehicleKind): number {
       return 5.5;
     case 'helicopter':
       return 5.0;
+    case 'boat':
+      return 2.2;
   }
 }
 
@@ -672,6 +698,7 @@ export class StreetSandbox {
   private heroZ = 2.3;
   private heroRotY = Math.PI * 0.92;
   private heroStride = 0;
+  private lastFootstepStep = 0;
   private heroVx = 0;
   private heroVz = 0;
 
@@ -828,8 +855,8 @@ export class StreetSandbox {
     });
 
     // 3. Add parked Vice-City Getaway Motorbike & Red Sedan Car near Khaja Ghar curb!
-    this.spawnStaticVehicle('parked_hero_bike', 'motorbike', -4.75, -1.92, 0.22);
-    this.spawnStaticVehicle('parked_khaja_car', 'car', 7.45, -1.98, 0.04);
+    this.spawnStaticVehicle('parked_hero_bike', 'motorbike', -4.75, -1.96, 0.22);
+    this.spawnStaticVehicle('parked_khaja_car', 'car', 7.45, -2.22, 0.04);
 
     // 4. Wrap existing far-sidewalk pedestrians (expanded patrol -44..+44)
     pedestrianRefs.forEach((p, idx) => {
@@ -1416,10 +1443,19 @@ export class StreetSandbox {
     kind: VehicleKind,
     x: number,
     z: number,
-    rotY: number
+    rotY: number,
+    boatHullHex?: number
   ) {
     const mesh = createVehicleMesh(kind, this.maxAniso);
-    const y = getSurfaceHeight(x, z);
+    if (kind === 'boat' && boatHullHex !== undefined && mesh.children[0] instanceof THREE.Mesh) {
+      const hullMesh = mesh.children[0] as THREE.Mesh;
+      if (hullMesh.material instanceof THREE.MeshPhysicalMaterial) {
+        const cloned = hullMesh.material.clone();
+        cloned.color.setHex(boatHullHex);
+        hullMesh.material = cloned;
+      }
+    }
+    const y = kind === 'boat' ? -0.24 : getSurfaceHeight(x, z);
     mesh.rotation.order = 'YXZ';
     mesh.position.set(x, y, z);
     mesh.rotation.y = rotY;
@@ -1445,6 +1481,9 @@ export class StreetSandbox {
       },
       wheels: (mesh.userData.wheels as THREE.Object3D[]) ?? [],
       propellers: (mesh.userData.propellers as THREE.Object3D[]) ?? [],
+      oars: (mesh.userData.oars as THREE.Object3D[]) ?? [],
+      wakeGroup: (mesh.userData.wakeGroup as THREE.Object3D) ?? null,
+      oarPhase: 0,
       state: 'parked',
       trafficAxis: 'x',
       trafficMin: -54,
@@ -2300,6 +2339,8 @@ export class StreetSandbox {
     this.enableShadows(stupaGroup);
     areaGroup.add(stupaGroup);
     this.buildingObstacles.push({ minX: -2.1, maxX: 2.1, minZ: 28.7, maxZ: 32.9 });
+    // Tal Barahi Temple on Phewa Island (walkable around temple perimeter)
+    this.buildingObstacles.push({ minX: -323.5, maxX: -320.5, minZ: 16.5, maxZ: 19.5 });
 
     // 5b. Chautari Peepal Park (x: -34.0, z: 30.6)
     const chautariGroup = new THREE.Group();
@@ -2885,8 +2926,8 @@ export class StreetSandbox {
     addRegionalHelipad(173.0, -178.0);
 
     // 7. Parked Vehicles Across Kathmandu, Police Office, Airport & Regional Cities
-    this.spawnStaticVehicle('parked_police_office_1', 'police_car', 15.1, 13.75, Math.PI);
-    this.spawnStaticVehicle('parked_police_office_2', 'police_car', 8.5, 13.75, 0);
+    this.spawnStaticVehicle('parked_police_office_1', 'police_car', 15.1, 13.45, Math.PI);
+    this.spawnStaticVehicle('parked_police_office_2', 'police_car', 8.5, 13.45, 0);
     this.spawnStaticVehicle('parked_bakery_scooter', 'scooter', -31.5, -1.0, 0.15);
     this.spawnStaticVehicle('parked_motors_car', 'car', -39.0, -9.6, Math.PI);
     this.spawnStaticVehicle('parked_dandakanda_car', 'car', -5.4, -40.5, 0.12);
@@ -2897,7 +2938,7 @@ export class StreetSandbox {
     this.spawnStaticVehicle('parked_runway_plane_2', 'plane', 145.0, 39.0, Math.PI / 2);
     this.spawnStaticVehicle('parked_airport_helicopter', 'helicopter', 123.5, 31.0, Math.PI * 0.75);
 
-    // Regional Parked Planes, Helicopters, Police Cars & Ground Vehicles
+    // Regional Parked Planes, Helicopters, Police Cars, Ground Vehicles & Phewa Lake Boats
     this.spawnStaticVehicle('parked_pokhara_plane', 'plane', -220.0, 29.0, Math.PI / 2);
     this.spawnStaticVehicle('parked_pokhara_heli', 'helicopter', -232.0, 36.0, 0.0);
     this.spawnStaticVehicle('parked_pkr_police_1', 'police_car', -282.0, 10.8, 0.0);
@@ -2906,6 +2947,11 @@ export class StreetSandbox {
     this.spawnStaticVehicle('parked_pkr_bus', 'sajha_bus', -226.0, 59.0, 0.0);
     this.spawnStaticVehicle('parked_pkr_tempo', 'safa_tempo', -266.0, 49.4, Math.PI);
     this.spawnStaticVehicle('parked_pkr_bike', 'motorbike', -256.5, 13.2, -Math.PI / 2);
+    this.spawnStaticVehicle('parked_phewa_boat_1', 'boat', -301.2, 14.9, Math.PI * 0.92, 0x0284c7);
+    this.spawnStaticVehicle('parked_phewa_boat_2', 'boat', -301.8, 21.1, -Math.PI * 0.88, 0xf59e0b);
+    this.spawnStaticVehicle('parked_phewa_boat_3', 'boat', -305.4, 18.0, Math.PI, 0xdc2626);
+    this.spawnStaticVehicle('parked_phewa_boat_4', 'boat', -302.5, 6.5, Math.PI * 0.78, 0x059669);
+    this.spawnStaticVehicle('parked_phewa_boat_5', 'boat', -313.8, 14.8, 0.28, 0x7c3aed);
 
     this.spawnStaticVehicle('parked_bhaktapur_heli', 'helicopter', 334.0, 26.0, Math.PI);
     this.spawnStaticVehicle('parked_bkt_police_1', 'police_car', 265.4, 12.2, 0.0);
@@ -3320,6 +3366,7 @@ export class StreetSandbox {
 
     nepaliAudio.updateVehicleEngine(null, 0, false, false);
     nepaliAudio.setPoliceChopperAudio(false);
+    nepaliAudio.updatePoliceCarSiren(false, 999);
     this.heroRig.group.visible = true;
     this.heroRig.group.scale.setScalar(1);
     this.heroRig.group.rotation.set(0, Math.PI * 0.92, 0);
@@ -3340,7 +3387,9 @@ export class StreetSandbox {
     if (this.isGameOver) return;
     if (this.drivingVehicle) {
       nepaliAudio.updateVehicleEngine(null, 0, false, false);
+      nepaliAudio.updatePoliceCarSiren(false, 999);
       const dv = this.drivingVehicle;
+      dv.sirenActive = false;
       dv.state = dv.damageStage === 'wrecked' ? 'wrecked' : 'parked';
       dv.speed = 0;
       dv.altitude = 0;
@@ -3500,6 +3549,10 @@ export class StreetSandbox {
     if (this.isGameOver || !this.drivingVehicle) return;
     nepaliAudio.playVehicleHorn(this.drivingVehicle.kind);
 
+    if (this.drivingVehicle.kind === 'police_car') {
+      this.drivingVehicle.sirenActive = !this.drivingVehicle.sirenActive;
+    }
+
     for (const npc of this.npcs) {
       if (!npc.visible || npc.koTimer > 0 || npc.isDead) continue;
       const dx = npc.x - this.drivingVehicle.x;
@@ -3512,7 +3565,15 @@ export class StreetSandbox {
         npc.stunTimer = Math.max(npc.stunTimer, 0.45);
       }
     }
-    this.pushEvent('📢 Beep Beep!');
+    if (this.drivingVehicle.kind === 'police_car') {
+      this.pushEvent(
+        this.drivingVehicle.sirenActive
+          ? '🚨 Police Siren ON · Wee-Ooo!'
+          : '🚓 Police Siren OFF'
+      );
+    } else {
+      this.pushEvent('📢 Beep Beep!');
+    }
   }
 
   public getVehicleClickEntries(): { vehicleId: string; group: THREE.Group }[] {
@@ -3556,7 +3617,40 @@ export class StreetSandbox {
         this.pushEvent('🛬 Bhumi ma land garera utranuhos!');
         return;
       }
+
+      let exitX = v.x - Math.sin(v.rotY) * (v.halfWid + 0.75);
+      let exitZ = v.z - Math.cos(v.rotY) * (v.halfWid + 0.75);
+
+      if (v.kind === 'boat') {
+        // Find nearest walkable dry pier, Barahi Island, or lakeside shore around the boat
+        let foundDryLand = false;
+        outerSearch: for (let rad = 1.4; rad <= 5.2; rad += 0.9) {
+          for (let a = 0; a < 16; a++) {
+            const ang = (a / 16) * Math.PI * 2;
+            const cx = v.x + Math.cos(ang) * rad;
+            const cz = v.z + Math.sin(ang) * rad;
+            if (!isWaterHazard(cx, cz)) {
+              exitX = cx;
+              exitZ = cz;
+              foundDryLand = true;
+              break outerSearch;
+            }
+          }
+        }
+        if (!foundDryLand && !emergencyBail) {
+          this.pushEvent('⛵ Ghat wa Barahi Island ko cheu ma aayera utranuhos!');
+          return;
+        }
+        if (!foundDryLand) {
+          // Emergency bail teleports safely to Lakeside Ghat Pier
+          exitX = -300.5;
+          exitZ = 18.0;
+        }
+      }
+
       nepaliAudio.updateVehicleEngine(null, 0, false, false);
+      nepaliAudio.updatePoliceCarSiren(false, 999);
+      v.sirenActive = false;
       const bailedMidAir = v.altitude > 2.5 && emergencyBail;
       v.state = v.damageStage === 'wrecked' ? 'wrecked' : 'parked';
       if (!bailedMidAir) {
@@ -3566,9 +3660,7 @@ export class StreetSandbox {
         v.roll = 0;
         v.group.rotation.x = 0;
       }
-      const sideOffset = v.halfWid + 0.75;
-      const exitX = v.x - Math.sin(v.rotY) * sideOffset;
-      const exitZ = v.z - Math.cos(v.rotY) * sideOffset;
+      if (v.wakeGroup) v.wakeGroup.visible = false;
       const resolved = this.resolveHeroCollision(exitX, exitZ);
       this.heroX = resolved.x;
       this.heroZ = resolved.z;
@@ -3593,9 +3685,13 @@ export class StreetSandbox {
       return;
     }
 
+    const wasPursuitPolice = target.kind === 'police_car' && target.state === 'police_chase';
     this.drivingVehicle = target;
     target.state = 'player';
     target.speed = 0;
+    if (target.kind === 'police_car') {
+      target.sirenActive = wasPursuitPolice || this.wantedStars > 0;
+    }
 
     if (target.npcRiderGroup && target.npcRiderGroup.visible) {
       target.npcRiderGroup.visible = false;
@@ -3613,7 +3709,9 @@ export class StreetSandbox {
           ? '✈️ Boarding Nepal Airlines Plane!'
           : target.kind === 'helicopter'
             ? '🚁 Boarding Nepal Rescue Helicopter!'
-            : `🏍️ Mounted ${this.labelForVehicle(target.kind)}`
+            : target.kind === 'boat'
+              ? '⛵ Boarding Phewa Tal Boat · डुङ्गा!'
+              : `🏍️ Mounted ${this.labelForVehicle(target.kind)}`
       );
     }
 
@@ -3640,6 +3738,8 @@ export class StreetSandbox {
         return 'Plane';
       case 'helicopter':
         return 'Rescue Helicopter';
+      case 'boat':
+        return 'Phewa Boat · डुङ्गा';
     }
   }
 
@@ -4427,8 +4527,9 @@ export class StreetSandbox {
       ) {
         continue;
       }
+      const allowedReach = v.kind === 'boat' ? Math.max(maxEdgeDist, 4.6) : maxEdgeDist;
       const d = this.getVehicleEdgeDistance(v, this.heroX, this.heroZ);
-      if (d <= bestDist) {
+      if (d <= allowedReach && (best === null || d < bestDist)) {
         best = v;
         bestDist = d;
       }
@@ -4804,6 +4905,39 @@ export class StreetSandbox {
       }
     }
 
+    // Boats stay afloat inside Phewa Lake (avoiding shores, Tal Barahi Island & pier decks)
+    if (v.kind === 'boat') {
+      const fxB = Math.cos(v.rotY);
+      const fzB = -Math.sin(v.rotY);
+      const isBoatSpotValid = (bx: number, bz: number): boolean => {
+        const samples = [-v.halfLen * 0.65, 0, v.halfLen * 0.65];
+        for (let s = 0; s < samples.length; s++) {
+          const sx = bx + fxB * samples[s];
+          const sz = bz + fzB * samples[s];
+          if (!isInsidePhewaLake(sx, sz) || isPointOnPhewaPier(sx, sz)) {
+            return false;
+          }
+          // Keep slight clearance from Tal Barahi Island shoreline
+          if (isInsidePhewaIsland(sx, sz)) {
+            return false;
+          }
+        }
+        return true;
+      };
+      if (!isBoatSpotValid(x, z)) {
+        if (isBoatSpotValid(v.x, z)) {
+          x = v.x;
+        } else if (isBoatSpotValid(x, v.z)) {
+          z = v.z;
+        } else {
+          x = v.x;
+          z = v.z;
+        }
+        hitWall = true;
+      }
+      return { x, z, hitWall };
+    }
+
     // Keep ground/taxiing vehicles cleanly on riverbanks & bridge decks (airborne planes/helicopters fly over rivers)
     if (!((v.kind === 'plane' || v.kind === 'helicopter') && v.altitude > 1.2)) {
       const activeBridge = isPointInsideBridge(v.x, v.z);
@@ -5074,7 +5208,46 @@ export class StreetSandbox {
       (this.drivingVehicle.kind === 'plane' || this.drivingVehicle.kind === 'helicopter')
         ? this.drivingVehicle.altitude
         : 0;
-    nepaliAudio.setOutdoorSkyBirds(!this.isGameOver, aircraftAlt);
+    const isHeroIndoorsNow =
+      !this.drivingVehicle && (this.isHeroInsideHome() || this.isHeroInsideAnyBank());
+    nepaliAudio.setOutdoorSkyBirds(!this.isGameOver, aircraftAlt, isHeroIndoorsNow);
+
+    // Compute distance from current player focus to nearest river/lake for realistic water ambience
+    const waterFocusX = this.drivingVehicle ? this.drivingVehicle.x : this.heroX;
+    const waterFocusZ = this.drivingVehicle ? this.drivingVehicle.z : this.heroZ;
+    let minWaterDist = 999;
+    if (waterFocusX >= -202 && waterFocusX <= 224) {
+      const distBagmati = Math.max(
+        0,
+        Math.abs(waterFocusZ - getRiverCenterZ(waterFocusX)) - getRiverHalfWidth(waterFocusX)
+      );
+      if (distBagmati < minWaterDist) minWaterDist = distBagmati;
+    }
+    if (waterFocusZ >= 42 && waterFocusZ <= 96 && Math.abs(waterFocusX) < 42) {
+      const distStream = Math.max(
+        0,
+        Math.abs(waterFocusX - getGodawariStreamCenterX(waterFocusZ)) - 3.0
+      );
+      if (distStream < minWaterDist) minWaterDist = distStream;
+    }
+    if (waterFocusX >= -114 && waterFocusX <= 134 && waterFocusZ >= 204) {
+      const distRapti = Math.max(0, Math.abs(waterFocusZ - getRaptiRiverCenterZ(waterFocusX)) - 4.4);
+      if (distRapti < minWaterDist) minWaterDist = distRapti;
+    }
+    if (waterFocusX <= -260) {
+      if (isInsidePhewaLake(waterFocusX, waterFocusZ)) {
+        minWaterDist = 0;
+      } else {
+        const dxEast = Math.max(0, waterFocusX - -298.0);
+        const dxWest = Math.max(0, -351.0 - waterFocusX);
+        const dzNorth = Math.max(0, -46.0 - waterFocusZ);
+        const dzSouth = Math.max(0, waterFocusZ - 74.0);
+        const distPhewa = Math.hypot(Math.max(dxEast, dxWest), Math.max(dzNorth, dzSouth));
+        if (distPhewa < minWaterDist) minWaterDist = distPhewa;
+      }
+    }
+    nepaliAudio.updateRiverAmbience(minWaterDist, !this.isGameOver && aircraftAlt < 22);
+
     if (this.drivingVehicle && !this.isGameOver) {
       const dv = this.drivingVehicle;
       const speedRatio = Math.min(1, Math.abs(dv.speed) / Math.max(1, dv.maxSpeed));
@@ -5082,6 +5255,46 @@ export class StreetSandbox {
       nepaliAudio.updateVehicleEngine(dv.kind, speedRatio, isBraking, true, dv.altitude);
     } else {
       nepaliAudio.updateVehicleEngine(null, 0, false, false);
+    }
+
+    // Continuous real police cruiser PA siren with distance falloff & natural Wail/Yelp/Hi-Lo cycling
+    if (!this.isGameOver) {
+      let minSirenDist = 999;
+      let playerPoliceActive = false;
+      for (let vIdx = 0; vIdx < this.vehicles.length; vIdx++) {
+        const pv = this.vehicles[vIdx];
+        if (pv.kind !== 'police_car' || pv.damageStage === 'wrecked' || pv.densityCulled) continue;
+        const sirenOn =
+          pv.state === 'police_chase' ||
+          (pv.state === 'player' && (Boolean(pv.sirenActive) || this.wantedStars > 0));
+        if (!sirenOn) continue;
+        if (pv.state === 'player') {
+          playerPoliceActive = true;
+          minSirenDist = 0;
+          break;
+        }
+        const d = Math.hypot(pv.x - waterFocusX, pv.z - waterFocusZ);
+        if (d < minSirenDist) minSirenDist = d;
+      }
+      if (minSirenDist < 90) {
+        const cycleIdx = Math.floor(this.simTime / 4.2) % 3;
+        const sirenMode: 'wail' | 'yelp' | 'hilo' = playerPoliceActive
+          ? cycleIdx === 0
+            ? 'wail'
+            : cycleIdx === 1
+              ? 'yelp'
+              : 'hilo'
+          : minSirenDist < 22 || this.wantedStars >= 3
+            ? Math.floor(this.simTime * 0.22) % 2 === 0
+              ? 'yelp'
+              : 'wail'
+            : 'wail';
+        nepaliAudio.updatePoliceCarSiren(true, minSirenDist, sirenMode);
+      } else {
+        nepaliAudio.updatePoliceCarSiren(false, 999);
+      }
+    } else {
+      nepaliAudio.updatePoliceCarSiren(false, 999);
     }
     if (this.airportRadar) {
       this.airportRadar.rotation.y += dt * 1.9;
@@ -5243,21 +5456,32 @@ export class StreetSandbox {
     if (this.drivingVehicle) {
       const v = this.drivingVehicle;
       const pose = v.driverSeat.pose;
-      const cockpitScale = pose === 'plane' ? 0.68 : pose === 'helicopter' ? 0.76 : 1.0;
+      const cockpitScale =
+        pose === 'plane'
+          ? 0.68
+          : pose === 'helicopter'
+            ? 0.76
+            : pose === 'car'
+              ? 0.86
+              : pose === 'bus'
+                ? 0.92
+                : 1.0;
       this.heroRig.group.scale.setScalar(cockpitScale);
 
       const seatDrop =
         pose === 'tempo'
-          ? 0.96
+          ? 0.72
           : pose === 'bus'
-            ? 1.08
+            ? 0.68
             : pose === 'car'
-              ? 1.24
+              ? 0.86
               : pose === 'plane'
                 ? 0.67
                 : pose === 'helicopter'
                   ? 0.74
-                  : 0.68;
+                  : pose === 'boat'
+                    ? 0.72
+                    : 0.68;
 
       _seatLocalVec
         .set(v.driverSeat.x, v.driverSeat.y - seatDrop, v.driverSeat.z)
@@ -5282,6 +5506,17 @@ export class StreetSandbox {
         this.heroRig.rightArm.rotation.set(-1.12, 0, -0.15);
         this.heroRig.leftForearm.rotation.set(-0.32, 0, 0);
         this.heroRig.rightForearm.rotation.set(-0.32, 0, 0);
+      } else if (pose === 'boat') {
+        const rowSwing = Math.abs(v.speed) > 0.2 ? Math.sin(v.oarPhase ?? 0) * 0.34 : 0;
+        this.heroRig.helmet.visible = false;
+        this.heroRig.topi.visible = true;
+        this.heroRig.torsoPivot.rotation.set(0.08 + rowSwing * 0.45, 0, 0);
+        this.heroRig.leftLeg.rotation.set(-1.38, 0, 0.14);
+        this.heroRig.rightLeg.rotation.set(-1.38, 0, -0.14);
+        this.heroRig.leftArm.rotation.set(-0.92 + rowSwing, 0, 0.24);
+        this.heroRig.rightArm.rotation.set(-0.92 + rowSwing, 0, -0.24);
+        this.heroRig.leftForearm.rotation.set(-0.42, 0, 0);
+        this.heroRig.rightForearm.rotation.set(-0.42, 0, 0);
       } else if (pose === 'car') {
         this.heroRig.helmet.visible = false;
         this.heroRig.topi.visible = true;
@@ -5356,6 +5591,25 @@ export class StreetSandbox {
     this.heroX = nextPos.x;
     this.heroZ = nextPos.z;
     this.heroY = this.getHeroSurfaceHeight(this.heroX, this.heroZ);
+
+    if (heroMoveSpeed > 0.35 && this.respawnLockTimer <= 0) {
+      const stepIdx = Math.floor(this.heroStride / Math.PI);
+      if (stepIdx !== this.lastFootstepStep) {
+        this.lastFootstepStep = stepIdx;
+        const stepSurface: FootstepSurface =
+          this.isHeroInsideHome() || this.isHeroInsideAnyBank()
+            ? 'indoor'
+            : isPointOnPhewaPier(this.heroX, this.heroZ)
+              ? 'pier'
+              : isWaterHazard(this.heroX, this.heroZ) &&
+                  !isPointInsideBridge(this.heroX, this.heroZ)
+                ? 'water'
+                : isPointOnAsphaltRoad(this.heroX, this.heroZ)
+                  ? 'asphalt'
+                  : 'grass';
+        nepaliAudio.playFootstep(stepSurface, heroMoveSpeed > 3.85);
+      }
+    }
 
     this.heroRig.group.position.set(this.heroX, this.heroY, this.heroZ);
     this.heroRig.group.rotation.set(0, this.heroRotY, 0);
@@ -5618,7 +5872,11 @@ export class StreetSandbox {
     const baseY =
       getSurfaceHeight(v.x, v.z) +
       v.altitude +
-      (v.kind === 'sajha_bus' ? 1.45 : v.kind === 'car' || v.kind === 'safa_tempo' ? 0.95 : 0.72);
+      (v.kind === 'sajha_bus'
+        ? 2.05
+        : v.kind === 'car' || v.kind === 'police_car' || v.kind === 'safa_tempo'
+          ? 1.25
+          : 0.92);
     return {
       x: v.x + fx * (v.centerOffset + hoodOffset),
       y: baseY,
@@ -5834,6 +6092,8 @@ export class StreetSandbox {
     // 1. Eject Hero immediately if driving/riding inside the exploding vehicle
     if (this.drivingVehicle === v) {
       nepaliAudio.updateVehicleEngine(null, 0, false, false);
+      nepaliAudio.updatePoliceCarSiren(false, 999);
+      v.sirenActive = false;
       const sideOffset = v.halfWid + 1.5;
       const exitX = bx - Math.sin(v.rotY) * sideOffset;
       const exitZ = bz - Math.cos(v.rotY) * sideOffset;
@@ -6300,49 +6560,87 @@ export class StreetSandbox {
           }
         }
 
-        const gPose = sampleVehicleTerrainPose(v.x, v.z, v.rotY, v.halfLen, v.halfWid);
-        const leanRoll = isAirborne
-          ? -steer * (isHeli ? 0.32 : 0.42)
-          : v.kind === 'scooter' || v.kind === 'motorbike'
-            ? -steer * THREE.MathUtils.clamp(v.speed / v.maxSpeed, 0, 1) * 0.26
-            : -steer * THREE.MathUtils.clamp(v.speed / v.maxSpeed, 0, 1) * 0.05;
-        const targetRoll = isAirborne ? leanRoll : THREE.MathUtils.clamp(gPose.roll + leanRoll, -0.44, 0.44);
-        v.roll = THREE.MathUtils.damp(v.roll, targetRoll, isAirborne ? 6.5 : 10, dt);
+        if (v.kind === 'boat') {
+          const waterBob = Math.sin(this.simTime * 2.15 + v.homeX * 0.4) * 0.032;
+          const waveRoll = Math.sin(this.simTime * 1.65 + v.homeZ * 0.5) * 0.038;
+          const turnLean = -steer * THREE.MathUtils.clamp(Math.abs(v.speed) / v.maxSpeed, 0, 1) * 0.14;
+          const bowPitch = THREE.MathUtils.clamp(v.speed / v.maxSpeed, -0.5, 1.0) * 0.055;
+          v.roll = THREE.MathUtils.damp(v.roll, waveRoll + turnLean, 6.0, dt);
+          v.pitch = THREE.MathUtils.damp(v.pitch, bowPitch, 6.0, dt);
+          v.group.rotation.order = 'YXZ';
+          v.group.position.set(v.x, -0.24 + waterBob, v.z);
+          v.group.rotation.set(v.roll, v.rotY, v.pitch);
 
-        let targetPitch: number;
-        if (isHeli && v.altitude > 0.08) {
-          targetPitch = -Math.min(0.16, Math.max(0, v.speed) * 0.011);
-        } else if (isPlane && (v.altitude > 0.08 || v.speed >= 11.5)) {
-          targetPitch =
-            throttle > 0.12 && v.altitude < 71.6
-              ? 0.24
-              : throttle < -0.12 && v.altitude > 0.2
-                ? -0.22
-                : 0.02;
-        } else {
-          targetPitch = gPose.pitch;
-        }
-        v.pitch = THREE.MathUtils.damp(v.pitch, targetPitch, isAirborne ? 7.5 : 11, dt);
-
-        const bounce =
-          v.altitude > 0.15
-            ? Math.sin(performance.now() * 0.004) * 0.05
-            : Math.abs(Math.sin(performance.now() * 0.012)) *
-              Math.min(0.014, Math.abs(v.speed) * 0.002);
-        v.group.rotation.order = 'YXZ';
-        v.group.position.set(v.x, gPose.groundY + v.altitude + bounce, v.z);
-        v.group.rotation.set(v.roll, v.rotY, v.pitch);
-
-        if (isAircraft && v.propellers.length > 0) {
-          const propSpin = isHeli ? 26.0 + Math.abs(v.speed) * 1.0 : 18.0 + Math.abs(v.speed) * 1.45;
-          for (const prop of v.propellers) {
-            const axis = prop.userData.rotorAxis as 'x' | 'y' | 'z' | undefined;
-            if (axis === 'y') {
-              prop.rotation.y += propSpin * dt;
-            } else if (axis === 'z') {
-              prop.rotation.z += propSpin * dt;
+          if (v.oars && v.oars.length > 0) {
+            if (Math.abs(v.speed) > 0.18) {
+              v.oarPhase = (v.oarPhase ?? 0) + dt * (3.8 + Math.abs(v.speed) * 0.72);
+              const sweep = Math.sin(v.oarPhase) * 0.42;
+              const dip = Math.cos(v.oarPhase) * 0.24;
+              v.oars.forEach((oar) => {
+                const side = (oar.userData.side as number) || 1;
+                oar.rotation.y = sweep * side * Math.sign(v.speed || 1);
+                oar.rotation.x = dip * side;
+              });
             } else {
-              prop.rotation.x += propSpin * dt;
+              v.oars.forEach((oar) => {
+                oar.rotation.y = THREE.MathUtils.damp(oar.rotation.y, 0, 5, dt);
+                oar.rotation.x = THREE.MathUtils.damp(oar.rotation.x, 0, 5, dt);
+              });
+            }
+          }
+          if (v.wakeGroup) {
+            const moving = Math.abs(v.speed) > 0.35;
+            v.wakeGroup.visible = moving;
+            if (moving) {
+              const pulse = 0.85 + Math.sin(this.simTime * 7.5) * 0.22;
+              v.wakeGroup.scale.set(pulse, 1, pulse);
+            }
+          }
+        } else {
+          const gPose = sampleVehicleTerrainPose(v.x, v.z, v.rotY, v.halfLen, v.halfWid);
+          const leanRoll = isAirborne
+            ? -steer * (isHeli ? 0.32 : 0.42)
+            : v.kind === 'scooter' || v.kind === 'motorbike'
+              ? -steer * THREE.MathUtils.clamp(v.speed / v.maxSpeed, 0, 1) * 0.26
+              : -steer * THREE.MathUtils.clamp(v.speed / v.maxSpeed, 0, 1) * 0.05;
+          const targetRoll = isAirborne ? leanRoll : THREE.MathUtils.clamp(gPose.roll + leanRoll, -0.44, 0.44);
+          v.roll = THREE.MathUtils.damp(v.roll, targetRoll, isAirborne ? 6.5 : 10, dt);
+
+          let targetPitch: number;
+          if (isHeli && v.altitude > 0.08) {
+            targetPitch = -Math.min(0.16, Math.max(0, v.speed) * 0.011);
+          } else if (isPlane && (v.altitude > 0.08 || v.speed >= 11.5)) {
+            targetPitch =
+              throttle > 0.12 && v.altitude < 71.6
+                ? 0.24
+                : throttle < -0.12 && v.altitude > 0.2
+                  ? -0.22
+                  : 0.02;
+          } else {
+            targetPitch = gPose.pitch;
+          }
+          v.pitch = THREE.MathUtils.damp(v.pitch, targetPitch, isAirborne ? 7.5 : 11, dt);
+
+          const bounce =
+            v.altitude > 0.15
+              ? Math.sin(performance.now() * 0.004) * 0.05
+              : Math.abs(Math.sin(performance.now() * 0.012)) *
+                Math.min(0.014, Math.abs(v.speed) * 0.002);
+          v.group.rotation.order = 'YXZ';
+          v.group.position.set(v.x, gPose.groundY + v.altitude + bounce, v.z);
+          v.group.rotation.set(v.roll, v.rotY, v.pitch);
+
+          if (isAircraft && v.propellers.length > 0) {
+            const propSpin = isHeli ? 26.0 + Math.abs(v.speed) * 1.0 : 18.0 + Math.abs(v.speed) * 1.45;
+            for (const prop of v.propellers) {
+              const axis = prop.userData.rotorAxis as 'x' | 'y' | 'z' | undefined;
+              if (axis === 'y') {
+                prop.rotation.y += propSpin * dt;
+              } else if (axis === 'z') {
+                prop.rotation.z += propSpin * dt;
+              } else {
+                prop.rotation.x += propSpin * dt;
+              }
             }
           }
         }
@@ -6523,17 +6821,31 @@ export class StreetSandbox {
         } else {
           v.speed = 0;
         }
-        const pPose = sampleVehicleTerrainPose(v.x, v.z, v.rotY, v.halfLen, v.halfWid);
-        v.pitch = pPose.pitch;
-        v.roll = pPose.roll;
-        v.group.rotation.order = 'YXZ';
-        v.group.position.set(v.x, pPose.groundY, v.z);
-        v.group.rotation.set(v.roll, v.rotY, v.pitch);
+        if (v.kind === 'boat') {
+          const waterBob = Math.sin(this.simTime * 1.85 + v.homeX * 0.35 + v.homeZ * 0.25) * 0.032;
+          const waveRoll = Math.sin(this.simTime * 1.4 + v.homeZ * 0.4) * 0.034;
+          const wavePitch = Math.cos(this.simTime * 1.25 + v.homeX * 0.3) * 0.024;
+          v.pitch = wavePitch;
+          v.roll = waveRoll;
+          v.group.rotation.order = 'YXZ';
+          v.group.position.set(v.x, -0.24 + waterBob, v.z);
+          v.group.rotation.set(v.roll, v.rotY, v.pitch);
+          if (v.wakeGroup) v.wakeGroup.visible = false;
+        } else {
+          const pPose = sampleVehicleTerrainPose(v.x, v.z, v.rotY, v.halfLen, v.halfWid);
+          v.pitch = pPose.pitch;
+          v.roll = pPose.roll;
+          v.group.rotation.order = 'YXZ';
+          v.group.position.set(v.x, pPose.groundY, v.z);
+          v.group.rotation.set(v.roll, v.rotY, v.pitch);
+        }
       }
 
       // Flash police patrol car rooftop red/blue/white lightbars
       if (v.kind === 'police_car' && v.damageStage !== 'wrecked') {
-        const activeSiren = v.state === 'police_chase' || (v.state === 'player' && this.wantedStars > 0);
+        const activeSiren =
+          v.state === 'police_chase' ||
+          (v.state === 'player' && (Boolean(v.sirenActive) || this.wantedStars > 0));
         const flashPhase = Math.floor(this.simTime * (activeSiren ? 9.5 : 2.2)) % 2 === 0;
         if (v.policeRedMat) {
           v.policeRedMat.emissiveIntensity = activeSiren ? (flashPhase ? 3.5 : 0.25) : (flashPhase ? 1.15 : 0.35);
@@ -7376,6 +7688,7 @@ export class StreetSandbox {
     nepaliAudio.updateVehicleEngine(null, 0, false, false);
     nepaliAudio.setOutdoorSkyBirds(false);
     nepaliAudio.setPoliceChopperAudio(false);
+    nepaliAudio.updatePoliceCarSiren(false, 999);
     for (const bank of this.bankInstances) {
       this.scene.remove(bank.group);
       bank.dispose();

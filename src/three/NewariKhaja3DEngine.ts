@@ -43,6 +43,7 @@ import {
   StreetSandbox,
   type StreetHudSnapshot,
 } from './streetSandbox';
+import { nepaliAudio } from '../audio/nepaliAudio';
 import {
   DEFAULT_GRAPHICS_SETTINGS,
   resolveEffectiveGraphics,
@@ -423,6 +424,7 @@ export class NewariKhaja3DEngine {
 
   public setWeather(weather: WeatherType) {
     this.targetWeather = weather;
+    nepaliAudio.setRainAmbiance(weather === 'rainy');
   }
 
   public resetCamera() {
@@ -981,17 +983,17 @@ export class NewariKhaja3DEngine {
     this.scene.add(this.strayAnimals.group);
 
     const scooter = createVehicleMesh('scooter', this.maxAniso);
-    scooter.position.set(-7.5, 0, -2.45);
+    scooter.position.set(-7.5, 0, -3.75);
     this.enableShadows(scooter);
     this.scene.add(scooter);
-    this.trafficPool.push({ group: scooter, x: -7.5, z: -2.45, speed: 2.45 });
+    this.trafficPool.push({ group: scooter, x: -7.5, z: -3.75, speed: 2.45 });
 
     const bus = createVehicleMesh('sajha_bus', this.maxAniso);
-    bus.position.set(14.0, 0, -6.45);
+    bus.position.set(14.0, 0, -6.65);
     bus.rotation.y = Math.PI;
     this.enableShadows(bus);
     this.scene.add(bus);
-    this.trafficPool.push({ group: bus, x: 14.0, z: -6.45, speed: -2.1 });
+    this.trafficPool.push({ group: bus, x: 14.0, z: -6.65, speed: -2.1 });
 
     const tempo = createVehicleMesh('safa_tempo', this.maxAniso);
     tempo.position.set(-18.0, 0, -3.95);
@@ -1000,17 +1002,17 @@ export class NewariKhaja3DEngine {
     this.trafficPool.push({ group: tempo, x: -18.0, z: -3.95, speed: 3.05 });
 
     const motorbike = createVehicleMesh('motorbike', this.maxAniso);
-    motorbike.position.set(5.5, 0, -7.55);
+    motorbike.position.set(5.5, 0, -7.95);
     motorbike.rotation.y = Math.PI;
     this.enableShadows(motorbike);
     this.scene.add(motorbike);
-    this.trafficPool.push({ group: motorbike, x: 5.5, z: -7.55, speed: -2.75 });
+    this.trafficPool.push({ group: motorbike, x: 5.5, z: -7.95, speed: -2.75 });
 
     const cityCar = createVehicleMesh('car', this.maxAniso);
-    cityCar.position.set(-28.5, 0, -3.45);
+    cityCar.position.set(-28.5, 0, -4.05);
     this.enableShadows(cityCar);
     this.scene.add(cityCar);
-    this.trafficPool.push({ group: cityCar, x: -28.5, z: -3.45, speed: 3.45 });
+    this.trafficPool.push({ group: cityCar, x: -28.5, z: -4.05, speed: 3.45 });
 
     const walkerSpecs: {
       archetype: CustomerArchetypeId;
@@ -1684,8 +1686,14 @@ export class NewariKhaja3DEngine {
     }
   }
 
-  public triggerDogBark(_fromUserClick = true) {
+  public triggerDogBark(fromUserClick = true) {
     this.dogState.barkTimer = 1.25;
+    const snap = this.streetSandbox?.getSnapshot();
+    const nearHome =
+      !snap || Math.hypot(snap.radar.heroX, snap.radar.heroZ) < 24;
+    if (fromUserClick || nearHome) {
+      nepaliAudio.playDogBark(fromUserClick);
+    }
   }
 
   public triggerStrayDog(fromUserClick = true, playSound = true) {
@@ -1786,6 +1794,11 @@ export class NewariKhaja3DEngine {
 
   public dispose() {
     this.disposed = true;
+    nepaliAudio.setRainAmbiance(false);
+    nepaliAudio.setOutdoorSkyBirds(false);
+    nepaliAudio.updateRiverAmbience(999, false);
+    nepaliAudio.updateVehicleEngine(null, 0, false, false, 0);
+    nepaliAudio.setPoliceChopperAudio(false, 1);
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     this.cleanupListeners();

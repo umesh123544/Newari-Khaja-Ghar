@@ -20,6 +20,7 @@ import {
   type StreetHudSnapshot,
 } from '../three/NewariKhaja3DEngine';
 import { getHomeRoomLabel } from '../three/heroHomeHouse';
+import { nepaliAudio } from '../audio/nepaliAudio';
 import { StreetAreaMap } from './StreetAreaMap';
 
 export interface ActionToast3D {
@@ -318,6 +319,7 @@ export function Khaja3DViewport({
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      nepaliAudio.unlock();
       if (streetHud.isGameOver) return;
 
       if (
@@ -445,7 +447,10 @@ export function Khaja3DViewport({
   const homeRoomLabel = streetHud.insideRoom ? getHomeRoomLabel(streetHud.insideRoom) : null;
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-[#140e0b] touch-none">
+    <div
+      onPointerDownCapture={() => nepaliAudio.unlock()}
+      className="relative w-full h-full overflow-hidden bg-[#140e0b] touch-none"
+    >
       {/* ISOLATED 3D WEBGL CANVAS CONTAINER */}
       <div ref={mountRef} className="absolute inset-0 w-full h-full touch-none" />
 
@@ -517,6 +522,7 @@ export function Khaja3DViewport({
                 ))}
                 {streetHud.isDriving && (
                   <span className="ml-2 px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-300/60 text-cyan-200 text-[10px] font-mono-tabular font-bold">
+                    {streetHud.drivingVehicle === 'boat' ? '⛵ ' : ''}
                     {streetHud.speedKmh} km/h
                     {streetHud.drivingVehicle === 'plane' ||
                     streetHud.drivingVehicle === 'helicopter'
@@ -895,7 +901,11 @@ export function Khaja3DViewport({
                     : 'min-h-[44px] px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 hover:brightness-110 text-white border-pink-200 text-xs sm:text-sm'
                 }`}
               >
-                {streetHud.isDriving ? '📢 Horn' : '👊 Fight'}
+                {streetHud.isDriving
+                  ? streetHud.drivingVehicle === 'police_car'
+                    ? '🚨 Siren'
+                    : '📢 Horn'
+                  : '👊 Fight'}
               </button>
 
               {/* 3. Vehicle Action: Hijack / Board / Exit Ride */}
@@ -913,26 +923,30 @@ export function Khaja3DViewport({
                 }`}
               >
                 {streetHud.isDriving
-                  ? '🚪 Exit Ride'
-                  : streetHud.nearbyVehicle === 'plane'
-                    ? '✈️ Board Plane'
-                    : streetHud.nearbyVehicle === 'helicopter'
-                      ? '🚁 Board Heli'
-                      : streetHud.nearbyVehicle === 'police_car'
-                        ? '🚓 Hijack Police Car'
-                        : streetHud.nearbyVehicle
-                          ? `🏍️ Hijack ${
-                              streetHud.nearbyVehicle === 'car'
-                                ? 'Car'
-                                : streetHud.nearbyVehicle === 'sajha_bus'
-                                  ? 'Bus'
-                                  : streetHud.nearbyVehicle === 'safa_tempo'
-                                    ? 'Tempo'
-                                    : streetHud.nearbyVehicle === 'scooter'
-                                      ? 'Scooter'
-                                      : 'Bike'
-                            }`
-                          : '🚗 Hijack'}
+                  ? streetHud.drivingVehicle === 'boat'
+                    ? '🚪 Exit Boat'
+                    : '🚪 Exit Ride'
+                  : streetHud.nearbyVehicle === 'boat'
+                    ? '⛵ Board Boat'
+                    : streetHud.nearbyVehicle === 'plane'
+                      ? '✈️ Board Plane'
+                      : streetHud.nearbyVehicle === 'helicopter'
+                        ? '🚁 Board Heli'
+                        : streetHud.nearbyVehicle === 'police_car'
+                          ? '🚓 Hijack Police Car'
+                          : streetHud.nearbyVehicle
+                            ? `🏍️ Hijack ${
+                                streetHud.nearbyVehicle === 'car'
+                                  ? 'Car'
+                                  : streetHud.nearbyVehicle === 'sajha_bus'
+                                    ? 'Bus'
+                                    : streetHud.nearbyVehicle === 'safa_tempo'
+                                      ? 'Tempo'
+                                      : streetHud.nearbyVehicle === 'scooter'
+                                        ? 'Scooter'
+                                        : 'Bike'
+                              }`
+                            : '🚗 Hijack'}
               </button>
 
               {/* 4. Home Room or Bank Loot Interactive Action */}
