@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { CustomerArchetypeId, DishId, IngredientId, RupeeDenomination } from '../game/data';
 import {
+  createSafeCanvasTexture,
   makeBanknoteTexture,
   makeBotanicalLeafSprigTexture,
   makeBrushedMetalBumpTexture,
@@ -47,16 +48,16 @@ export interface StoveRig {
   oilRing: THREE.Mesh;
 }
 
-let cachedHammeredBump: THREE.CanvasTexture | null = null;
-function getHammeredBump(maxAniso = 4): THREE.CanvasTexture {
+let cachedHammeredBump: THREE.Texture | null = null;
+function getHammeredBump(maxAniso = 4): THREE.Texture {
   if (!cachedHammeredBump) {
     cachedHammeredBump = makeHammeredMetalBumpTexture(maxAniso);
   }
   return cachedHammeredBump;
 }
 
-let cachedBrushedBump: THREE.CanvasTexture | null = null;
-function getBrushedBump(maxAniso = 4): THREE.CanvasTexture {
+let cachedBrushedBump: THREE.Texture | null = null;
+function getBrushedBump(maxAniso = 4): THREE.Texture {
   if (!cachedBrushedBump) {
     cachedBrushedBump = makeBrushedMetalBumpTexture(maxAniso);
   }
@@ -64,12 +65,12 @@ function getBrushedBump(maxAniso = 4): THREE.CanvasTexture {
 }
 
 const cachedPlateTextures: Partial<
-  Record<'brass_thal' | 'ceramic_mandala' | 'tapari_leaf', THREE.CanvasTexture>
+  Record<'brass_thal' | 'ceramic_mandala' | 'tapari_leaf', THREE.Texture>
 > = {};
 export function getPlateTexture(
   variant: 'brass_thal' | 'ceramic_mandala' | 'tapari_leaf',
   maxAniso = 4
-): THREE.CanvasTexture {
+): THREE.Texture {
   if (!cachedPlateTextures[variant]) {
     cachedPlateTextures[variant] = makeDesignedPlateTexture(variant, maxAniso);
   }
@@ -77,8 +78,8 @@ export function getPlateTexture(
 }
 
 type FoodTexKind = 'chiura' | 'choila' | 'bara' | 'chatamari' | 'aalu_tama' | 'dhau';
-const cachedFoodTextures: Partial<Record<FoodTexKind, THREE.CanvasTexture>> = {};
-function getFoodTexture(kind: FoodTexKind, maxAniso = 4): THREE.CanvasTexture {
+const cachedFoodTextures: Partial<Record<FoodTexKind, THREE.Texture>> = {};
+function getFoodTexture(kind: FoodTexKind, maxAniso = 4): THREE.Texture {
   if (!cachedFoodTextures[kind]) {
     cachedFoodTextures[kind] = makeFoodTexture(kind, maxAniso);
   }
@@ -86,18 +87,18 @@ function getFoodTexture(kind: FoodTexKind, maxAniso = 4): THREE.CanvasTexture {
 }
 
 type FoodBumpKind = 'chiura' | 'choila' | 'bara' | 'chatamari' | 'dhau';
-const cachedFoodBumps: Partial<Record<FoodBumpKind, THREE.CanvasTexture>> = {};
-function getFoodBumpTexture(kind: FoodBumpKind, maxAniso = 4): THREE.CanvasTexture {
+const cachedFoodBumps: Partial<Record<FoodBumpKind, THREE.Texture>> = {};
+function getFoodBumpTexture(kind: FoodBumpKind, maxAniso = 4): THREE.Texture {
   if (!cachedFoodBumps[kind]) {
     cachedFoodBumps[kind] = makeFoodBumpTexture(kind, maxAniso);
   }
   return cachedFoodBumps[kind]!;
 }
 
-let cachedBarkTex: THREE.CanvasTexture | null = null;
-let cachedBarkBump: THREE.CanvasTexture | null = null;
-const cachedLeafTextures: Partial<Record<'peepal' | 'blossom', THREE.CanvasTexture>> = {};
-const cachedSprigTextures: Partial<Record<'peepal' | 'blossom', THREE.CanvasTexture>> = {};
+let cachedBarkTex: THREE.Texture | null = null;
+let cachedBarkBump: THREE.Texture | null = null;
+const cachedLeafTextures: Partial<Record<'peepal' | 'blossom', THREE.Texture>> = {};
+const cachedSprigTextures: Partial<Record<'peepal' | 'blossom', THREE.Texture>> = {};
 
 function getTreeTextures(variant: 'peepal' | 'blossom', maxAniso = 4) {
   if (!cachedBarkTex) cachedBarkTex = makeTreeBarkTexture(maxAniso);
@@ -236,7 +237,7 @@ export function createSculptedDesignedPlate(
   return g;
 }
 
-let cachedContactShadowTex: THREE.CanvasTexture | null = null;
+let cachedContactShadowTex: THREE.Texture | null = null;
 export function createContactShadow(rx: number, rz: number, opacity = 0.52): THREE.Mesh {
   if (!cachedContactShadowTex) {
     cachedContactShadowTex = makeContactShadowTexture();
@@ -2073,7 +2074,7 @@ export function getCustomerFaceConfig(archetypeId: CustomerArchetypeId) {
 export function createCustomerMesh(
   archetypeId: CustomerArchetypeId,
   maxAniso = 4,
-  customFaceTex?: THREE.CanvasTexture
+  customFaceTex?: THREE.Texture
 ): CustomerRig {
   const group = new THREE.Group();
   group.add(createContactShadow(0.28, 0.24, 0.55));
@@ -3910,7 +3911,7 @@ function createDetailedHelmetMesh(
   hctx.fillStyle = '#facc15';
   hctx.fillRect(108, 198, 40, 10);
 
-  const shellTex = new THREE.CanvasTexture(hCanvas);
+  const shellTex = createSafeCanvasTexture(hCanvas);
   shellTex.colorSpace = THREE.SRGBColorSpace;
   shellTex.anisotropy = maxAniso;
 
@@ -8520,7 +8521,7 @@ export function createHeroCharacterMesh(maxAniso = 4): HeroRig {
     pctx.fillRect(x + 8, 60, 4, 8);
     pctx.fillStyle = '#15803d';
   }
-  const patukaTex = new THREE.CanvasTexture(patukaCanvas);
+  const patukaTex = createSafeCanvasTexture(patukaCanvas);
   patukaTex.colorSpace = THREE.SRGBColorSpace;
   patukaTex.wrapS = patukaTex.wrapT = THREE.RepeatWrapping;
   patukaTex.repeat.set(3, 1);

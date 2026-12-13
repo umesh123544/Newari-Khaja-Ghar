@@ -28,11 +28,120 @@ function getOrDrawCanvas(
   return canvas;
 }
 
+const canvasPixelCache = new WeakMap<
+  HTMLCanvasElement,
+  { data: Uint8Array; width: number; height: number }
+>();
+
+/**
+ * Extracts CPU RGBA8 pixel bytes (pre-flipped vertically) into a DataTexture configured
+ * to upload via mutable texImage2D(RGBA8) + GLSL sRGBTransferEOTF when sRGB is requested.
+ * This completely avoids Android Chrome/ANGLE HTMLCanvasElement SharedImage upload failures
+ * and WebGL2 texStorage2D(SRGB8_ALPHA8)/generateMipmap driver bugs that render textures #000000 black.
+ */
+export function createSafeCanvasTexture(
+  canvas: HTMLCanvasElement,
+  sourceTex?: THREE.Texture
+): THREE.DataTexture {
+  let cached = canvasPixelCache.get(canvas);
+  if (!cached) {
+    const width = Math.max(1, canvas.width);
+    const height = Math.max(1, canvas.height);
+    const ctx = canvas.getContext('2d');
+    const flipped = new Uint8Array(width * height * 4);
+    if (ctx) {
+      const raw = ctx.getImageData(0, 0, width, height).data;
+      const rowBytes = width * 4;
+      for (let y = 0; y < height; y++) {
+        const srcStart = y * rowBytes;
+        const dstStart = (height - 1 - y) * rowBytes;
+        flipped.set(raw.subarray(srcStart, srcStart + rowBytes), dstStart);
+      }
+    }
+    cached = { data: flipped, width, height };
+    canvasPixelCache.set(canvas, cached);
+  }
+
+  const tex = new THREE.DataTexture(
+    cached.data,
+    cached.width,
+    cached.height,
+    THREE.RGBAFormat,
+    THREE.UnsignedByteType
+  );
+  tex.flipY = false;
+  tex.generateMipmaps = true;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.unpackAlignment = 4;
+
+  if (sourceTex) {
+    tex.colorSpace = sourceTex.colorSpace;
+    tex.wrapS = sourceTex.wrapS;
+    tex.wrapT = sourceTex.wrapT;
+    tex.repeat.copy(sourceTex.repeat);
+    tex.offset.copy(sourceTex.offset);
+    tex.center.copy(sourceTex.center);
+    tex.rotation = sourceTex.rotation;
+    tex.anisotropy = sourceTex.anisotropy;
+  }
+
+  const compatTex = tex as unknown as { isVideoTexture: boolean; update: () => void };
+  compatTex.isVideoTexture = true;
+  compatTex.update = () => {};
+  tex.needsUpdate = true;
+  return tex;
+}
+
+const TEXTURE_MATERIAL_SLOTS = [
+  'map',
+  'emissiveMap',
+  'bumpMap',
+  'roughnessMap',
+  'metalnessMap',
+  'normalMap',
+  'alphaMap',
+] as const;
+
+export function sanitizeSceneCanvasTextures(root: THREE.Object3D): void {
+  const converted = new Map<THREE.Texture, THREE.DataTexture>();
+  root.traverse((obj) => {
+    const matOrList = (obj as { material?: THREE.Material | THREE.Material[] }).material;
+    if (!matOrList) return;
+    const materials = Array.isArray(matOrList) ? matOrList : [matOrList];
+    for (const mat of materials) {
+      const record = mat as unknown as Record<string, unknown>;
+      let touched = false;
+      for (const slot of TEXTURE_MATERIAL_SLOTS) {
+        const current = record[slot];
+        if (!(current instanceof THREE.Texture)) continue;
+        const img = current.image as unknown;
+        if (
+          typeof HTMLCanvasElement !== 'undefined' &&
+          img instanceof HTMLCanvasElement
+        ) {
+          let safeTex = converted.get(current);
+          if (!safeTex) {
+            safeTex = createSafeCanvasTexture(img, current);
+            converted.set(current, safeTex);
+            current.dispose();
+          }
+          record[slot] = safeTex;
+          touched = true;
+        }
+      }
+      if (touched) {
+        mat.needsUpdate = true;
+      }
+    }
+  });
+}
+
 export function makeWoodTexture(
   baseHex = '#9c663b',
   grainHex = '#7c4d29',
   maxAniso = 4
-): THREE.CanvasTexture {
+): THREE.Texture {
   const canvas = getOrDrawCanvas(`wood:${baseHex}:${grainHex}`, 512, 512, (ctx) => {
     const rand = seededRand(42);
 
@@ -88,7 +197,7 @@ export function makeWoodTexture(
     }
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
@@ -96,7 +205,7 @@ export function makeWoodTexture(
   return tex;
 }
 
-export function makeWoodBumpTexture(maxAniso = 4): THREE.CanvasTexture {
+export function makeWoodBumpTexture(maxAniso = 4): THREE.Texture {
   const canvas = getOrDrawCanvas('woodBump', 512, 512, (ctx) => {
     const rand = seededRand(101);
 
@@ -125,14 +234,14 @@ export function makeWoodBumpTexture(maxAniso = 4): THREE.CanvasTexture {
     }
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.anisotropy = maxAniso;
   return tex;
 }
 
-export function makeBrushedMetalBumpTexture(maxAniso = 4): THREE.CanvasTexture {
+export function makeBrushedMetalBumpTexture(maxAniso = 4): THREE.Texture {
   const canvas = getOrDrawCanvas('brushedMetalBump', 256, 256, (ctx) => {
     const rand = seededRand(88);
     ctx.fillStyle = '#808080';
@@ -145,14 +254,14 @@ export function makeBrushedMetalBumpTexture(maxAniso = 4): THREE.CanvasTexture {
     }
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.anisotropy = maxAniso;
   return tex;
 }
 
-export function makeHammeredMetalBumpTexture(maxAniso = 4): THREE.CanvasTexture {
+export function makeHammeredMetalBumpTexture(maxAniso = 4): THREE.Texture {
   const canvas = getOrDrawCanvas('hammeredMetalBump', 256, 256, (ctx) => {
     const rand = seededRand(77);
     ctx.fillStyle = '#808080';
@@ -173,7 +282,7 @@ export function makeHammeredMetalBumpTexture(maxAniso = 4): THREE.CanvasTexture 
     }
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(2, 2);
@@ -181,7 +290,7 @@ export function makeHammeredMetalBumpTexture(maxAniso = 4): THREE.CanvasTexture 
   return tex;
 }
 
-export function makeContactShadowTexture(): THREE.CanvasTexture {
+export function makeContactShadowTexture(): THREE.Texture {
   const canvas = getOrDrawCanvas('contactShadow', 128, 128, (ctx) => {
     const grad = ctx.createRadialGradient(64, 64, 8, 64, 64, 62);
     grad.addColorStop(0, 'rgba(12, 8, 4, 0.58)');
@@ -190,10 +299,10 @@ export function makeContactShadowTexture(): THREE.CanvasTexture {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 128, 128);
   });
-  return new THREE.CanvasTexture(canvas);
+  return createSafeCanvasTexture(canvas);
 }
 
-export function makeSkyDomeTexture(): THREE.CanvasTexture {
+export function makeSkyDomeTexture(): THREE.Texture {
   const canvas = getOrDrawCanvas('skyDomeGolden', 1024, 512, (ctx) => {
     const rand = seededRand(12);
 
@@ -261,7 +370,7 @@ export function makeSkyDomeTexture(): THREE.CanvasTexture {
     ctx.fill();
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -269,7 +378,7 @@ export function makeSkyDomeTexture(): THREE.CanvasTexture {
 export function makeFoodTexture(
   kind: 'chiura' | 'choila' | 'bara' | 'chatamari' | 'aalu_tama' | 'dhau',
   maxAniso = 4
-): THREE.CanvasTexture {
+): THREE.Texture {
   const canvas = getOrDrawCanvas(`food:${kind}`, 512, 512, (ctx) => {
     const rand = seededRand(kind.length * 91 + 7);
 
@@ -441,7 +550,7 @@ export function makeFoodTexture(
     }
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAniso;
   return tex;
@@ -450,7 +559,7 @@ export function makeFoodTexture(
 export function makeFoodBumpTexture(
   kind: 'chiura' | 'choila' | 'bara' | 'chatamari' | 'dhau',
   maxAniso = 4
-): THREE.CanvasTexture {
+): THREE.Texture {
   const canvas = getOrDrawCanvas(`foodBump:${kind}`, 256, 256, (ctx) => {
     const rand = seededRand(kind.length * 131 + 19);
 
@@ -471,12 +580,12 @@ export function makeFoodBumpTexture(
     }
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.anisotropy = maxAniso;
   return tex;
 }
 
-export function makeTreeBarkTexture(maxAniso = 4): THREE.CanvasTexture {
+export function makeTreeBarkTexture(maxAniso = 4): THREE.Texture {
   const canvas = getOrDrawCanvas('treeBark', 256, 512, (ctx) => {
     const rand = seededRand(404);
 
@@ -513,7 +622,7 @@ export function makeTreeBarkTexture(maxAniso = 4): THREE.CanvasTexture {
     }
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
@@ -521,7 +630,7 @@ export function makeTreeBarkTexture(maxAniso = 4): THREE.CanvasTexture {
   return tex;
 }
 
-export function makeTreeBarkBumpTexture(maxAniso = 4): THREE.CanvasTexture {
+export function makeTreeBarkBumpTexture(maxAniso = 4): THREE.Texture {
   const canvas = getOrDrawCanvas('treeBarkBump', 256, 512, (ctx) => {
     const rand = seededRand(405);
 
@@ -540,7 +649,7 @@ export function makeTreeBarkBumpTexture(maxAniso = 4): THREE.CanvasTexture {
     }
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.anisotropy = maxAniso;
@@ -551,7 +660,7 @@ export function makeLeafCanopyTexture(
   baseHex = '#2f6b2f',
   highlightHex = '#65a30d',
   maxAniso = 4
-): THREE.CanvasTexture {
+): THREE.Texture {
   const canvas = getOrDrawCanvas(`leafCanopy:${baseHex}:${highlightHex}`, 256, 256, (ctx) => {
     const rand = seededRand(baseHex.charCodeAt(1) * 53 + 9);
 
@@ -574,7 +683,7 @@ export function makeLeafCanopyTexture(
     }
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
@@ -582,7 +691,7 @@ export function makeLeafCanopyTexture(
   return tex;
 }
 
-export function makeTerracottaTexture(baseHex = '#9a3412', maxAniso = 4): THREE.CanvasTexture {
+export function makeTerracottaTexture(baseHex = '#9a3412', maxAniso = 4): THREE.Texture {
   const canvas = getOrDrawCanvas(`terracotta:${baseHex}`, 256, 256, (ctx) => {
     const rand = seededRand(55);
 
@@ -593,13 +702,13 @@ export function makeTerracottaTexture(baseHex = '#9a3412', maxAniso = 4): THREE.
       ctx.fillRect(rand() * 256, rand() * 256, 2, 2);
     }
   });
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAniso;
   return tex;
 }
 
-export function makeFabricTexture(baseHex: string, maxAniso = 4): THREE.CanvasTexture {
+export function makeFabricTexture(baseHex: string, maxAniso = 4): THREE.Texture {
   const canvas = getOrDrawCanvas(`fabric:${baseHex}`, 128, 128, (ctx) => {
     const rand = seededRand(baseHex.length * 31);
 
@@ -621,7 +730,7 @@ export function makeFabricTexture(baseHex: string, maxAniso = 4): THREE.CanvasTe
     }
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
@@ -634,7 +743,7 @@ export function makeGarmentTexture(
   baseHex: string,
   style: 'formal' | 'kurta' | 'puffer' | 'wool' | 'denim' | 'leather',
   maxAniso = 4
-): THREE.CanvasTexture {
+): THREE.Texture {
   const canvas = getOrDrawCanvas(`garment:${baseHex}:${style}`, 256, 256, (ctx) => {
     const rand = seededRand(baseHex.charCodeAt(1) * 41 + style.length);
 
@@ -719,7 +828,7 @@ export function makeGarmentTexture(
   }
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
@@ -732,7 +841,7 @@ export function makeLicensePlateTexture(
   bgHex = '#b91c1c',
   fgHex = '#ffffff',
   maxAniso = 4
-): THREE.CanvasTexture {
+): THREE.Texture {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 128;
@@ -751,7 +860,7 @@ export function makeLicensePlateTexture(
   ctx.textBaseline = 'middle';
   ctx.fillText(digits.slice(-4), 128, 66);
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAniso;
   return tex;
@@ -782,6 +891,9 @@ export function makeSkinBumpTexture(): THREE.DataTexture {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(3, 3);
+  const compatTex = tex as unknown as { isVideoTexture: boolean; update: () => void };
+  compatTex.isVideoTexture = true;
+  compatTex.update = () => {};
   tex.needsUpdate = true;
   cachedSkinBumpTex = tex;
   return tex;
@@ -798,7 +910,7 @@ export function makeFaceTexture(
     mood?: PatienceMood;
   } = {},
   maxAniso = 4
-): THREE.CanvasTexture {
+): THREE.Texture {
   const mood: PatienceMood = opts.mood ?? 'happy';
   const faceKey = `face:${skinHex}:${opts.browHex ?? ''}:${opts.mustache ? 1 : 0}:${opts.tika ? 1 : 0}:${opts.stubble ? 1 : 0}:${opts.wrinkles ? 1 : 0}:${mood}`;
   const canvas = getOrDrawCanvas(faceKey, 1024, 512, (ctx) => {
@@ -1362,7 +1474,7 @@ export function makeFaceTexture(
   ctx.restore();
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAniso;
   return tex;
@@ -1372,7 +1484,7 @@ export function makeBrickWallTexture(
   brickHex = '#9a3412',
   mortarHex = '#c7b8a1',
   maxAniso = 4
-): THREE.CanvasTexture {
+): THREE.Texture {
   const canvas = getOrDrawCanvas(`brick:${brickHex}:${mortarHex}`, 256, 256, (ctx) => {
     const rand = seededRand(brickHex.charCodeAt(1) * 19);
 
@@ -1402,7 +1514,7 @@ export function makeBrickWallTexture(
     }
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
@@ -1410,7 +1522,7 @@ export function makeBrickWallTexture(
   return tex;
 }
 
-export function makeNewariWindowTexture(maxAniso = 4): THREE.CanvasTexture {
+export function makeNewariWindowTexture(maxAniso = 4): THREE.Texture {
   const canvas = getOrDrawCanvas('newariWindow', 256, 256, (ctx) => {
     ctx.fillStyle = '#3b1d0f';
     ctx.fillRect(0, 0, 256, 256);
@@ -1455,13 +1567,13 @@ export function makeNewariWindowTexture(maxAniso = 4): THREE.CanvasTexture {
     }
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAniso;
   return tex;
 }
 
-export function makeStonePavementTexture(maxAniso = 4): THREE.CanvasTexture {
+export function makeStonePavementTexture(maxAniso = 4): THREE.Texture {
   const canvas = getOrDrawCanvas('stonePavement', 512, 256, (ctx) => {
     const rand = seededRand(212);
 
@@ -1485,7 +1597,7 @@ export function makeStonePavementTexture(maxAniso = 4): THREE.CanvasTexture {
     }
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
@@ -1497,7 +1609,7 @@ export function makeStonePavementTexture(maxAniso = 4): THREE.CanvasTexture {
 export function makeCalendarTexture(
   maxAniso = 4,
   now: Date = new Date()
-): THREE.CanvasTexture {
+): THREE.Texture {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 320;
@@ -1554,7 +1666,7 @@ export function makeCalendarTexture(
     }
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAniso;
   return tex;
@@ -1565,7 +1677,7 @@ export function makeMenuBoardTexture(
   priceMultiplier: number,
   drinkBonusRs: number,
   maxAniso = 4
-): THREE.CanvasTexture {
+): THREE.Texture {
   const canvas = document.createElement('canvas');
   canvas.width = 768;
   canvas.height = 768;
@@ -1670,7 +1782,7 @@ export function makeMenuBoardTexture(
     ctx.fillText(twoCols ? `${price}` : `Rs.${price}`, xPrice, y + 3);
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAniso;
   return tex;
@@ -1681,7 +1793,7 @@ export function makeSignTexture(
   bgHex: string,
   fgHex: string,
   maxAniso = 4
-): THREE.CanvasTexture {
+): THREE.Texture {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 128;
@@ -1718,7 +1830,7 @@ export function makeSignTexture(
     });
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAniso;
   return tex;
@@ -1729,7 +1841,7 @@ export function makeJarLabelTexture(
   bgHex: string,
   fgHex = '#1c1512',
   maxAniso = 4
-): THREE.CanvasTexture {
+): THREE.Texture {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 128;
@@ -1751,13 +1863,13 @@ export function makeJarLabelTexture(
   ctx.font = 'bold 34px "Noto Sans Devanagari", "Plus Jakarta Sans", sans-serif';
   ctx.fillText(title, 128, 66, 212);
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAniso;
   return tex;
 }
 
-export function makeQRTexture(maxAniso = 4): THREE.CanvasTexture {
+export function makeQRTexture(maxAniso = 4): THREE.Texture {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 320;
@@ -1802,7 +1914,7 @@ export function makeQRTexture(maxAniso = 4): THREE.CanvasTexture {
   ctx.lineTo(137, 275);
   ctx.stroke();
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAniso;
   return tex;
@@ -1811,7 +1923,7 @@ export function makeQRTexture(maxAniso = 4): THREE.CanvasTexture {
 export function makeBanknoteTexture(
   value: RupeeDenomination,
   maxAniso = 4
-): THREE.CanvasTexture {
+): THREE.Texture {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 128;
@@ -1848,13 +1960,13 @@ export function makeBanknoteTexture(
   ctx.textBaseline = 'middle';
   ctx.fillText(String(value), 148, 66);
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAniso;
   return tex;
 }
 
-export function makeRoadTexture(maxAniso = 4): THREE.CanvasTexture {
+export function makeRoadTexture(maxAniso = 4): THREE.Texture {
   const canvas = getOrDrawCanvas('roadAsphalt', 512, 256, (ctx) => {
     const rand = seededRand(33);
 
@@ -1881,7 +1993,7 @@ export function makeRoadTexture(maxAniso = 4): THREE.CanvasTexture {
     }
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
@@ -1894,7 +2006,7 @@ export function makeDhakaTexture(
   maxAniso = 4,
   repeatX = 2,
   repeatY = 1
-): THREE.CanvasTexture {
+): THREE.Texture {
   const canvas = getOrDrawCanvas('dhakaPattern', 512, 256, (ctx) => {
     // Rich crimson-maroon woven cotton base
     ctx.fillStyle = '#8b141a';
@@ -2014,7 +2126,7 @@ export function makeDhakaTexture(
     }
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
@@ -2023,7 +2135,7 @@ export function makeDhakaTexture(
   return tex;
 }
 
-export function makeGasCylinderLabelTexture(maxAniso = 4): THREE.CanvasTexture {
+export function makeGasCylinderLabelTexture(maxAniso = 4): THREE.Texture {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 128;
@@ -2054,7 +2166,7 @@ export function makeGasCylinderLabelTexture(maxAniso = 4): THREE.CanvasTexture {
     ctx.fill();
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.anisotropy = maxAniso;
@@ -2064,7 +2176,7 @@ export function makeGasCylinderLabelTexture(maxAniso = 4): THREE.CanvasTexture {
 export function makeDesignedPlateTexture(
   variant: 'brass_thal' | 'ceramic_mandala' | 'tapari_leaf',
   maxAniso = 4
-): THREE.CanvasTexture {
+): THREE.Texture {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 512;
@@ -2356,7 +2468,7 @@ export function makeDesignedPlateTexture(
     }
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAniso;
   return tex;
@@ -2364,7 +2476,7 @@ export function makeDesignedPlateTexture(
 
 export type PatienceMood = 'happy' | 'calm' | 'worried' | 'angry';
 
-export function makeRiverWaterTexture(maxAniso = 4): THREE.CanvasTexture {
+export function makeRiverWaterTexture(maxAniso = 4): THREE.Texture {
   const canvas = getOrDrawCanvas('riverWater', 512, 512, (ctx) => {
     const rand = seededRand(812);
 
@@ -2412,7 +2524,7 @@ export function makeRiverWaterTexture(maxAniso = 4): THREE.CanvasTexture {
     }
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
@@ -2420,7 +2532,7 @@ export function makeRiverWaterTexture(maxAniso = 4): THREE.CanvasTexture {
   return tex;
 }
 
-export function makeRiverBumpTexture(maxAniso = 4): THREE.CanvasTexture {
+export function makeRiverBumpTexture(maxAniso = 4): THREE.Texture {
   const canvas = getOrDrawCanvas('riverBump', 512, 512, (ctx) => {
     const rand = seededRand(919);
 
@@ -2444,14 +2556,14 @@ export function makeRiverBumpTexture(maxAniso = 4): THREE.CanvasTexture {
     }
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.anisotropy = maxAniso;
   return tex;
 }
 
-export function makeHillTerrainTexture(maxAniso = 4): THREE.CanvasTexture {
+export function makeHillTerrainTexture(maxAniso = 4): THREE.Texture {
   const canvas = getOrDrawCanvas('hillTerrain', 512, 512, (ctx) => {
     const rand = seededRand(531);
 
@@ -2486,7 +2598,7 @@ export function makeHillTerrainTexture(maxAniso = 4): THREE.CanvasTexture {
     }
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
@@ -2494,7 +2606,7 @@ export function makeHillTerrainTexture(maxAniso = 4): THREE.CanvasTexture {
   return tex;
 }
 
-export function makeHimalayanRockTexture(maxAniso = 4): THREE.CanvasTexture {
+export function makeHimalayanRockTexture(maxAniso = 4): THREE.Texture {
   const canvas = getOrDrawCanvas('himalayanRock', 512, 512, (ctx) => {
     const rand = seededRand(743);
 
@@ -2521,7 +2633,7 @@ export function makeHimalayanRockTexture(maxAniso = 4): THREE.CanvasTexture {
     }
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
@@ -2529,7 +2641,7 @@ export function makeHimalayanRockTexture(maxAniso = 4): THREE.CanvasTexture {
   return tex;
 }
 
-export function makeStupaEyesTexture(maxAniso = 4): THREE.CanvasTexture {
+export function makeStupaEyesTexture(maxAniso = 4): THREE.Texture {
   const canvas = getOrDrawCanvas('stupaEyes', 256, 128, (ctx) => {
 
   // Gilded Harmika gold background with crimson/azure border
@@ -2590,7 +2702,7 @@ export function makeStupaEyesTexture(maxAniso = 4): THREE.CanvasTexture {
     ctx.stroke();
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAniso;
   return tex;
@@ -2599,7 +2711,7 @@ export function makeStupaEyesTexture(maxAniso = 4): THREE.CanvasTexture {
 export function makeBotanicalLeafSprigTexture(
   variant: 'peepal' | 'blossom' = 'peepal',
   maxAniso = 4
-): THREE.CanvasTexture {
+): THREE.Texture {
   const canvas = getOrDrawCanvas(`botanicalSprig:${variant}`, 512, 512, (ctx) => {
     const rand = seededRand(variant === 'peepal' ? 1181 : 1297);
 
@@ -2731,13 +2843,13 @@ export function makeBotanicalLeafSprigTexture(
     }
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAniso;
   return tex;
 }
 
-export function makeHimalayanBumpTexture(maxAniso = 4): THREE.CanvasTexture {
+export function makeHimalayanBumpTexture(maxAniso = 4): THREE.Texture {
   const canvas = getOrDrawCanvas('himalayanBump', 512, 512, (ctx) => {
     const rand = seededRand(8821);
 
@@ -2773,14 +2885,14 @@ export function makeHimalayanBumpTexture(maxAniso = 4): THREE.CanvasTexture {
     }
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.anisotropy = maxAniso;
   return tex;
 }
 
-export function makeJhingatiRoofTexture(maxAniso = 4): THREE.CanvasTexture {
+export function makeJhingatiRoofTexture(maxAniso = 4): THREE.Texture {
   const canvas = getOrDrawCanvas('jhingatiRoof', 512, 512, (ctx) => {
     const rand = seededRand(3309);
 
@@ -2818,7 +2930,7 @@ export function makeJhingatiRoofTexture(maxAniso = 4): THREE.CanvasTexture {
     }
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
@@ -2826,7 +2938,7 @@ export function makeJhingatiRoofTexture(maxAniso = 4): THREE.CanvasTexture {
   return tex;
 }
 
-export function makeMandirWallTexture(maxAniso = 4): THREE.CanvasTexture {
+export function makeMandirWallTexture(maxAniso = 4): THREE.Texture {
   const canvas = getOrDrawCanvas('mandirWall', 512, 512, (ctx) => {
     const rand = seededRand(6113);
 
@@ -2888,7 +3000,7 @@ export function makeMandirWallTexture(maxAniso = 4): THREE.CanvasTexture {
     }
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
@@ -2896,7 +3008,7 @@ export function makeMandirWallTexture(maxAniso = 4): THREE.CanvasTexture {
   return tex;
 }
 
-export function makeCarvedStoneTexture(maxAniso = 4): THREE.CanvasTexture {
+export function makeCarvedStoneTexture(maxAniso = 4): THREE.Texture {
   const canvas = getOrDrawCanvas('carvedStone', 512, 512, (ctx) => {
     const rand = seededRand(4471);
 
@@ -2938,7 +3050,7 @@ export function makeCarvedStoneTexture(maxAniso = 4): THREE.CanvasTexture {
     }
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
@@ -2946,7 +3058,7 @@ export function makeCarvedStoneTexture(maxAniso = 4): THREE.CanvasTexture {
   return tex;
 }
 
-export function makeRainCurtainTexture(maxAniso = 4): THREE.CanvasTexture {
+export function makeRainCurtainTexture(maxAniso = 4): THREE.Texture {
   const canvas = getOrDrawCanvas('rainCurtain', 256, 256, (ctx) => {
     const rand = seededRand(9042);
 
@@ -2970,7 +3082,7 @@ export function makeRainCurtainTexture(maxAniso = 4): THREE.CanvasTexture {
     }
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
@@ -2979,7 +3091,7 @@ export function makeRainCurtainTexture(maxAniso = 4): THREE.CanvasTexture {
   return tex;
 }
 
-export function makeGlowingNewariWindowTexture(maxAniso = 4): THREE.CanvasTexture {
+export function makeGlowingNewariWindowTexture(maxAniso = 4): THREE.Texture {
   const canvas = getOrDrawCanvas('glowingNewariWindow', 256, 256, (ctx) => {
     // Rich carved dark Sal wood outer frame
     ctx.fillStyle = '#33170b';
@@ -3038,13 +3150,13 @@ export function makeGlowingNewariWindowTexture(maxAniso = 4): THREE.CanvasTextur
     });
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAniso;
   return tex;
 }
 
-export function makeHeritageKhajaSignTexture(maxAniso = 4): THREE.CanvasTexture {
+export function makeHeritageKhajaSignTexture(maxAniso = 4): THREE.Texture {
   const canvas = getOrDrawCanvas('heritageKhajaSign', 1024, 256, (ctx) => {
 
   // Deep royal crimson lacquer backdrop with subtle dark wood vignette
@@ -3116,7 +3228,7 @@ export function makeHeritageKhajaSignTexture(maxAniso = 4): THREE.CanvasTexture 
     ctx.shadowColor = 'transparent';
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAniso;
   return tex;
@@ -3128,7 +3240,7 @@ export function makeSideShopSignTexture(
   bgHex: string,
   accentHex = '#fbbf24',
   maxAniso = 4
-): THREE.CanvasTexture {
+): THREE.Texture {
   const canvas = getOrDrawCanvas(
     `sideShopSign:${title}:${subtitle}:${bgHex}:${accentHex}`,
     768,
@@ -3179,7 +3291,7 @@ export function makeSideShopSignTexture(
     ctx.shadowColor = 'transparent';
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAniso;
   return tex;
@@ -3188,7 +3300,7 @@ export function makeSideShopSignTexture(
 export function makeNepaliBanknoteTexture(
   denomination: 1000 | 500 = 1000,
   maxAniso = 4
-): THREE.CanvasTexture {
+): THREE.Texture {
   const isThousand = denomination === 1000;
   const canvas = getOrDrawCanvas(`nepaliNote:${denomination}`, 512, 256, (ctx) => {
     const baseBg = isThousand ? '#f3e8ff' : '#fef3c7';
@@ -3267,7 +3379,7 @@ export function makeNepaliBanknoteTexture(
     ctx.fillRect(216, 12, 80, 232);
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAniso;
   return tex;
@@ -3277,7 +3389,7 @@ export function makeBanknoteStrapSideTexture(
   paperHex = '#f5f0e6',
   strapHex = '#b91c1c',
   maxAniso = 4
-): THREE.CanvasTexture {
+): THREE.Texture {
   const canvas = getOrDrawCanvas(`noteStackSide:${paperHex}:${strapHex}`, 256, 128, (ctx) => {
     ctx.fillStyle = paperHex;
     ctx.fillRect(0, 0, 256, 128);
@@ -3302,13 +3414,13 @@ export function makeBanknoteStrapSideTexture(
     ctx.fillText('रु 100K', 128, 64);
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAniso;
   return tex;
 }
 
-export function makeMoneySackTexture(maxAniso = 4): THREE.CanvasTexture {
+export function makeMoneySackTexture(maxAniso = 4): THREE.Texture {
   const canvas = getOrDrawCanvas('moneySackWeave', 256, 256, (ctx) => {
     const rand = seededRand(9281);
     ctx.fillStyle = '#b79563';
@@ -3345,7 +3457,7 @@ export function makeMoneySackTexture(maxAniso = 4): THREE.CanvasTexture {
     }
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
@@ -3353,7 +3465,7 @@ export function makeMoneySackTexture(maxAniso = 4): THREE.CanvasTexture {
   return tex;
 }
 
-export function makeVaultSteelTexture(maxAniso = 4): THREE.CanvasTexture {
+export function makeVaultSteelTexture(maxAniso = 4): THREE.Texture {
   const canvas = getOrDrawCanvas('vaultSteel', 512, 512, (ctx) => {
     const grad = ctx.createLinearGradient(0, 0, 512, 512);
     grad.addColorStop(0, '#475569');
@@ -3398,7 +3510,7 @@ export function makeVaultSteelTexture(maxAniso = 4): THREE.CanvasTexture {
     }
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
@@ -3406,7 +3518,7 @@ export function makeVaultSteelTexture(maxAniso = 4): THREE.CanvasTexture {
   return tex;
 }
 
-export function makeBankMarbleFloorTexture(maxAniso = 4): THREE.CanvasTexture {
+export function makeBankMarbleFloorTexture(maxAniso = 4): THREE.Texture {
   const canvas = getOrDrawCanvas('bankMarbleFloor', 512, 512, (ctx) => {
     const rand = seededRand(5523);
     const tile = 128;
@@ -3440,7 +3552,7 @@ export function makeBankMarbleFloorTexture(maxAniso = 4): THREE.CanvasTexture {
     }
   });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;

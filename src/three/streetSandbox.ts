@@ -53,6 +53,7 @@ import {
   type ManagedBankInstance,
 } from './bankBuilding';
 import {
+  createSafeCanvasTexture,
   makeBrickWallTexture,
   makeDhakaTexture,
   makeNewariWindowTexture,
@@ -494,8 +495,8 @@ function getVehicleMass(kind: VehicleKind): number {
   }
 }
 
-let cachedBloodPuddleTex: THREE.CanvasTexture | null = null;
-function getBloodPuddleTexture(): THREE.CanvasTexture {
+let cachedBloodPuddleTex: THREE.Texture | null = null;
+function getBloodPuddleTexture(): THREE.Texture {
   if (cachedBloodPuddleTex) return cachedBloodPuddleTex;
   const canvas = document.createElement('canvas');
   canvas.width = 128;
@@ -554,7 +555,7 @@ function getBloodPuddleTexture(): THREE.CanvasTexture {
     ctx.fill();
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   cachedBloodPuddleTex = tex;
   return tex;

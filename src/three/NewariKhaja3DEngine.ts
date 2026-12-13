@@ -20,6 +20,7 @@ import {
   makeSignTexture,
   makeSkyDomeTexture,
   makeStonePavementTexture,
+  sanitizeSceneCanvasTextures,
 } from './textures';
 import {
   buildDistantNepalLandscape,
@@ -140,6 +141,7 @@ export class NewariKhaja3DEngine {
   private sunLight!: THREE.DirectionalLight;
   private rimLight!: THREE.DirectionalLight;
   private homeFillLight!: THREE.PointLight;
+  private skyDome!: THREE.Mesh;
   private skyDomeMat!: THREE.MeshBasicMaterial;
   private roadMat!: THREE.MeshStandardMaterial;
   private pavementMat!: THREE.MeshStandardMaterial;
@@ -153,7 +155,7 @@ export class NewariKhaja3DEngine {
   private splashData = new Float32Array(RAIN_SPLASH_COUNT * 4);
   private farRainGroup: THREE.Group | null = null;
   private farRainMat: THREE.MeshBasicMaterial | null = null;
-  private farRainTex: THREE.CanvasTexture | null = null;
+  private farRainTex: THREE.Texture | null = null;
   private rainIntensity = 0;
   private cloudIntensity = 0;
 
@@ -241,7 +243,14 @@ export class NewariKhaja3DEngine {
     this.scene.background = new THREE.Color(0xedd0ab);
     this.scene.fog = new THREE.Fog(0xedd0ab, 160, 780);
 
-    // Panoramic Kathmandu Sky & Himalayan Horizon Dome (covers all 5 cities & peaks)
+    const initialFar =
+      this.drawDistanceLevel === 'near'
+        ? 340
+        : this.drawDistanceLevel === 'medium'
+          ? 640
+          : 1020;
+
+    // Panoramic Kathmandu Sky & Himalayan Horizon Dome (scaled inside camera.far)
     const skyTex = makeSkyDomeTexture();
     this.skyDomeMat = new THREE.MeshBasicMaterial({
       map: skyTex,
@@ -249,12 +258,13 @@ export class NewariKhaja3DEngine {
       side: THREE.BackSide,
       fog: false,
     });
-    const skyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(980, 32, 18),
+    this.skyDome = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 32, 18),
       this.skyDomeMat
     );
-    skyDome.rotation.y = Math.PI / 2;
-    this.scene.add(skyDome);
+    this.skyDome.scale.setScalar(initialFar * 0.86);
+    this.skyDome.rotation.y = Math.PI / 2;
+    this.scene.add(this.skyDome);
 
     const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmremGenerator.fromScene(
@@ -262,13 +272,6 @@ export class NewariKhaja3DEngine {
       0.04
     ).texture;
     pmremGenerator.dispose();
-
-    const initialFar =
-      this.drawDistanceLevel === 'near'
-        ? 340
-        : this.drawDistanceLevel === 'medium'
-          ? 640
-          : 1020;
 
     this.camera = new THREE.PerspectiveCamera(
       56,
@@ -326,6 +329,7 @@ export class NewariKhaja3DEngine {
     await this.yieldFrame();
     if (this.disposed) return;
 
+    sanitizeSceneCanvasTextures(this.scene);
     await this.warmUpGraphics();
     if (this.disposed) return;
 
@@ -360,25 +364,30 @@ export class NewariKhaja3DEngine {
       const savedPos = this.camera.position.clone();
       const savedQuat = this.camera.quaternion.clone();
 
+      this.skyDome.position.set(this.camera.position.x, 0, this.camera.position.z);
       this.renderer.render(this.scene, this.camera);
 
       this.camera.position.set(0, 7.2, -16);
       this.camera.lookAt(0, 2.2, -72);
       this.camera.updateMatrixWorld();
+      this.skyDome.position.set(this.camera.position.x, 0, this.camera.position.z);
       this.renderer.render(this.scene, this.camera);
 
       this.camera.position.set(4, 6.8, 30);
       this.camera.lookAt(0, 1.5, 82);
       this.camera.updateMatrixWorld();
+      this.skyDome.position.set(this.camera.position.x, 0, this.camera.position.z);
       this.renderer.render(this.scene, this.camera);
 
       this.camera.position.set(118, 9.5, 18);
       this.camera.lookAt(143, 1.5, 18);
       this.camera.updateMatrixWorld();
+      this.skyDome.position.set(this.camera.position.x, 0, this.camera.position.z);
       this.renderer.render(this.scene, this.camera);
 
       this.camera.position.copy(savedPos);
       this.camera.quaternion.copy(savedQuat);
+      this.skyDome.position.set(this.camera.position.x, 0, this.camera.position.z);
       await this.yieldFrame();
     }
 
@@ -502,6 +511,9 @@ export class NewariKhaja3DEngine {
         : this.drawDistanceLevel === 'medium'
           ? 640
           : 1020;
+    if (this.skyDome) {
+      this.skyDome.scale.setScalar(farDist * 0.86);
+    }
     if (Math.abs(this.camera.far - farDist) > 1) {
       this.camera.far = farDist;
       this.camera.updateProjectionMatrix();
@@ -1352,6 +1364,7 @@ export class NewariKhaja3DEngine {
       }
 
       this.updateShadowFocus();
+      this.skyDome.position.set(this.camera.position.x, 0, this.camera.position.z);
       this.renderer.render(this.scene, this.camera);
       this.onFrameUpdate(dt);
 

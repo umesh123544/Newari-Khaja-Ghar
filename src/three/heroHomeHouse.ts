@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  createSafeCanvasTexture,
   makeBrickWallTexture,
   makeCarvedStoneTexture,
   makeDhakaTexture,
@@ -153,7 +154,7 @@ function makeTileFloorTexture(
   groutColor: string,
   tiles = 8,
   maxAniso = 4
-): THREE.CanvasTexture {
+): THREE.Texture {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 512;
@@ -167,7 +168,7 @@ function makeTileFloorTexture(
       ctx.fillRect(x * step + 2, y * step + 2, step - 4, step - 4);
     }
   }
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.anisotropy = maxAniso;
@@ -179,7 +180,7 @@ function makeWoodPlankFloorTexture(
   baseHex: string,
   darkHex: string,
   maxAniso = 4
-): THREE.CanvasTexture {
+): THREE.Texture {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 512;
@@ -207,7 +208,7 @@ function makeWoodPlankFloorTexture(
     const jointX = ((row * 173 + 90) % 440) + 32;
     ctx.fillRect(jointX, y, 2, plankH);
   }
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createSafeCanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.anisotropy = maxAniso;

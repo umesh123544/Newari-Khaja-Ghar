@@ -14,6 +14,7 @@ import {
   makeSignTexture,
   makeSkyDomeTexture,
   makeStonePavementTexture,
+  sanitizeSceneCanvasTextures,
 } from './textures';
 import {
   buildDistantNepalLandscape,
@@ -66,6 +67,7 @@ export class TitleDiorama3D {
   private sideShops: SideHeritageShopsHandle | null = null;
 
   private cleanupListeners = () => {};
+  private skyDome!: THREE.Mesh;
   private sunLight: THREE.DirectionalLight | null = null;
   private targetFps: FpsLimit = 60;
   private resolutionScale = 1.0;
@@ -110,8 +112,8 @@ export class TitleDiorama3D {
     // Golden-hour Kathmandu skyline dome
     const skyTex = makeSkyDomeTexture();
     this.disposableTextures.push(skyTex);
-    const skyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(240, 32, 18),
+    this.skyDome = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 32, 18),
       new THREE.MeshBasicMaterial({
         map: skyTex,
         color: 0xd9a074,
@@ -119,8 +121,9 @@ export class TitleDiorama3D {
         fog: false,
       })
     );
-    skyDome.rotation.y = Math.PI / 2;
-    this.scene.add(skyDome);
+    this.skyDome.scale.setScalar(240);
+    this.skyDome.rotation.y = Math.PI / 2;
+    this.scene.add(this.skyDome);
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -140,6 +143,7 @@ export class TitleDiorama3D {
     this.scene.add(this.distantLandscape.group);
     this.buildStreetLife();
     this.buildEmbers();
+    sanitizeSceneCanvasTextures(this.scene);
 
     if (!this.isSoftwareGl) {
       const asyncCompiler = (
@@ -185,6 +189,9 @@ export class TitleDiorama3D {
 
     const farDist =
       resolved.drawDistance === 'near' ? 165 : resolved.drawDistance === 'medium' ? 240 : 320;
+    if (this.skyDome) {
+      this.skyDome.scale.setScalar(farDist * 0.84);
+    }
     if (Math.abs(this.camera.far - farDist) > 1) {
       this.camera.far = farDist;
       this.camera.updateProjectionMatrix();
@@ -523,6 +530,7 @@ export class TitleDiorama3D {
       this.heroHouse?.update(this.elapsed, dt, 0.2, false);
       this.sideShops?.update(this.elapsed, dt, 0.2);
       this.distantLandscape?.update(this.elapsed, dt, 0);
+      this.skyDome.position.set(this.camera.position.x, 0, this.camera.position.z);
       this.renderer.render(this.scene, this.camera);
 
       if (this.isSoftwareGl) {
