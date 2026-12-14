@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Maximize2, Minimize2, Play, Settings } from 'lucide-react';
+import { MapPin, Maximize2, Minimize2, Play, Settings } from 'lucide-react';
 import kathmanduHomeBg from '../assets/images/kathmandu_city_home_1796978126017.jpg';
 import { isFullscreenSupported, isInFullscreen, toggleFullscreen } from '../utils/fullscreen';
 import { DEFAULT_GAME_SETTINGS, type GameSettings } from '../game/settings';
 import { nepaliAudio } from '../audio/nepaliAudio';
 import { SettingsModal } from './SettingsModal';
+import type { StudioTabId } from './FeatureStudioModal';
 
 interface TitleScreenProps {
   hasSavedGame: boolean;
@@ -13,6 +14,7 @@ interface TitleScreenProps {
   onResetProgress: () => void;
   onStartNew: () => void;
   onContinue: () => void;
+  onOpenStudio?: (tab?: StudioTabId) => void;
 }
 
 export function TitleScreen({
@@ -22,6 +24,7 @@ export function TitleScreen({
   onResetProgress,
   onStartNew,
   onContinue,
+  onOpenStudio,
 }: TitleScreenProps) {
   const [isFullscreen, setIsFullscreen] = useState<boolean>(() => isInFullscreen());
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -43,6 +46,16 @@ export function TitleScreen({
 
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.closest('[role="dialog"]'))
+      ) {
+        return;
+      }
       if (settingsOpen) {
         if (e.key === 'Escape') {
           setSettingsOpen(false);
@@ -190,6 +203,21 @@ export function TitleScreen({
               <span className="relative z-10">सेटिङ · Settings</span>
             </button>
           </div>
+
+          {onOpenStudio && (
+            <button
+              type="button"
+              onClick={() => {
+                nepaliAudio.unlock();
+                nepaliAudio.playUiClick('setting');
+                onOpenStudio('maps');
+              }}
+              className="flex items-center gap-2 min-h-[46px] px-4 sm:px-5 py-2.5 sm:py-3.5 [@media(max-height:480px)]:py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 text-cyan-200 font-display text-sm sm:text-lg font-bold tracking-wide border border-cyan-400/60 shadow-[0_12px_28px_rgba(0,0,0,0.75)] transition-transform duration-150 hover:scale-[1.04] active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <MapPin className="w-4 h-4 sm:w-5 sm:h-5 text-cyan-300" />
+              <span>Maps & AI</span>
+            </button>
+          )}
         </div>
 
         <div className="flex-[0.45] min-h-[1rem] sm:min-h-[2rem]" aria-hidden="true" />

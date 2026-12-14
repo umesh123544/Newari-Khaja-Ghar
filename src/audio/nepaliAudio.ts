@@ -51,8 +51,8 @@ function normalizeAudioBuffer(buffer: AudioBuffer, targetPeak = 0.88): void {
 }
 
 /**
- * Loud, crystal-clear natural acoustic procedural Web Audio SFX & environment engine.
- * Strictly zero background music / Newari folk song and zero AI voice TTS.
+ * Loud, crystal-clear natural acoustic procedural Web Audio SFX, environment engine,
+ * and Gemini AI Nepali voice engine for street locals, drivers & Nepal Police.
  */
 class GameSoundEngine {
   private ctx: AudioContext | null = null;
@@ -61,13 +61,29 @@ class GameSoundEngine {
   private clarityEq: BiquadFilterNode | null = null;
   private compressor: DynamicsCompressorNode | null = null;
   private masterGain: GainNode | null = null;
+  private speechCompressor: DynamicsCompressorNode | null = null;
+  private speechGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private gritBuffer: AudioBuffer | null = null;
   private warmDriveCurve: Float32Array<ArrayBuffer> | null = null;
 
   private sfxMuted = false;
+  private voiceMuted = false;
   private audioUnlocked = false;
   private footSide = 0;
+
+  private subtitleListeners = new Set<SubtitleListener>();
+  private voiceErrorListeners = new Set<VoiceErrorListener>();
+  private subtitleSeq = 0;
+  private ttsBufferCache = new Map<string, AudioBuffer>();
+  private ttsBase64Cache = new Map<string, string>();
+  private activeVoiceSource: AudioBufferSourceNode | null = null;
+  private activeVoiceEl: HTMLAudioElement | null = null;
+  private voicePlaybackGen = 0;
+  private isSpeaking = false;
+  private lastSpokeAt = 0;
+  private lastSpokeKey = '';
+  private lastSpokeKeyAt = 0;
 
   // Continuous engine cylinder + exhaust airflow + tire rumble nodes
   private engOscA: OscillatorNode | null = null;
@@ -138,7 +154,7 @@ class GameSoundEngine {
   private ensureContext(allowCreate: boolean): AudioContext | null {
     if (typeof window === 'undefined') return null;
     if (!this.ctx) {
-      if (!allowCreate || this.sfxMuted) return null;
+      if (!allowCreate || (this.sfxMuted && this.voiceMuted)) return null;
       const Ctor = this.getAudioContextCtor();
       if (!Ctor) return null;
       try {
@@ -169,6 +185,19 @@ class GameSoundEngine {
 
         this.masterGain = this.ctx.createGain();
         this.masterGain.gain.value = this.sfxMuted ? 0 : 0.96;
+
+        // Independent crisp speech bus so AI character voices remain clear & separately mutable
+        this.speechCompressor = this.ctx.createDynamicsCompressor();
+        this.speechCompressor.threshold.value = -14;
+        this.speechCompressor.knee.value = 12;
+        this.speechCompressor.ratio.value = 3.2;
+        this.speechCompressor.attack.value = 0.003;
+        this.speechCompressor.release.value = 0.16;
+
+        this.speechGain = this.ctx.createGain();
+        this.speechGain.gain.value = this.voiceMuted ? 0 : 1.0;
+        this.speechGain.connect(this.speechCompressor);
+        this.speechCompressor.connect(this.ctx.destination);
 
         this.mixBus.connect(this.subTrim);
         this.subTrim.connect(this.clarityEq);
@@ -484,11 +513,21 @@ class GameSoundEngine {
     }
   }
 
-  public setMuted(sfx: boolean, _voice: boolean, _music?: boolean): void {
+  public setMuted(sfx: boolean, voice: boolean, _music?: boolean): void {
     this.sfxMuted = Boolean(sfx);
-    if (!this.ctx || !this.masterGain) return;
+    this.voiceMuted = Boolean(voice);
+    if (this.voiceMuted) {
+      this.voicePlaybackGen += 1;
+      this.stopActiveSpeech();
+    }
+    if (!this.ctx) return;
     const now = this.ctx.currentTime;
-    this.masterGain.gain.setTargetAtTime(this.sfxMuted ? 0 : 0.96, now, 0.04);
+    if (this.masterGain) {
+      this.masterGain.gain.setTargetAtTime(this.sfxMuted ? 0 : 0.96, now, 0.04);
+    }
+    if (this.speechGain) {
+      this.speechGain.gain.setTargetAtTime(this.voiceMuted ? 0 : 1.0, now, 0.03);
+    }
     if (this.sfxMuted) {
       this.engGain?.gain.setTargetAtTime(0, now, 0.03);
       this.engAirGain?.gain.setTargetAtTime(0, now, 0.03);
@@ -501,23 +540,329 @@ class GameSoundEngine {
     }
   }
 
-  public subscribeSubtitles(_fn: SubtitleListener): () => void {
-    return () => {};
+  public subscribeSubtitles(fn: SubtitleListener): () => void {
+    this.subtitleListeners.add(fn);
+    return () => {
+      this.subtitleListeners.delete(fn);
+    };
   }
 
-  public subscribeVoiceError(_fn: VoiceErrorListener): () => void {
-    return () => {};
+  public subscribeVoiceError(fn: VoiceErrorListener): () => void {
+    this.voiceErrorListeners.add(fn);
+    return () => {
+      this.voiceErrorListeners.delete(fn);
+    };
   }
 
-  // Background Newari song & AI voice permanently disabled per user request
+  private emitSubtitle(event: NepaliSubtitleEvent): void {
+    this.subtitleListeners.forEach((fn) => {
+      try {
+        fn(event);
+      } catch {
+        // ignore listener errors
+      }
+    });
+  }
+
+  private emitVoiceError(error: string | null): void {
+    this.voiceErrorListeners.forEach((fn) => {
+      try {
+        fn(error);
+      } catch {
+        // ignore listener errors
+      }
+    });
+  }
+
+  private stopActiveSpeech(): void {
+    this.isSpeaking = false;
+    if (this.activeVoiceSource) {
+      try {
+        this.activeVoiceSource.onended = null;
+        this.activeVoiceSource.stop();
+        this.activeVoiceSource.disconnect();
+      } catch {
+        // ignore
+      }
+      this.activeVoiceSource = null;
+    }
+    if (this.activeVoiceEl) {
+      try {
+        this.activeVoiceEl.pause();
+        this.activeVoiceEl.src = '';
+      } catch {
+        // ignore
+      }
+      this.activeVoiceEl = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private pickVoiceProfile(
+    speaker: string,
+    explicitVoice?: string,
+    explicitStyle?: string
+  ): { voiceName: string; style: string } {
+    const s = speaker.toLowerCase();
+    let voiceName = explicitVoice || 'Puck';
+    let style =
+      explicitStyle ||
+      'Expressive, natural native Kathmandu Nepali speaker with clear conversational delivery.';
+
+    if (!explicitVoice) {
+      if (s.includes('police') || s.includes('guard')) {
+        voiceName = 'Fenrir';
+        style =
+          explicitStyle ||
+          'Firm, authoritative Nepali police officer shouting commands clearly in Kathmandu.';
+      } else if (s.includes('didi') || s.includes('aama') || s.includes('sister')) {
+        voiceName = s.includes('college') ? 'Zephyr' : 'Kore';
+        style =
+          explicitStyle ||
+          'Natural, expressive native Nepali woman from Kathmandu speaking warmly and clearly.';
+      } else if (s.includes('baje') || s.includes('sahuji')) {
+        voiceName = 'Charon';
+        style =
+          explicitStyle ||
+          'Grounded, experienced older Nepali man speaking expressive Kathmandu Nepali.';
+      } else if (s.includes('driver')) {
+        voiceName = 'Puck';
+        style =
+          explicitStyle ||
+          'Animated Kathmandu street driver reacting loudly and naturally in Nepali.';
+      } else {
+        voiceName = 'Puck';
+      }
+    }
+    return { voiceName, style };
+  }
+
+  private playDecodedSpeechBuffer(buffer: AudioBuffer, gen: number): boolean {
+    const ctx = this.ctx;
+    if (!ctx || !this.speechGain || this.voiceMuted || gen !== this.voicePlaybackGen) {
+      return false;
+    }
+    try {
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      src.connect(this.speechGain);
+      this.activeVoiceSource = src;
+      this.isSpeaking = true;
+      src.onended = () => {
+        if (this.activeVoiceSource === src) {
+          this.activeVoiceSource = null;
+        }
+        if (gen === this.voicePlaybackGen) {
+          this.isSpeaking = false;
+        }
+      };
+      src.start();
+      return true;
+    } catch {
+      this.isSpeaking = false;
+      return false;
+    }
+  }
+
+  private playBase64WavFallback(base64Audio: string, gen: number): boolean {
+    if (typeof Audio === 'undefined' || this.voiceMuted || gen !== this.voicePlaybackGen) {
+      return false;
+    }
+    try {
+      const el = new Audio(`data:audio/wav;base64,${base64Audio}`);
+      el.volume = 0.95;
+      this.activeVoiceEl = el;
+      this.isSpeaking = true;
+      el.onended = () => {
+        if (this.activeVoiceEl === el) this.activeVoiceEl = null;
+        if (gen === this.voicePlaybackGen) this.isSpeaking = false;
+      };
+      el.onerror = () => {
+        if (this.activeVoiceEl === el) this.activeVoiceEl = null;
+        if (gen === this.voicePlaybackGen) this.isSpeaking = false;
+      };
+      void el.play().catch(() => {
+        if (gen === this.voicePlaybackGen) this.isSpeaking = false;
+      });
+      return true;
+    } catch {
+      this.isSpeaking = false;
+      return false;
+    }
+  }
+
+  private speakWebSpeechFallback(nepali: string, roman: string, gen: number): void {
+    if (
+      typeof window === 'undefined' ||
+      !('speechSynthesis' in window) ||
+      this.voiceMuted ||
+      gen !== this.voicePlaybackGen
+    ) {
+      return;
+    }
+    try {
+      const synth = window.speechSynthesis;
+      const voices = synth.getVoices();
+      const nepaliVoice = voices.find((v) => /ne[-_]?np/i.test(v.lang));
+      const hindiVoice = voices.find((v) => /hi[-_]?in/i.test(v.lang));
+      const utter = new SpeechSynthesisUtterance(nepaliVoice || hindiVoice ? nepali : roman);
+      utter.lang = nepaliVoice ? nepaliVoice.lang : hindiVoice ? hindiVoice.lang : 'en-IN';
+      if (nepaliVoice) utter.voice = nepaliVoice;
+      else if (hindiVoice) utter.voice = hindiVoice;
+      utter.rate = 1.02;
+      utter.pitch = 1.0;
+      utter.volume = 0.95;
+      this.isSpeaking = true;
+      utter.onend = () => {
+        if (gen === this.voicePlaybackGen) this.isSpeaking = false;
+      };
+      utter.onerror = () => {
+        if (gen === this.voicePlaybackGen) this.isSpeaking = false;
+      };
+      synth.speak(utter);
+    } catch {
+      if (gen === this.voicePlaybackGen) this.isSpeaking = false;
+    }
+  }
+
+  // Background Newari song stays disabled per earlier user instruction
   public startFolkMusic(): void {}
   public stopFolkMusic(): void {}
+
   public speakNepali(
-    _speaker: string,
-    _nepali: string,
-    _roman: string,
-    _opts?: { priority?: boolean; voiceName?: string }
-  ): void {}
+    speaker: string,
+    nepali: string,
+    roman: string,
+    opts?: { priority?: boolean; voiceName?: string; style?: string }
+  ): void {
+    if (this.voiceMuted) return;
+    const text = nepali.trim();
+    if (!text) return;
+
+    const now = performance.now();
+    const priority = Boolean(opts?.priority);
+    const dedupeKey = `${speaker}::${text}`;
+    if (!priority) {
+      if (this.isSpeaking || now - this.lastSpokeAt < 1800) return;
+      if (dedupeKey === this.lastSpokeKey && now - this.lastSpokeKeyAt < 5000) return;
+    }
+
+    this.lastSpokeAt = now;
+    this.lastSpokeKey = dedupeKey;
+    this.lastSpokeKeyAt = now;
+
+    this.voicePlaybackGen += 1;
+    const gen = this.voicePlaybackGen;
+    this.stopActiveSpeech();
+
+    this.emitSubtitle({
+      id: ++this.subtitleSeq,
+      speaker,
+      nepali: text,
+      roman,
+    });
+
+    const ctx = this.ensureContext(true);
+    if (ctx && ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+
+    const { voiceName, style } = this.pickVoiceProfile(speaker, opts?.voiceName, opts?.style);
+    const cacheKey = `${voiceName}::${text}`;
+
+    const cachedBuf = this.ttsBufferCache.get(cacheKey);
+    if (cachedBuf && ctx) {
+      if (this.playDecodedSpeechBuffer(cachedBuf, gen)) {
+        this.emitVoiceError(null);
+        return;
+      }
+    }
+
+    const cachedB64 = this.ttsBase64Cache.get(cacheKey);
+    if (cachedB64) {
+      if (ctx) {
+        void (async () => {
+          try {
+            const bytes = Uint8Array.from(atob(cachedB64), (c) => c.charCodeAt(0));
+            const buf = await ctx.decodeAudioData(bytes.buffer.slice(0));
+            this.ttsBufferCache.set(cacheKey, buf);
+            if (!this.playDecodedSpeechBuffer(buf, gen)) {
+              this.playBase64WavFallback(cachedB64, gen);
+            }
+          } catch {
+            this.playBase64WavFallback(cachedB64, gen);
+          }
+        })();
+      } else {
+        this.playBase64WavFallback(cachedB64, gen);
+      }
+      return;
+    }
+
+    this.isSpeaking = true;
+    void (async () => {
+      try {
+        const res = await fetch('/api/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text, voiceName, style }),
+        });
+
+        if (gen !== this.voicePlaybackGen || this.voiceMuted) return;
+
+        if (!res.ok) {
+          let errMsg = `Voice server error (${res.status})`;
+          try {
+            const errJson = (await res.json()) as { error?: string };
+            if (errJson?.error) errMsg = errJson.error;
+          } catch {
+            // ignore
+          }
+          this.emitVoiceError(errMsg);
+          this.speakWebSpeechFallback(text, roman, gen);
+          return;
+        }
+
+        const payload = (await res.json()) as { audioBase64?: string };
+        const audioBase64 = payload?.audioBase64;
+        if (!audioBase64 || gen !== this.voicePlaybackGen || this.voiceMuted) {
+          if (gen === this.voicePlaybackGen) this.isSpeaking = false;
+          return;
+        }
+
+        this.emitVoiceError(null);
+        this.ttsBase64Cache.set(cacheKey, audioBase64);
+
+        const activeCtx = this.ensureContext(true);
+        if (activeCtx) {
+          if (activeCtx.state === 'suspended') {
+            await activeCtx.resume().catch(() => {});
+          }
+          try {
+            const bytes = Uint8Array.from(atob(audioBase64), (c) => c.charCodeAt(0));
+            const decoded = await activeCtx.decodeAudioData(bytes.buffer.slice(0));
+            this.ttsBufferCache.set(cacheKey, decoded);
+            if (this.playDecodedSpeechBuffer(decoded, gen)) return;
+          } catch {
+            // fallback to HTMLAudioElement below
+          }
+        }
+        if (!this.playBase64WavFallback(audioBase64, gen)) {
+          this.speakWebSpeechFallback(text, roman, gen);
+        }
+      } catch {
+        if (gen === this.voicePlaybackGen && !this.voiceMuted) {
+          this.speakWebSpeechFallback(text, roman, gen);
+        }
+      }
+    })();
+  }
 
   public setRainAmbiance(active: boolean): void {
     if (!this.ctx || !this.rainGain) return;

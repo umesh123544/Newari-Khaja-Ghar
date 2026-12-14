@@ -20,7 +20,7 @@ import {
   type StreetHudSnapshot,
 } from '../three/NewariKhaja3DEngine';
 import { getHomeRoomLabel } from '../three/heroHomeHouse';
-import { nepaliAudio } from '../audio/nepaliAudio';
+import { nepaliAudio, type NepaliSubtitleEvent } from '../audio/nepaliAudio';
 import { StreetAreaMap } from './StreetAreaMap';
 
 export interface ActionToast3D {
@@ -107,6 +107,7 @@ export function Khaja3DViewport({
   const [streetHud, setStreetHud] = useState<StreetHudSnapshot>(DEFAULT_STREET_HUD);
   const [streetMapOpen, setStreetMapOpen] = useState(false);
   const [bloodFlash, setBloodFlash] = useState(false);
+  const [activeSubtitle, setActiveSubtitle] = useState<NepaliSubtitleEvent | null>(null);
   const [joyKnob, setJoyKnob] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [joyEngagedUi, setJoyEngagedUi] = useState(false);
   const [brakeHeldUi, setBrakeHeldUi] = useState(false);
@@ -255,6 +256,21 @@ export function Khaja3DViewport({
     setStreetMapOpen(false);
     engineRef.current?.teleportHome();
   }, [teleportHomeSignal]);
+
+  useEffect(() => {
+    let hideTimer: number | null = null;
+    const unsub = nepaliAudio.subscribeSubtitles((ev) => {
+      setActiveSubtitle(ev);
+      if (hideTimer !== null) window.clearTimeout(hideTimer);
+      hideTimer = window.setTimeout(() => {
+        setActiveSubtitle(null);
+      }, 4200);
+    });
+    return () => {
+      unsub();
+      if (hideTimer !== null) window.clearTimeout(hideTimer);
+    };
+  }, []);
 
   useEffect(() => {
     if (!streetHud.heroHurtAt || streetHud.heroHurtAt === lastHurtAtRef.current) return;
@@ -468,6 +484,24 @@ export function Khaja3DViewport({
         >
           <Sparkles className="w-3.5 h-3.5 shrink-0" />
           <span>{actionToast.text}</span>
+        </div>
+      )}
+
+      {/* LIVE NEPALI AI VOICE DIALOGUE SUBTITLE BAR */}
+      {activeSubtitle && !streetHud.isGameOver && (
+        <div
+          key={activeSubtitle.id}
+          className="pointer-events-none fixed left-1/2 -translate-x-1/2 bottom-16 sm:bottom-6 z-30 max-w-[90vw] sm:max-w-lg px-3.5 py-2 rounded-xl bg-[#0b101b]/90 border border-amber-400/75 text-center shadow-[0_8px_24px_rgba(0,0,0,0.65)]"
+        >
+          <div className="text-[10px] font-extrabold uppercase tracking-wider text-amber-300">
+            🗣️ {activeSubtitle.speaker}
+          </div>
+          <div className="text-xs sm:text-sm font-bold text-white leading-snug">
+            {activeSubtitle.nepali}
+          </div>
+          <div className="text-[10px] text-amber-100/75 leading-tight mt-0.5">
+            {activeSubtitle.roman}
+          </div>
         </div>
       )}
 

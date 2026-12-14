@@ -701,7 +701,22 @@ export function SettingsModal({
                 onToggle={() => {
                   const nextVal = !settings.sfxEnabled;
                   update('sfxEnabled', nextVal);
-                  nepaliAudio.setMuted(!nextVal, true, true);
+                  nepaliAudio.setMuted(!nextVal, !settings.voiceEnabled, true);
+                  if (nextVal) {
+                    nepaliAudio.unlock();
+                    nepaliAudio.playUiClick('setting');
+                  }
+                }}
+              />
+
+              <SettingToggleRow
+                label="मानिसहरूको AI आवाज · AI Nepali Voices"
+                sublabel="सडकका मानिस, पसले, ड्राइभर र पुलिसको नेपाली बोली · People, shopkeepers & police voices"
+                checked={settings.voiceEnabled}
+                onToggle={() => {
+                  const nextVal = !settings.voiceEnabled;
+                  update('voiceEnabled', nextVal);
+                  nepaliAudio.setMuted(!settings.sfxEnabled, !nextVal, true);
                   if (nextVal) {
                     nepaliAudio.unlock();
                     nepaliAudio.playUiClick('setting');

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { CustomerArchetypeId, DishId, IngredientId, RupeeDenomination } from '../game/data';
 import {
   createSafeCanvasTexture,
@@ -25,6 +26,8 @@ import {
   makeTerracottaTexture,
   makeTreeBarkBumpTexture,
   makeTreeBarkTexture,
+  makeWoodBumpTexture,
+  makeWoodTexture,
 } from './textures';
 
 export interface CustomerRig {
@@ -35,7 +38,7 @@ export interface CustomerRig {
   rightArm: THREE.Group;
   head: THREE.Group;
   anchor: THREE.Object3D;
-  skullMat: THREE.MeshPhysicalMaterial;
+  skullMat: THREE.MeshStandardMaterial;
 }
 
 export interface StoveRig {
@@ -2035,59 +2038,472 @@ export function createBanknoteMesh(value: RupeeDenomination, maxAniso: number): 
 // 3. REALISTIC TEXTURED NEPALI CUSTOMERS (PAINTED FACE, WOVEN FABRICS, SHADOW)
 // ============================================================================
 
-function addBareAnkleAndFoot(
+interface DetailedShoeOptions {
+  style: 'sneaker' | 'oxford' | 'boot' | 'loafer';
+  cuffY: number;
+  croppedAnkle?: boolean;
+  trouserMat: THREE.Material;
+  skinMat: THREE.Material;
+  upperMat: THREE.Material;
+  accentMat: THREE.Material;
+  soleMat: THREE.Material;
+  treadMat: THREE.Material;
+  laceMat: THREE.Material;
+  sockMat: THREE.Material;
+}
+
+function mergeStaticHierarchyByMaterial(
+  tempRoot: THREE.Object3D,
+  opts?: {
+    noShadowMaterials?: Set<THREE.Material>;
+    markShared?: boolean;
+  }
+): THREE.Mesh[] {
+  tempRoot.updateMatrixWorld(true);
+  const buckets = new Map<
+    string,
+    {
+      mat: THREE.Material;
+      customDepthMaterial?: THREE.Material;
+      noShadow: boolean;
+      geos: THREE.BufferGeometry[];
+    }
+  >();
+  const matIds = new WeakMap<THREE.Material, number>();
+  let nextMatId = 1;
+  const getMatId = (m: THREE.Material) => {
+    let id = matIds.get(m);
+    if (!id) {
+      id = nextMatId++;
+      matIds.set(m, id);
+    }
+    return id;
+  };
+
+  tempRoot.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    if (Array.isArray(obj.material)) return;
+    const mat = obj.material;
+    const depthMat = obj.customDepthMaterial;
+    const noShadow = Boolean(obj.userData?.noShadow || opts?.noShadowMaterials?.has(mat));
+    const key = `${getMatId(mat)}_${depthMat ? getMatId(depthMat) : 0}_${noShadow ? 1 : 0}`;
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = { mat, customDepthMaterial: depthMat, noShadow, geos: [] };
+      buckets.set(key, bucket);
+    }
+    const g = obj.geometry.index ? obj.geometry.toNonIndexed() : obj.geometry.clone();
+    if (g.attributes.tangent) g.deleteAttribute('tangent');
+    if (g.attributes.color) g.deleteAttribute('color');
+    if (!g.attributes.normal) g.computeVertexNormals();
+    if (!g.attributes.uv && g.attributes.position) {
+      g.setAttribute(
+        'uv',
+        new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2)
+      );
+    }
+    g.applyMatrix4(obj.matrixWorld);
+    bucket.geos.push(g);
+    obj.geometry.dispose();
+  });
+
+  const out: THREE.Mesh[] = [];
+  for (const bucket of buckets.values()) {
+    if (bucket.geos.length === 0) continue;
+    const merged =
+      bucket.geos.length === 1 ? bucket.geos[0] : mergeGeometries(bucket.geos, false);
+    if (bucket.geos.length > 1) {
+      for (const g of bucket.geos) g.dispose();
+    }
+    if (!merged) continue;
+    if (opts?.markShared) {
+      merged.userData.shared = true;
+      bucket.mat.userData.shared = true;
+      if (bucket.customDepthMaterial) {
+        bucket.customDepthMaterial.userData.shared = true;
+      }
+    }
+    const mesh = new THREE.Mesh(merged, bucket.mat);
+    if (bucket.customDepthMaterial) {
+      mesh.customDepthMaterial = bucket.customDepthMaterial;
+    }
+    if (bucket.noShadow) {
+      mesh.userData.noShadow = true;
+    }
+    out.push(mesh);
+  }
+  return out;
+}
+
+const SHARED_NAIL_MAT = new THREE.MeshStandardMaterial({
+  color: 0xf6dcd2,
+  roughness: 0.24,
+  metalness: 0.06,
+});
+SHARED_NAIL_MAT.userData.shared = true;
+
+const SHARED_CUFF_SHADOW_MAT = new THREE.MeshStandardMaterial({
+  color: 0x35373a,
+  roughness: 0.92,
+});
+SHARED_CUFF_SHADOW_MAT.userData.shared = true;
+
+function addDetailedHand(
+  parent: THREE.Object3D,
+  wristPos: THREE.Vector3,
+  opts: {
+    isLeft: boolean;
+    skinMat: THREE.Material;
+    gripCurl?: number;
+    handScale?: number;
+  }
+) {
+  const { isLeft, skinMat, gripCurl = 0.22, handScale = 1.0 } = opts;
+  const handBuild = new THREE.Group();
+  const handGroup = new THREE.Group();
+  handGroup.position.copy(wristPos);
+  if (handScale !== 1.0) {
+    handGroup.scale.setScalar(handScale);
+  }
+
+  // Smooth carpal wrist bridge tapering naturally into palm
+  const wristBridge = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.023, 0.021, 0.018, 8),
+    skinMat
+  );
+  wristBridge.scale.set(0.76, 1, 1.08);
+  wristBridge.position.set(0, 0.019, -0.002);
+  handBuild.add(wristBridge);
+
+  // Sculpted metacarpal palm body + outer hypothenar pad + inner muscular thenar pad
+  const palmCore = new THREE.Mesh(new THREE.CapsuleGeometry(0.0175, 0.028, 4, 8), skinMat);
+  palmCore.scale.set(0.74, 1, 1.18);
+  palmCore.position.set(0, -0.002, 0);
+  handBuild.add(palmCore);
+
+  const thenarPad = new THREE.Mesh(new THREE.SphereGeometry(0.0135, 7, 6), skinMat);
+  thenarPad.scale.set(0.88, 1.25, 0.95);
+  thenarPad.position.set(isLeft ? 0.007 : -0.007, -0.004, 0.012);
+  handBuild.add(thenarPad);
+
+  const outerHeelPad = new THREE.Mesh(new THREE.SphereGeometry(0.0115, 7, 6), skinMat);
+  outerHeelPad.scale.set(0.82, 1.32, 0.9);
+  outerHeelPad.position.set(isLeft ? 0.004 : -0.004, -0.006, -0.012);
+  handBuild.add(outerHeelPad);
+
+  // 4 distinct articulated fingers (index, middle longest, ring, pinky smallest)
+  // with MCP knuckle joints, proximal + curled distal phalanges, and dorsal fingernails
+  const fingerDefs: { z: number; proxLen: number; distLen: number; rad: number; splayZ: number }[] = [
+    { z: 0.0138, proxLen: 0.0175, distLen: 0.0145, rad: 0.0046, splayZ: 0.05 },
+    { z: 0.0046, proxLen: 0.0195, distLen: 0.0165, rad: 0.0048, splayZ: 0.01 },
+    { z: -0.0046, proxLen: 0.018, distLen: 0.015, rad: 0.0045, splayZ: -0.025 },
+    { z: -0.0134, proxLen: 0.014, distLen: 0.0115, rad: 0.0039, splayZ: -0.075 },
+  ];
+
+  const curlSign = isLeft ? -1 : 1;
+  fingerDefs.forEach((f, idx) => {
+    const mcpY = -0.023 + (idx === 3 ? 0.002 : idx === 1 ? -0.0015 : 0);
+    const knuckle = new THREE.Mesh(new THREE.SphereGeometry(f.rad * 1.16, 6, 5), skinMat);
+    knuckle.position.set(-curlSign * 0.002, mcpY, f.z);
+    handBuild.add(knuckle);
+
+    const fingerRoot = new THREE.Group();
+    fingerRoot.position.set(0, mcpY, f.z);
+    fingerRoot.rotation.x = f.splayZ;
+    fingerRoot.rotation.z = curlSign * gripCurl * (0.65 + idx * 0.05);
+    handBuild.add(fingerRoot);
+
+    const proxSeg = new THREE.Mesh(
+      new THREE.CapsuleGeometry(f.rad, f.proxLen * 0.65, 3, 6),
+      skinMat
+    );
+    proxSeg.position.y = -f.proxLen * 0.52;
+    fingerRoot.add(proxSeg);
+
+    const pipJoint = new THREE.Mesh(new THREE.SphereGeometry(f.rad * 1.04, 5, 5), skinMat);
+    pipJoint.position.y = -f.proxLen;
+    fingerRoot.add(pipJoint);
+
+    const distPivot = new THREE.Group();
+    distPivot.position.set(0, -f.proxLen, 0);
+    distPivot.rotation.z = curlSign * (0.28 + gripCurl * 0.72);
+    fingerRoot.add(distPivot);
+
+    const distSeg = new THREE.Mesh(
+      new THREE.CapsuleGeometry(f.rad * 0.9, f.distLen * 0.68, 3, 6),
+      skinMat
+    );
+    distSeg.position.y = -f.distLen * 0.5;
+    distPivot.add(distSeg);
+
+    const nail = new THREE.Mesh(
+      new THREE.BoxGeometry(0.0016, f.distLen * 0.44, f.rad * 1.25),
+      SHARED_NAIL_MAT
+    );
+    nail.position.set(-curlSign * f.rad * 0.82, -f.distLen * 0.76, 0);
+    distPivot.add(nail);
+  });
+
+  // 2-jointed opposable thumb emerging forward from thenar saddle + thumbnail
+  const thumbRoot = new THREE.Group();
+  thumbRoot.position.set(isLeft ? 0.009 : -0.009, -0.008, 0.0175);
+  thumbRoot.rotation.set(0.42, isLeft ? 0.18 : -0.18, isLeft ? -0.32 - gripCurl * 0.25 : 0.32 + gripCurl * 0.25);
+  handBuild.add(thumbRoot);
+
+  const thumbProx = new THREE.Mesh(new THREE.CapsuleGeometry(0.0056, 0.012, 3, 6), skinMat);
+  thumbProx.position.y = -0.008;
+  thumbRoot.add(thumbProx);
+
+  const thumbDistPivot = new THREE.Group();
+  thumbDistPivot.position.y = -0.017;
+  thumbDistPivot.rotation.z = isLeft ? -0.22 - gripCurl * 0.35 : 0.22 + gripCurl * 0.35;
+  thumbRoot.add(thumbDistPivot);
+
+  const thumbDist = new THREE.Mesh(new THREE.CapsuleGeometry(0.005, 0.011, 3, 6), skinMat);
+  thumbDist.position.y = -0.007;
+  thumbDistPivot.add(thumbDist);
+
+  const thumbNail = new THREE.Mesh(new THREE.BoxGeometry(0.0018, 0.0062, 0.0065), SHARED_NAIL_MAT);
+  thumbNail.position.set(isLeft ? 0.0046 : -0.0046, -0.01, 0.001);
+  thumbDistPivot.add(thumbNail);
+
+  const mergedHandMeshes = mergeStaticHierarchyByMaterial(handBuild, {
+    noShadowMaterials: new Set<THREE.Material>([SHARED_NAIL_MAT]),
+  });
+  for (const m of mergedHandMeshes) {
+    handGroup.add(m);
+  }
+
+  parent.add(handGroup);
+}
+
+function addDetailedLegAndShoe(
   legPivot: THREE.Group,
   xPos: number,
-  cuffY: number,
-  pantsMat: THREE.Material,
-  skinMat: THREE.Material
+  opts: DetailedShoeOptions
 ) {
-  // Folded cropped cotton trouser cuff + subtle inner hem shadow
-  const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.052, 0.011, 8, 16), pantsMat);
+  const {
+    style,
+    cuffY,
+    croppedAnkle = false,
+    trouserMat,
+    skinMat,
+    upperMat,
+    accentMat,
+    soleMat,
+    treadMat,
+    laceMat,
+    sockMat,
+  } = opts;
+  const sideSign = xPos < 0 ? -1 : 1;
+  const legBuild = new THREE.Group();
+
+  // Folded trouser hem cuff + clean inner shadow lip
+  const cuff = new THREE.Mesh(
+    new THREE.TorusGeometry(croppedAnkle ? 0.053 : 0.055, 0.0105, 7, 14),
+    trouserMat
+  );
   cuff.rotation.x = Math.PI / 2;
   cuff.position.y = cuffY;
-  legPivot.add(cuff);
+  legBuild.add(cuff);
 
-  const cuffInner = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.043, 0.043, 0.014, 12),
-    new THREE.MeshStandardMaterial({ color: 0x3f4144, roughness: 0.9 })
+  const cuffShadow = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.044, 0.044, 0.012, 10),
+    SHARED_CUFF_SHADOW_MAT
   );
-  cuffInner.position.y = cuffY - 0.004;
-  legPivot.add(cuffInner);
+  cuffShadow.position.y = cuffY - 0.004;
+  legBuild.add(cuffShadow);
 
-  // Realistic slender bare ankle emerging cleanly from cropped trouser hem
-  const ankle = new THREE.Mesh(new THREE.CylinderGeometry(0.033, 0.029, 0.115, 14), skinMat);
-  ankle.position.set(0, cuffY - 0.055, 0.002);
-  legPivot.add(ankle);
+  // Anatomical lower ankle/calf taper (visible realistic skin + ankle malleolus on cropped Nepali trousers)
+  if (croppedAnkle) {
+    const bareAnkle = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.034, 0.029, 0.095, 12),
+      skinMat
+    );
+    bareAnkle.position.set(0, cuffY - 0.045, 0.002);
+    legBuild.add(bareAnkle);
 
-  // Smooth anatomical heel, instep arch, and rounded tapered forefoot (no boxy sole edges)
-  const heel = new THREE.Mesh(new THREE.SphereGeometry(0.032, 12, 10), skinMat);
-  heel.scale.set(0.88, 0.84, 1.05);
-  heel.position.set(0, -0.628, -0.024);
-  legPivot.add(heel);
+    // Subtle medial & lateral ankle malleolus contour
+    [-0.028, 0.028].forEach((mx) => {
+      const malleolus = new THREE.Mesh(new THREE.SphereGeometry(0.011, 7, 5), skinMat);
+      malleolus.scale.set(0.65, 1.1, 0.95);
+      malleolus.position.set(mx, -0.576, -0.002);
+      legBuild.add(malleolus);
+    });
+  }
 
-  const instep = new THREE.Mesh(new THREE.CapsuleGeometry(0.028, 0.072, 8, 12), skinMat);
-  instep.rotation.x = Math.PI / 2 + 0.14;
-  instep.scale.set(1.02, 0.68, 1);
-  instep.position.set(0, -0.631, 0.032);
-  legPivot.add(instep);
+  // Ribbed sock emerging neatly from ankle/cuff into shoe collar
+  const sockTopY = croppedAnkle ? -0.562 : cuffY - 0.01;
+  const sockHeight = Math.max(0.032, sockTopY - -0.6);
+  const sockTube = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.033, 0.035, sockHeight, 10),
+    sockMat
+  );
+  sockTube.position.set(0, sockTopY - sockHeight * 0.5, 0.004);
+  legBuild.add(sockTube);
 
-  const forefootBall = new THREE.Mesh(new THREE.SphereGeometry(0.033, 12, 10), skinMat);
-  forefootBall.scale.set(1.06, 0.44, 1.24);
-  forefootBall.position.set(0, -0.642, 0.056);
-  legPivot.add(forefootBall);
+  const sockRib = new THREE.Mesh(new THREE.TorusGeometry(0.033, 0.0045, 6, 12), sockMat);
+  sockRib.rotation.x = Math.PI / 2;
+  sockRib.position.set(0, sockTopY, 0.004);
+  legBuild.add(sockRib);
 
-  // Softly blended 5 anatomical toes (big toe on inner/medial side, 4 graduated outer toes)
-  const medialSign = xPos < 0 ? 1 : -1;
-  for (let t = 0; t < 5; t++) {
-    const isBig = t === 0;
-    const tx = medialSign * (0.021 - t * 0.0108);
-    const tz = isBig ? 0.098 : 0.096 - t * 0.0045;
-    const rad = isBig ? 0.0098 : 0.0074 - t * 0.0004;
-    const toe = new THREE.Mesh(new THREE.CapsuleGeometry(rad, isBig ? 0.011 : 0.008, 6, 8), skinMat);
-    toe.rotation.x = Math.PI / 2 + 0.06;
-    toe.position.set(tx, -0.646, tz);
-    legPivot.add(toe);
+  // Ground-flush shoe geometry (outsole bottom sits right at y = -0.660 in legPivot coordinates)
+  const isBoot = style === 'boot';
+  const isSneaker = style === 'sneaker';
+  const isLoafer = style === 'loafer';
+
+  // 1. Contoured outsole tread layer (heel block + sculpted midfoot arch + forefoot tread)
+  const heelTread = new THREE.Mesh(new THREE.BoxGeometry(0.098, 0.016, 0.072), treadMat);
+  heelTread.position.set(0, -0.652, -0.036);
+  legBuild.add(heelTread);
+
+  const archTread = new THREE.Mesh(new THREE.BoxGeometry(0.084, 0.01, 0.048), treadMat);
+  archTread.position.set(0, -0.654, 0.02);
+  legBuild.add(archTread);
+
+  const foreTread = new THREE.Mesh(new THREE.CylinderGeometry(0.051, 0.053, 0.012, 12), treadMat);
+  foreTread.scale.set(1.0, 1, 1.38);
+  foreTread.position.set(0, -0.654, 0.076);
+  legBuild.add(foreTread);
+
+  // 2. Cushioned midsole / stitched leather welt
+  const midsoleH = isSneaker ? 0.022 : isBoot ? 0.02 : 0.015;
+  const midsoleY = -0.644 + midsoleH * 0.5;
+  const midsoleRear = new THREE.Mesh(new THREE.BoxGeometry(0.102, midsoleH, 0.135), soleMat);
+  midsoleRear.position.set(0, midsoleY, 0.0);
+  legBuild.add(midsoleRear);
+
+  const midsoleToe = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.052, 0.053, midsoleH, 12),
+    soleMat
+  );
+  midsoleToe.scale.set(1.0, 1, 1.36);
+  midsoleToe.position.set(0, midsoleY + 0.001, 0.076);
+  legBuild.add(midsoleToe);
+
+  // Midsole foxing stripe on sneakers
+  if (isSneaker) {
+    const foxing = new THREE.Mesh(new THREE.BoxGeometry(0.104, 0.0045, 0.136), accentMat);
+    foxing.position.set(0, midsoleY + 0.003, 0.0);
+    legBuild.add(foxing);
+  }
+
+  // 3. Sculpted Upper: Heel Counter + Quarter Sides + Instep Vamp + Rounded Toe Box
+  const upperBaseY = isSneaker ? -0.612 : isBoot ? -0.61 : -0.618;
+  const mainBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.046, 0.095, 6, 10), upperMat);
+  mainBody.rotation.x = Math.PI / 2;
+  mainBody.scale.set(1.03, 1.08, 0.84);
+  mainBody.position.set(0, upperBaseY, 0.028);
+  legBuild.add(mainBody);
+
+  // Sculpted forefoot toe box + toe cap overlay
+  const toeBox = new THREE.Mesh(new THREE.SphereGeometry(0.046, 10, 8), upperMat);
+  toeBox.scale.set(1.04, 0.68, 1.24);
+  toeBox.position.set(0, upperBaseY - 0.005, 0.096);
+  legBuild.add(toeBox);
+
+  const toeCap = new THREE.Mesh(
+    new THREE.SphereGeometry(0.044, 10, 7),
+    isSneaker ? soleMat : isBoot ? treadMat : accentMat
+  );
+  toeCap.scale.set(1.03, 0.56, 1.05);
+  toeCap.position.set(0, upperBaseY - 0.011, 0.106);
+  legBuild.add(toeCap);
+
+  // Rear rigid heel counter cup + vertical heel pull-tab
+  const heelCup = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.046, 0.049, isBoot ? 0.075 : 0.056, 10, 1, false, Math.PI * 0.65, Math.PI * 0.7),
+    accentMat
+  );
+  heelCup.position.set(0, upperBaseY + (isBoot ? 0.024 : 0.014), -0.022);
+  legBuild.add(heelCup);
+
+  const heelTab = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.026, 0.008), accentMat);
+  heelTab.position.set(0, upperBaseY + (isBoot ? 0.078 : 0.046), -0.058);
+  heelTab.rotation.x = 0.25;
+  legBuild.add(heelTab);
+
+  // Side quarter overlays / athletic sneaker stripes
+  [-1, 1].forEach((sx) => {
+    if (isSneaker) {
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.018, 0.072), accentMat);
+      stripe.position.set(sx * 0.048, upperBaseY + 0.005, 0.026);
+      stripe.rotation.x = -0.18;
+      legBuild.add(stripe);
+    } else if (style === 'oxford' || isBoot) {
+      const quarter = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.032, 0.076), accentMat);
+      quarter.position.set(sx * 0.046, upperBaseY + 0.008, 0.016);
+      legBuild.add(quarter);
+    }
+  });
+
+  // Boot high-ankle shaft OR sneaker/oxford padded ankle collar
+  if (isBoot) {
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.051, 0.049, 0.105, 12), upperMat);
+    shaft.position.set(0, -0.558, 0.006);
+    legBuild.add(shaft);
+
+    const bootCollar = new THREE.Mesh(new THREE.TorusGeometry(0.048, 0.011, 7, 14), accentMat);
+    bootCollar.rotation.x = Math.PI / 2;
+    bootCollar.position.set(0, -0.506, 0.006);
+    legBuild.add(bootCollar);
+  } else {
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.044, 0.011, 7, 14), upperMat);
+    collar.rotation.x = Math.PI / 2 + 0.14;
+    collar.scale.set(0.95, 1.18, 1);
+    collar.position.set(0, upperBaseY + 0.036, 0.004);
+    legBuild.add(collar);
+  }
+
+  // Padded shoe tongue & 3D crossed laces / penny-loafer saddle strap
+  const tongue = new THREE.Mesh(
+    new THREE.BoxGeometry(0.042, isBoot ? 0.072 : 0.048, 0.014),
+    accentMat
+  );
+  tongue.position.set(0, isBoot ? -0.548 : upperBaseY + 0.032, isBoot ? 0.034 : 0.044);
+  tongue.rotation.x = isBoot ? -0.35 : -0.78;
+  legBuild.add(tongue);
+
+  if (isLoafer) {
+    // Classic stitched leather loafer apron & saddle keeper strap across instep
+    const keeper = new THREE.Mesh(new THREE.BoxGeometry(0.076, 0.016, 0.024), accentMat);
+    keeper.position.set(0, upperBaseY + 0.024, 0.052);
+    keeper.rotation.x = 0.22;
+    legBuild.add(keeper);
+  } else {
+    // Eyelets + 3D crisscrossed laces along the instep throat
+    const laceCount = isBoot ? 4 : 3;
+    const eyeletMat = laceMat;
+    for (let li = 0; li < laceCount; li++) {
+      const t = li / Math.max(1, laceCount - 1);
+      const lz = isBoot ? 0.042 + (1 - t) * 0.03 : 0.04 + t * 0.042;
+      const ly = isBoot
+        ? -0.588 + t * 0.068
+        : upperBaseY + 0.034 - t * 0.016;
+
+      [-0.02, 0.02].forEach((ex) => {
+        const eyelet = new THREE.Mesh(new THREE.CylinderGeometry(0.0032, 0.0032, 0.006, 6), eyeletMat);
+        eyelet.position.set(ex + sideSign * 0.0005, ly, lz);
+        legBuild.add(eyelet);
+      });
+
+      const laceBar = new THREE.Mesh(new THREE.CylinderGeometry(0.0028, 0.0028, 0.044, 6), laceMat);
+      laceBar.rotation.z = Math.PI / 2 + (li % 2 === 0 ? 0.14 : -0.14);
+      laceBar.position.set(0, ly + 0.002, lz);
+      legBuild.add(laceBar);
+    }
+  }
+
+  const mergedLegMeshes = mergeStaticHierarchyByMaterial(legBuild, {
+    noShadowMaterials: new Set<THREE.Material>([
+      SHARED_CUFF_SHADOW_MAT,
+      sockMat,
+      treadMat,
+      laceMat,
+    ]),
+  });
+  for (const m of mergedLegMeshes) {
+    legPivot.add(m);
   }
 }
 
@@ -2516,11 +2932,72 @@ export function createCustomerMesh(
     map: makeGarmentTexture(pantsHexMap[archetypeId], pantsStyleMap[archetypeId], maxAniso),
     roughness: 0.9,
   });
+  const shoeStyleByArchetype: Record<CustomerArchetypeId, 'sneaker' | 'oxford' | 'boot' | 'loafer'> = {
+    pasal_dai: 'sneaker',
+    college_didi: 'sneaker',
+    bhaktapur_baje: 'loafer',
+    sarangi_artist: 'boot',
+    office_kanchha: 'sneaker',
+    mountain_trekker: 'boot',
+    doctor_didi: 'sneaker',
+    festive_aama: 'loafer',
+    local_sahuji: 'oxford',
+    food_critic: 'oxford',
+  };
+  const shoeUpperHexByArchetype: Record<CustomerArchetypeId, number> = {
+    pasal_dai: 0x334155,
+    college_didi: 0xf8fafc,
+    bhaktapur_baje: 0x5c3621,
+    sarangi_artist: 0x713f12,
+    office_kanchha: 0x1e293b,
+    mountain_trekker: 0x78350f,
+    doctor_didi: 0x0f766e,
+    festive_aama: 0x7f1d1d,
+    local_sahuji: 0x3f2314,
+    food_critic: 0x1c1917,
+  };
+  const shoeAccentHexByArchetype: Record<CustomerArchetypeId, number> = {
+    pasal_dai: 0xd6cfc2,
+    college_didi: 0xe11d48,
+    bhaktapur_baje: 0x3f2314,
+    sarangi_artist: 0x451a03,
+    office_kanchha: 0x64748b,
+    mountain_trekker: 0xd97706,
+    doctor_didi: 0xf8fafc,
+    festive_aama: 0xfbbf24,
+    local_sahuji: 0x29150b,
+    food_critic: 0x44403c,
+  };
+  const chosenShoeStyle = shoeStyleByArchetype[archetypeId];
   const shoeMat = new THREE.MeshStandardMaterial({
-    color: archetypeId === 'mountain_trekker' ? 0x78350f : 0x18181b,
-    roughness: 0.42,
+    color: shoeUpperHexByArchetype[archetypeId],
+    roughness: chosenShoeStyle === 'oxford' || chosenShoeStyle === 'loafer' ? 0.34 : 0.62,
   });
-  const soleMat = new THREE.MeshStandardMaterial({ color: 0xe7e5e4, roughness: 0.85 });
+  const shoeAccentMat = new THREE.MeshStandardMaterial({
+    color: shoeAccentHexByArchetype[archetypeId],
+    roughness: 0.52,
+  });
+  const soleMat = new THREE.MeshStandardMaterial({
+    color: chosenShoeStyle === 'sneaker' ? 0xf3efe6 : 0x27272a,
+    roughness: 0.78,
+  });
+  const treadMat = new THREE.MeshStandardMaterial({
+    color: chosenShoeStyle === 'sneaker' ? 0x292524 : 0x18181b,
+    roughness: 0.9,
+  });
+  const laceMat = new THREE.MeshStandardMaterial({
+    color:
+      archetypeId === 'mountain_trekker'
+        ? 0xf59e0b
+        : chosenShoeStyle === 'sneaker'
+          ? 0xf8fafc
+          : 0x27272a,
+    roughness: 0.68,
+  });
+  const sockMat = new THREE.MeshStandardMaterial({
+    color: isReferenceMan ? 0xd6d3d1 : 0xf1f5f9,
+    roughness: 0.88,
+  });
   const leatherBeltMat = new THREE.MeshStandardMaterial({ color: 0x3f2314, roughness: 0.45 });
   const chromeMat = new THREE.MeshStandardMaterial({
     color: 0xe4e4e7,
@@ -2543,9 +3020,9 @@ export function createCustomerMesh(
         new THREE.Vector2(0, 0.62),
       ]
     : [
-        new THREE.Vector2(0, 0),
-        new THREE.Vector2(0.052, 0.02),
-        new THREE.Vector2(0.058, 0.24),
+        new THREE.Vector2(0, 0.04),
+        new THREE.Vector2(0.052, 0.045),
+        new THREE.Vector2(0.06, 0.24),
         new THREE.Vector2(0.068, 0.42),
         new THREE.Vector2(0.078, 0.62),
         new THREE.Vector2(0, 0.62),
@@ -2558,11 +3035,6 @@ export function createCustomerMesh(
     const legMesh = new THREE.Mesh(legGeo, pantsMat);
     legMesh.position.y = -0.62;
     legPivot.add(legMesh);
-
-    if (isReferenceMan) {
-      addBareAnkleAndFoot(legPivot, xPos, -0.502, pantsMat, skinMat);
-      return legPivot;
-    }
 
     if (archetypeId === 'doctor_didi') {
       const crease = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.52, 0.012), pantsMat);
@@ -2584,44 +3056,19 @@ export function createCustomerMesh(
       legPivot.add(pocketFlap);
     }
 
-    // Folded trouser ankle cuff
-    const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.011, 8, 16), pantsMat);
-    cuff.rotation.x = Math.PI / 2;
-    cuff.position.y = -0.578;
-    legPivot.add(cuff);
-
-    const shoeSole = new THREE.Mesh(
-      new THREE.BoxGeometry(0.112, 0.028, 0.215),
-      archetypeId === 'college_didi' ||
-      archetypeId === 'mountain_trekker' ||
-      archetypeId === 'doctor_didi' ||
-      archetypeId === 'food_critic'
-        ? soleMat
-        : shoeMat
-    );
-    shoeSole.position.set(0, -0.648, 0.036);
-    legPivot.add(shoeSole);
-
-    const shoeUpper = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.1, 6, 10), shoeMat);
-    shoeUpper.rotation.x = Math.PI / 2;
-    shoeUpper.position.set(0, -0.618, 0.032);
-    legPivot.add(shoeUpper);
-
-    const toeCap = new THREE.Mesh(new THREE.SphereGeometry(0.044, 10, 8), shoeMat);
-    toeCap.scale.set(1.05, 0.72, 1.15);
-    toeCap.position.set(0, -0.622, 0.11);
-    legPivot.add(toeCap);
-
-    const laceBridge = new THREE.Mesh(
-      new THREE.BoxGeometry(0.044, 0.012, 0.056),
-      new THREE.MeshStandardMaterial({
-        color: archetypeId === 'mountain_trekker' ? 0xf59e0b : 0x52525b,
-        roughness: 0.7,
-      })
-    );
-    laceBridge.position.set(0, -0.576, 0.045);
-    laceBridge.rotation.x = 0.25;
-    legPivot.add(laceBridge);
+    addDetailedLegAndShoe(legPivot, xPos, {
+      style: chosenShoeStyle,
+      cuffY: isReferenceMan ? -0.502 : -0.574,
+      croppedAnkle: isReferenceMan,
+      trouserMat: pantsMat,
+      skinMat,
+      upperMat: shoeMat,
+      accentMat: shoeAccentMat,
+      soleMat,
+      treadMat,
+      laceMat,
+      sockMat,
+    });
 
     return legPivot;
   };
@@ -3211,25 +3658,11 @@ export function createCustomerMesh(
       armPivot.add(watchDial);
     }
 
-    const handGroup = new THREE.Group();
-    handGroup.position.set(0, -0.452, 0.008);
-    // Natural palm block + fingers + articulated thumb
-    const palm = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.044, 0.042), skinMat);
-    palm.scale.set(0.82, 1, 0.92);
-    handGroup.add(palm);
-
-    const fingers = new THREE.Mesh(new THREE.CapsuleGeometry(0.016, 0.026, 4, 8), skinMat);
-    fingers.scale.set(0.76, 1, 1.15);
-    fingers.position.set(0, -0.028, 0.003);
-    fingers.rotation.x = 0.14;
-    handGroup.add(fingers);
-
-    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.008, 0.018, 4, 6), skinMat);
-    thumb.position.set(isLeft ? 0.014 : -0.014, -0.012, 0.02);
-    thumb.rotation.set(0.35, 0, isLeft ? -0.35 : 0.35);
-    handGroup.add(thumb);
-
-    armPivot.add(handGroup);
+    addDetailedHand(armPivot, new THREE.Vector3(0, -0.448, 0.006), {
+      isLeft,
+      skinMat,
+      gripCurl: 0.24,
+    });
 
     return armPivot;
   };
@@ -3698,8 +4131,8 @@ export function createPoliceOfficerMesh(maxAniso = 4): CustomerRig {
   const crimsonMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.62 });
 
   const legProfile = [
-    new THREE.Vector2(0, 0),
-    new THREE.Vector2(0.056, 0.02),
+    new THREE.Vector2(0, 0.115),
+    new THREE.Vector2(0.056, 0.12),
     new THREE.Vector2(0.064, 0.24),
     new THREE.Vector2(0.072, 0.42),
     new THREE.Vector2(0.082, 0.62),
@@ -3723,24 +4156,19 @@ export function createPoliceOfficerMesh(maxAniso = 4): CustomerRig {
     kneePad.position.set(0, -0.32, 0.065);
     legPivot.add(kneePad);
 
-    // High-ankle patrol boot + laced cuff + rugged lug sole
-    const bootShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.056, 0.14, 12), shoeMat);
-    bootShaft.position.set(0, -0.56, 0.008);
-    legPivot.add(bootShaft);
-
-    const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.057, 0.011, 8, 14), leatherMat);
-    cuff.rotation.x = Math.PI / 2;
-    cuff.position.set(0, -0.5, 0.008);
-    legPivot.add(cuff);
-
-    const bootSole = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.036, 0.23), leatherMat);
-    bootSole.position.set(0, -0.648, 0.038);
-    legPivot.add(bootSole);
-
-    const bootUpper = new THREE.Mesh(new THREE.CapsuleGeometry(0.052, 0.105, 6, 10), shoeMat);
-    bootUpper.rotation.x = Math.PI / 2;
-    bootUpper.position.set(0, -0.616, 0.034);
-    legPivot.add(bootUpper);
+    addDetailedLegAndShoe(legPivot, xPos, {
+      style: 'boot',
+      cuffY: -0.502,
+      croppedAnkle: false,
+      trouserMat: pantsMat,
+      skinMat,
+      upperMat: shoeMat,
+      accentMat: leatherMat,
+      soleMat: leatherMat,
+      treadMat: new THREE.MeshStandardMaterial({ color: 0x09090b, roughness: 0.92 }),
+      laceMat: new THREE.MeshStandardMaterial({ color: 0x27272a, roughness: 0.72 }),
+      sockMat: tacticalVestMat,
+    });
 
     return legPivot;
   };
@@ -3887,9 +4315,12 @@ export function createPoliceOfficerMesh(maxAniso = 4): CustomerRig {
     cuffWatch.position.y = -0.415;
     armPivot.add(cuffWatch);
 
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.037, 10, 8), skinMat);
-    hand.position.set(0, -0.455, 0.008);
-    armPivot.add(hand);
+    addDetailedHand(armPivot, new THREE.Vector3(0, -0.45, 0.008), {
+      isLeft: !isRight,
+      skinMat,
+      gripCurl: isRight ? 0.92 : 0.25,
+      handScale: 1.04,
+    });
 
     if (isRight) {
       // Steel-capped Nepal Police Lathi Baton + Handle Strap
@@ -4723,49 +5154,86 @@ export function createVehicleMesh(
   };
 
   if (kind === 'boat') {
+    const woodPlankBaseTex = makeWoodTexture('#f8fafc', '#cbd5e1', maxAniso);
+    woodPlankBaseTex.repeat.set(3, 2);
+    const woodTeakTex = makeWoodTexture('#854d27', '#5c3114', maxAniso);
+    woodTeakTex.repeat.set(2, 2);
+    const woodInnerTex = makeWoodTexture('#733a1a', '#4f240e', maxAniso);
+    woodInnerTex.repeat.set(3, 2);
+    const woodBumpTex = makeWoodBumpTexture(maxAniso);
+    woodBumpTex.repeat.set(3, 2);
+
     const hullPaintMat = new THREE.MeshPhysicalMaterial({
       color: 0x0284c7,
-      roughness: 0.34,
-      metalness: 0.08,
-      clearcoat: 0.65,
+      map: woodPlankBaseTex,
+      bumpMap: woodBumpTex,
+      bumpScale: 0.0085,
+      roughness: 0.35,
+      metalness: 0.06,
+      clearcoat: 0.68,
+      clearcoatRoughness: 0.28,
       side: THREE.DoubleSide,
     });
     const innerWoodMat = new THREE.MeshStandardMaterial({
-      color: 0x7c2d12,
-      roughness: 0.82,
+      color: 0xffffff,
+      map: woodInnerTex,
+      bumpMap: woodBumpTex,
+      bumpScale: 0.007,
+      roughness: 0.78,
       side: THREE.DoubleSide,
     });
-    const teakMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.72 });
-    const trimGoldMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.4 });
-    const trimRedMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.46 });
-    const brassMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.85, roughness: 0.25 });
+    const teakMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: woodTeakTex,
+      bumpMap: woodBumpTex,
+      bumpScale: 0.006,
+      roughness: 0.68,
+    });
+    const darkKeelMat = new THREE.MeshStandardMaterial({ color: 0x2c1608, roughness: 0.88 });
+    const trimGoldMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.36 });
+    const trimRedMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.44 });
+    const brassMat = new THREE.MeshStandardMaterial({
+      color: 0xfbbf24,
+      metalness: 0.86,
+      roughness: 0.24,
+    });
     const cushionMat = new THREE.MeshStandardMaterial({
       map: makeDhakaTexture(maxAniso),
-      roughness: 0.85,
+      roughness: 0.86,
     });
+    const lifeVestMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.56 });
+    const ropeMat = new THREE.MeshStandardMaterial({ color: 0xd6b585, roughness: 0.92 });
+    const leatherMat = new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.85 });
 
-    // 1. Open, Hollow Tapered Wooden Hull (Double-ended Nepali Phewa Dhunga)
-    const stations = 14;
-    const profilePts = 9; // port gunwale -> port chine -> keel -> stbd chine -> stbd gunwale
+    const boatHalfLen = 2.40;
+    const boatHalfBeam = 0.68;
+    const hullHalfW = (s: number) => {
+      const beamProfile = Math.pow(Math.max(0.02, 1 - Math.pow(Math.abs(s), 2.18)), 0.62);
+      return Math.max(0.032, boatHalfBeam * beamProfile);
+    };
+    const hullGunwaleY = (s: number) => 0.44 + Math.pow(Math.abs(s), 2.25) * 0.28;
+    const hullKeelY = (s: number) => -0.17 + Math.pow(Math.abs(s), 2.35) * 0.24;
+
+    // 1. Open, Hollow Tapered Wooden Hull (4.8m Double-Ended Pokhara Phewa Dhunga)
+    const stations = 20;
+    const profilePts = 13; // port gunwale -> bilge -> keel -> bilge -> starboard gunwale
     const buildHullGeo = (thicknessOffset: number): THREE.BufferGeometry => {
       const verts: number[] = [];
       const uvs: number[] = [];
       const idx: number[] = [];
       for (let i = 0; i <= stations; i++) {
-        const u = i / stations; // 0 = stern (-1.92), 1 = bow (+1.92)
-        const s = (u - 0.5) * 2; // -1..+1
-        const x = s * 1.92;
-        const beamProfile = Math.pow(Math.max(0.02, 1 - Math.pow(Math.abs(s), 2.15)), 0.62);
-        const halfW = Math.max(0.03, 0.58 * beamProfile + thicknessOffset);
-        const rocker = Math.pow(Math.abs(s), 2.3) * 0.19;
-        const gunwaleY = 0.41 + Math.pow(Math.abs(s), 2.2) * 0.22;
-        const keelY = -0.15 + rocker + Math.max(0, thicknessOffset * -0.8);
+        const u = i / stations; // 0 = stern (-2.40), 1 = bow (+2.40)
+        const s = (u - 0.5) * 2;
+        const x = s * boatHalfLen;
+        const halfW = Math.max(0.028, hullHalfW(s) + thicknessOffset);
+        const gunwaleY = hullGunwaleY(s) + (thicknessOffset < 0 ? -0.01 : 0);
+        const keelY = hullKeelY(s) + Math.max(0, -thicknessOffset * 0.95);
 
         for (let j = 0; j < profilePts; j++) {
-          const v = j / (profilePts - 1); // 0..1 across cross-section
-          const ang = (v - 0.5) * Math.PI; // -pi/2 .. +pi/2
+          const v = j / (profilePts - 1);
+          const ang = (v - 0.5) * Math.PI;
           const pz = Math.sin(ang) * halfW;
-          const depthT = Math.cos(ang);
+          const depthT = Math.pow(Math.max(0, Math.cos(ang)), 0.88);
           const py = gunwaleY - depthT * (gunwaleY - keelY);
           verts.push(x, py, pz);
           uvs.push(u, v);
@@ -4788,159 +5256,390 @@ export function createVehicleMesh(
       return geo;
     };
 
+    // Keep painted outer hull as children[0] so spawnStaticVehicle tints boatHullHex cleanly
     g.add(new THREE.Mesh(buildHullGeo(0), hullPaintMat));
-    g.add(new THREE.Mesh(buildHullGeo(-0.025), innerWoodMat));
+    g.add(new THREE.Mesh(buildHullGeo(-0.028), innerWoodMat));
 
-    // Gunwale rails + vibrant Pokhara trim stripe along both sides
+    // Keel skeg & stern rudder blade below the waterline
+    const keelSkeg = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.08, 0.055), darkKeelMat);
+    keelSkeg.position.set(-0.05, -0.175, 0);
+    g.add(keelSkeg);
+
+    const rudder = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, 0.032), teakMat);
+    rudder.position.set(-2.06, -0.04, 0);
+    rudder.rotation.z = -0.12;
+    g.add(rudder);
+
+    // Gunwale rails + dual-tone gold/crimson Pokhara trim stripes + brass gunwale bolts
     [-1, 1].forEach((side) => {
       const gunPts: THREE.Vector3[] = [];
       const stripePts: THREE.Vector3[] = [];
-      for (let i = 0; i <= 14; i++) {
-        const u = i / 14;
-        const s = (u - 0.5) * 2;
-        const x = s * 1.92;
-        const beamProfile = Math.pow(Math.max(0.02, 1 - Math.pow(Math.abs(s), 2.15)), 0.62);
-        const halfW = Math.max(0.03, 0.58 * beamProfile);
-        const gunwaleY = 0.41 + Math.pow(Math.abs(s), 2.2) * 0.22;
-        gunPts.push(new THREE.Vector3(x, gunwaleY + 0.015, side * halfW));
-        stripePts.push(new THREE.Vector3(x, gunwaleY - 0.075, side * (halfW + 0.012)));
+      const crimsonPts: THREE.Vector3[] = [];
+      for (let i = 0; i <= 18; i++) {
+        const s = (i / 18 - 0.5) * 2;
+        const x = s * boatHalfLen;
+        const hw = hullHalfW(s);
+        const gy = hullGunwaleY(s);
+        gunPts.push(new THREE.Vector3(x, gy + 0.016, side * hw));
+        stripePts.push(new THREE.Vector3(x, gy - 0.072, side * (hw + 0.011)));
+        crimsonPts.push(new THREE.Vector3(x, gy - 0.118, side * (hw + 0.008)));
       }
       g.add(
         new THREE.Mesh(
-          new THREE.TubeGeometry(new THREE.CatmullRomCurve3(gunPts), 18, 0.032, 7, false),
+          new THREE.TubeGeometry(new THREE.CatmullRomCurve3(gunPts), 22, 0.034, 8, false),
           teakMat
         )
       );
       g.add(
         new THREE.Mesh(
-          new THREE.TubeGeometry(new THREE.CatmullRomCurve3(stripePts), 18, 0.022, 6, false),
+          new THREE.TubeGeometry(new THREE.CatmullRomCurve3(stripePts), 22, 0.02, 6, false),
           trimGoldMat
+        )
+      );
+      g.add(
+        new THREE.Mesh(
+          new THREE.TubeGeometry(new THREE.CatmullRomCurve3(crimsonPts), 22, 0.014, 6, false),
+          trimRedMat
+        )
+      );
+
+      for (let b = -4; b <= 4; b++) {
+        const s = (b * 0.42) / boatHalfLen;
+        const bolt = new THREE.Mesh(new THREE.SphereGeometry(0.012, 6, 6), brassMat);
+        bolt.position.set(b * 0.42, hullGunwaleY(s) + 0.044, side * hullHalfW(s));
+        g.add(bolt);
+      }
+    });
+
+    // 2. Curved U-Shaped Interior Ribs + Slatted Teak Bilge Floorboards
+    [-1.44, -0.96, -0.48, 0.0, 0.48, 0.96, 1.44].forEach((rx) => {
+      const s = rx / boatHalfLen;
+      const hw = Math.max(0.16, hullHalfW(s) - 0.032);
+      const gy = hullGunwaleY(s) - 0.025;
+      const ky = hullKeelY(s) + 0.036;
+      const ribPts: THREE.Vector3[] = [];
+      for (let k = 0; k <= 8; k++) {
+        const ang = (k / 8 - 0.5) * Math.PI;
+        const pz = Math.sin(ang) * hw;
+        const depthT = Math.pow(Math.max(0, Math.cos(ang)), 0.88);
+        const py = gy - depthT * (gy - ky);
+        ribPts.push(new THREE.Vector3(rx, py, pz));
+      }
+      g.add(
+        new THREE.Mesh(
+          new THREE.TubeGeometry(new THREE.CatmullRomCurve3(ribPts), 12, 0.018, 6, false),
+          teakMat
         )
       );
     });
 
-    // 2. Curved Bow & Stern Stemposts + Brass Bow Bell + Stern Flag Mast
-    [1, -1].forEach((dir) => {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.44, 0.075), trimRedMat);
-      post.position.set(dir * 1.93, 0.66, 0);
-      post.rotation.z = -dir * 0.28;
-      g.add(post);
+    for (let f = -2; f <= 2; f++) {
+      const slatLen = f === 0 || Math.abs(f) === 1 ? 3.05 : 2.55;
+      const slat = new THREE.Mesh(new THREE.BoxGeometry(slatLen, 0.022, 0.095), teakMat);
+      slat.position.set(0, -0.025, f * 0.118);
+      g.add(slat);
+    }
+    [-1.08, -0.46, 0.16, 0.78, 1.24].forEach((cx) => {
+      const s = cx / boatHalfLen;
+      const cw = Math.min(0.62, hullHalfW(s) * 0.92);
+      const cleat = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.026, cw), darkKeelMat);
+      cleat.position.set(cx, -0.044, 0);
+      g.add(cleat);
     });
 
-    const bowBell = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.09, 10), brassMat);
-    bowBell.position.set(1.94, 0.9, 0);
-    g.add(bowBell);
+    // 3. Fitted Foredeck & Afterdeck, Brass Cleats, Coiled Rope, Life Jacket & Water Bailer
+    const buildEndDeck = (dir: 1 | -1) => {
+      const deckShape = new THREE.Shape();
+      deckShape.moveTo(dir * 1.48, -0.45);
+      deckShape.lineTo(dir * 2.28, -0.06);
+      deckShape.lineTo(dir * 2.28, 0.06);
+      deckShape.lineTo(dir * 1.48, 0.45);
+      deckShape.closePath();
+      const deckGeo = new THREE.ExtrudeGeometry(deckShape, {
+        depth: 0.036,
+        bevelEnabled: true,
+        bevelSegments: 2,
+        steps: 1,
+        bevelSize: 0.01,
+        bevelThickness: 0.008,
+      });
+      deckGeo.rotateX(-Math.PI / 2);
+      const deckMesh = new THREE.Mesh(deckGeo, teakMat);
+      deckMesh.position.y = 0.50;
+      g.add(deckMesh);
 
-    // Coiled mooring rope on bow deck
-    const ropeMat = new THREE.MeshStandardMaterial({ color: 0xd6b585, roughness: 0.92 });
-    const bowDeck = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.04, 0.42), teakMat);
-    bowDeck.position.set(1.48, 0.43, 0);
-    g.add(bowDeck);
-    for (let r = 0; r < 2; r++) {
-      const coil = new THREE.Mesh(new THREE.TorusGeometry(0.095 - r * 0.025, 0.018, 6, 14), ropeMat);
+      const deckCoaming = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.06, 0.9), trimRedMat);
+      deckCoaming.position.set(dir * 1.48, 0.54, 0);
+      g.add(deckCoaming);
+
+      // Brass mooring T-cleat
+      const cleatStem = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.018, 0.055, 8), brassMat);
+      cleatStem.position.set(dir * 2.02, 0.56, 0);
+      g.add(cleatStem);
+      const cleatBar = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.14, 8), brassMat);
+      cleatBar.rotation.x = Math.PI / 2;
+      cleatBar.position.set(dir * 2.02, 0.59, 0);
+      g.add(cleatBar);
+    };
+    buildEndDeck(1);
+    buildEndDeck(-1);
+
+    // Coiled braided hemp rope on foredeck
+    for (let r = 0; r < 3; r++) {
+      const coil = new THREE.Mesh(new THREE.TorusGeometry(0.115 - r * 0.026, 0.018, 7, 16), ropeMat);
       coil.rotation.x = Math.PI / 2;
-      coil.position.set(1.48, 0.465 + r * 0.015, 0);
+      coil.position.set(1.74, 0.558 + r * 0.014, 0.06);
       g.add(coil);
     }
 
-    // Stern flagpole with Nepali crimson triangle pennant
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.018, 0.78, 8), teakMat);
-    mast.position.set(-1.76, 0.88, 0);
-    g.add(mast);
-    const flagShape = new THREE.Shape();
-    flagShape.moveTo(0, 0);
-    flagShape.lineTo(-0.34, 0.08);
-    flagShape.lineTo(0, 0.24);
-    flagShape.closePath();
-    const flagMesh = new THREE.Mesh(
-      new THREE.ShapeGeometry(flagShape),
-      new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.6, side: THREE.DoubleSide })
-    );
-    flagMesh.position.set(-1.76, 0.98, 0);
-    g.add(flagMesh);
+    // Bright orange safety life jacket stowed on the bow thwart
+    const lifeVestGroup = new THREE.Group();
+    lifeVestGroup.position.set(0.86, 0.305, 0.22);
+    lifeVestGroup.rotation.y = 0.32;
+    const vestRing = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.042, 8, 16), lifeVestMat);
+    vestRing.rotation.x = Math.PI / 2;
+    vestRing.scale.set(1.15, 0.9, 0.72);
+    lifeVestGroup.add(vestRing);
+    const vestStrap = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.032, 0.036), trimGoldMat);
+    vestStrap.position.y = 0.022;
+    lifeVestGroup.add(vestStrap);
+    g.add(lifeVestGroup);
 
-    // 3. Teak Floorboards, Transverse Ribs & 3 Thwart Benches with Dhaka Cushions
-    for (let f = -2; f <= 2; f++) {
-      const slat = new THREE.Mesh(new THREE.BoxGeometry(2.55, 0.024, 0.082), teakMat);
-      slat.position.set(0, -0.02, f * 0.11);
-      g.add(slat);
-    }
-    [-1.05, -0.45, 0.15, 0.75, 1.25].forEach((rx) => {
-      const s = rx / 1.92;
-      const bw = Math.max(0.28, 0.88 * Math.pow(Math.max(0.05, 1 - s * s), 0.55));
-      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.05, bw), teakMat);
-      rib.position.set(rx, -0.01, 0);
-      g.add(rib);
+    // Wooden water bailer scoop (kulo) on floorboards
+    const bailer = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.045, 0.17, 10, 1, true, 0, Math.PI * 1.3), teakMat);
+    bailer.rotation.set(Math.PI / 2, 0.4, 0);
+    bailer.position.set(0.55, 0.015, -0.18);
+    g.add(bailer);
+
+    // 4. Curved Sculpted Bow & Stern Stemposts + Brass Bow Bell + Marigold Garland + Nepali Stern Flag
+    [1, -1].forEach((dir) => {
+      const postShape = new THREE.Shape();
+      postShape.moveTo(-0.04, 0);
+      postShape.quadraticCurveTo(dir * 0.06, 0.25, dir * 0.14, 0.54);
+      postShape.lineTo(dir * 0.04, 0.56);
+      postShape.quadraticCurveTo(-dir * 0.02, 0.26, -0.09, 0);
+      postShape.closePath();
+      const postGeo = new THREE.ExtrudeGeometry(postShape, {
+        depth: 0.068,
+        bevelEnabled: true,
+        bevelSegments: 2,
+        steps: 1,
+        bevelSize: 0.008,
+        bevelThickness: 0.008,
+      });
+      postGeo.translate(0, 0, -0.034);
+      const postMesh = new THREE.Mesh(postGeo, trimRedMat);
+      postMesh.position.set(dir * 2.26, 0.48, 0);
+      g.add(postMesh);
+
+      const postCap = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 8), brassMat);
+      postCap.position.set(dir * 2.36, 1.05, 0);
+      g.add(postCap);
     });
 
-    const benchXs = [-0.95, -0.18, 0.68];
-    benchXs.forEach((bx, bIdx) => {
-      const s = bx / 1.92;
-      const bw = Math.max(0.45, 1.04 * Math.pow(Math.max(0.05, 1 - s * s), 0.58));
-      const bench = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.042, bw), teakMat);
-      bench.position.set(bx, 0.28, 0);
+    const bowBell = new THREE.Mesh(new THREE.ConeGeometry(0.056, 0.095, 12), brassMat);
+    bowBell.position.set(2.38, 0.94, 0);
+    g.add(bowBell);
+
+    // Festive Pokhara marigold garland around bow stempost
+    const marigoldMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.72 });
+    for (let m = 0; m < 7; m++) {
+      const ang = (m / 6 - 0.5) * 1.4;
+      const flower = new THREE.Mesh(new THREE.SphereGeometry(0.026, 7, 7), marigoldMat);
+      flower.position.set(2.26 + Math.cos(ang) * 0.06, 0.78 - Math.abs(ang) * 0.05, Math.sin(ang) * 0.08);
+      g.add(flower);
+    }
+
+    // Stern mast + double-pennant crimson Nepali flag with navy border & sun/moon emblems
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.02, 0.86, 8), teakMat);
+    mast.position.set(-2.14, 0.96, 0);
+    g.add(mast);
+
+    const npBorderShape = new THREE.Shape();
+    npBorderShape.moveTo(0, 0);
+    npBorderShape.lineTo(-0.34, 0.08);
+    npBorderShape.lineTo(-0.14, 0.16);
+    npBorderShape.lineTo(-0.28, 0.25);
+    npBorderShape.lineTo(0, 0.35);
+    npBorderShape.closePath();
+    const npBorderMesh = new THREE.Mesh(
+      new THREE.ShapeGeometry(npBorderShape),
+      new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.58, side: THREE.DoubleSide })
+    );
+    npBorderMesh.position.set(-2.14, 1.03, 0);
+    g.add(npBorderMesh);
+
+    const npInnerShape = new THREE.Shape();
+    npInnerShape.moveTo(-0.015, 0.018);
+    npInnerShape.lineTo(-0.295, 0.086);
+    npInnerShape.lineTo(-0.125, 0.16);
+    npInnerShape.lineTo(-0.245, 0.244);
+    npInnerShape.lineTo(-0.015, 0.326);
+    npInnerShape.closePath();
+    const npInnerMesh = new THREE.Mesh(
+      new THREE.ShapeGeometry(npInnerShape),
+      new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.58, side: THREE.DoubleSide })
+    );
+    npInnerMesh.position.set(-2.14, 1.03, 0.002);
+    g.add(npInnerMesh);
+
+    const emblemMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+    [-0.003, 0.005].forEach((ez) => {
+      const sunDot = new THREE.Mesh(new THREE.CircleGeometry(0.022, 10), emblemMat);
+      sunDot.position.set(-2.22, 1.12, ez);
+      g.add(sunDot);
+      const moonDot = new THREE.Mesh(new THREE.CircleGeometry(0.018, 10), emblemMat);
+      moonDot.position.set(-2.20, 1.24, ez);
+      g.add(moonDot);
+    });
+
+    // 5. Three Wooden Thwart Benches with Dhaka & Crimson Cushions (Rower cushion top at y = 0.305)
+    const benchSpecs = [
+      { x: -1.16, hasBackrest: true, isDhaka: false },
+      { x: -0.22, hasBackrest: false, isDhaka: true }, // Hero rower seat: cushion top = 0.305
+      { x: 0.86, hasBackrest: false, isDhaka: false },
+    ];
+    benchSpecs.forEach(({ x: bx, hasBackrest, isDhaka }) => {
+      const s = bx / boatHalfLen;
+      const bw = Math.max(0.58, hullHalfW(s) * 1.94);
+      const bench = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.038, bw), teakMat);
+      bench.position.set(bx, 0.242, 0);
       g.add(bench);
+
+      // Vertical under-bench knee supports to hull floor
+      [-bw * 0.34, bw * 0.34].forEach((sz) => {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.22, 0.045), darkKeelMat);
+        leg.position.set(bx, 0.12, sz);
+        g.add(leg);
+      });
+
       const cushion = new THREE.Mesh(
-        new THREE.BoxGeometry(0.24, 0.048, bw * 0.74),
-        bIdx === 1 ? cushionMat : trimRedMat
+        new THREE.BoxGeometry(0.26, 0.044, bw * 0.72),
+        isDhaka ? cushionMat : trimRedMat
       );
-      cushion.position.set(bx, 0.32, 0);
+      cushion.position.set(bx, 0.283, isDhaka ? 0 : -0.03); // top = 0.305
       g.add(cushion);
+
+      if (hasBackrest) {
+        const backRail = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.18, bw * 0.84), teakMat);
+        backRail.position.set(bx - 0.14, 0.42, 0);
+        backRail.rotation.z = 0.16;
+        g.add(backRail);
+      }
     });
 
     // Painted Phewa Boat Nameplate on port & starboard mid-hull
     const boatSignTex = makeSignTexture('फेवा डुङ्गा · ०४', '#0369a1', '#fef08a', maxAniso);
     const boatSignMat = new THREE.MeshBasicMaterial({ map: boatSignTex });
     [-1, 1].forEach((side) => {
-      const plaque = new THREE.Mesh(new THREE.PlaneGeometry(0.82, 0.18), boatSignMat);
-      plaque.position.set(0.22, 0.27, side * 0.578);
+      const s = 0.24 / boatHalfLen;
+      const hw = hullHalfW(s);
+      const plaque = new THREE.Mesh(new THREE.PlaneGeometry(0.96, 0.19), boatSignMat);
+      plaque.position.set(0.24, 0.24, side * (hw + 0.008));
       if (side < 0) plaque.rotation.y = Math.PI;
       g.add(plaque);
     });
 
-    // 4. Articulated Twin Wooden Oars on Brass Oarlocks
+    // 6. Articulated Full-Length Twin Wooden Oars on Brass U-Oarlocks (Inboard Handles Meet Rower Hands!)
     const oars: THREE.Object3D[] = [];
     [-1, 1].forEach((side) => {
-      const oarlock = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.09, 8), brassMat);
-      oarlock.position.set(0.04, 0.44, side * 0.57);
-      g.add(oarlock);
+      const lockX = 0.14;
+      const lockY = 0.47;
+      const lockZ = side * 0.66;
+
+      const oarlockBase = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.075, 8), brassMat);
+      oarlockBase.position.set(lockX, lockY - 0.035, lockZ);
+      g.add(oarlockBase);
+      const oarlockHorn = new THREE.Mesh(
+        new THREE.TorusGeometry(0.032, 0.009, 6, 12, Math.PI * 1.2),
+        brassMat
+      );
+      oarlockHorn.rotation.z = Math.PI * 0.9;
+      oarlockHorn.position.set(lockX, lockY + 0.006, lockZ);
+      g.add(oarlockHorn);
 
       const oarPivot = new THREE.Group();
-      oarPivot.position.set(0.04, 0.48, side * 0.57);
+      oarPivot.position.set(lockX, lockY, lockZ);
       oarPivot.userData.side = side;
 
-      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.02, 1.48, 8), teakMat);
-      shaft.rotation.x = Math.PI / 2;
-      shaft.rotation.z = side * 0.18;
-      shaft.position.set(-0.08, -0.06, side * 0.56);
+      // Span from inboard hero hand (0.04, 0.13, -side * 0.39) through pivot (0,0,0) to outboard tip (-0.14, -0.455, side * 1.36)
+      const inboardPt = new THREE.Vector3(0.04, 0.13, -side * 0.39);
+      const outboardPt = new THREE.Vector3(-0.14, -0.455, side * 1.36);
+      const oarDir = outboardPt.clone().sub(inboardPt);
+      const oarLen = oarDir.length();
+      const oarMid = inboardPt.clone().add(outboardPt).multiplyScalar(0.5);
+      const shaftQuat = new THREE.Quaternion().setFromUnitVectors(
+        new THREE.Vector3(0, 1, 0),
+        oarDir.clone().normalize()
+      );
+
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.021, oarLen, 10), teakMat);
+      shaft.position.copy(oarMid);
+      shaft.quaternion.copy(shaftQuat);
       oarPivot.add(shaft);
 
-      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.02, 0.44), trimGoldMat);
-      blade.rotation.x = -0.35 * side;
-      blade.position.set(-0.24, -0.22, side * 1.18);
+      // Carved grip handle at inboard end
+      const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.019, 0.20, 10), leatherMat);
+      grip.position.copy(inboardPt).lerp(outboardPt, 0.055);
+      grip.quaternion.copy(shaftQuat);
+      oarPivot.add(grip);
+
+      // Leather oarlock sleeve collar right at pivot
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.14, 10), leatherMat);
+      collar.quaternion.copy(shaftQuat);
+      oarPivot.add(collar);
+
+      // Sculpted tapered wooden paddle blade dipped into Phewa Lake
+      const bladeShape = new THREE.Shape();
+      bladeShape.moveTo(-0.024, 0);
+      bladeShape.quadraticCurveTo(-0.088, 0.22, -0.072, 0.48);
+      bladeShape.quadraticCurveTo(0, 0.54, 0.072, 0.48);
+      bladeShape.quadraticCurveTo(0.088, 0.22, 0.024, 0);
+      bladeShape.closePath();
+      const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, {
+        depth: 0.016,
+        bevelEnabled: true,
+        bevelSegments: 2,
+        steps: 1,
+        bevelSize: 0.004,
+        bevelThickness: 0.004,
+      });
+      bladeGeo.translate(0, 0, -0.008);
+      const blade = new THREE.Mesh(bladeGeo, trimGoldMat);
+      blade.position.copy(inboardPt).lerp(outboardPt, 0.80);
+      blade.quaternion.copy(shaftQuat);
+      blade.rotateY(Math.PI / 2);
       oarPivot.add(blade);
+
+      const bladeStripe = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.14, 0.135), trimRedMat);
+      bladeStripe.position.copy(inboardPt).lerp(outboardPt, 0.94);
+      bladeStripe.quaternion.copy(shaftQuat);
+      oarPivot.add(bladeStripe);
 
       g.add(oarPivot);
       oars.push(oarPivot);
     });
     g.userData.oars = oars;
 
-    // 5. Subtle Animated Water Wake Foam Rings around Bow & Stern
+    // 7. Animated Multi-Ring Water Wake Foam around Bow & Stern
     const wakeGroup = new THREE.Group();
     const wakeMat = new THREE.MeshBasicMaterial({
       color: 0xe0f2fe,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.46,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    const wakeRingGeo = new THREE.RingGeometry(0.18, 0.34, 14);
-    wakeRingGeo.rotateX(-Math.PI / 2);
-    [-1.75, 1.75].forEach((wx, idx) => {
-      const ring = new THREE.Mesh(wakeRingGeo, wakeMat);
-      ring.position.set(idx === 0 ? wx : wx, 0.01, 0);
-      wakeGroup.add(ring);
-    });
+    const bowRingGeo = new THREE.RingGeometry(0.18, 0.36, 16);
+    bowRingGeo.rotateX(-Math.PI / 2);
+    const sternRingGeo = new THREE.RingGeometry(0.24, 0.48, 16);
+    sternRingGeo.rotateX(-Math.PI / 2);
+    const bowWake = new THREE.Mesh(bowRingGeo, wakeMat);
+    bowWake.position.set(2.18, -0.03, 0);
+    wakeGroup.add(bowWake);
+    const sternWake = new THREE.Mesh(sternRingGeo, wakeMat);
+    sternWake.position.set(-2.22, -0.03, 0);
+    wakeGroup.add(sternWake);
     wakeGroup.visible = false;
     g.add(wakeGroup);
     g.userData.wakeGroup = wakeGroup;
@@ -4950,7 +5649,7 @@ export function createVehicleMesh(
     g.add(npcRiderGroup);
     g.userData.npcRiderGroup = npcRiderGroup;
     g.userData.vehicleKind = kind;
-    g.userData.driverSeat = { x: -0.18, y: 0.96, z: 0, pose: 'boat' };
+    g.userData.driverSeat = { x: -0.22, y: 0.305, z: 0, pose: 'boat' };
 
     return g;
   }
@@ -8801,269 +9500,308 @@ export function createMarigoldGarlandMesh(): THREE.Group {
   return g;
 }
 
+interface TreeBlueprint {
+  baseY: number;
+  baseMeshes: THREE.Mesh[];
+  canopyMeshes: THREE.Mesh[];
+  contactShadowScale: [number, number, number];
+}
+
+const REALISTIC_TREE_BLUEPRINT_CACHE = new Map<string, TreeBlueprint>();
+
 export function createRealisticTree(
   variant: 'peepal' | 'blossom' = 'peepal',
   withPlanter = true,
   maxAniso = 4
 ): { group: THREE.Group; canopyGroup: THREE.Group } {
-  const group = new THREE.Group();
-  const { barkTex, barkBump, leafTex, sprigTex } = getTreeTextures(variant, maxAniso);
+  const cacheKey = `${variant}_${withPlanter ? 'p' : 'n'}`;
+  let bp = REALISTIC_TREE_BLUEPRINT_CACHE.get(cacheKey);
 
-  group.add(createContactShadow(0.84, 0.84, 0.44));
+  if (!bp) {
+    const { barkTex, barkBump, leafTex, sprigTex } = getTreeTextures(variant, maxAniso);
+    const baseTemp = new THREE.Group();
+    const canopyTemp = new THREE.Group();
 
-  const stoneMat = new THREE.MeshStandardMaterial({ color: 0x8c8275, roughness: 0.88 });
-  if (withPlanter) {
-    // Traditional octagonal Kathmandu Chautara brick planter with sandstone coping
-    const planterBrick = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.49, 0.53, 0.18, 8),
-      new THREE.MeshStandardMaterial({
-        map: makeTerracottaTexture('#8c3919', maxAniso),
-        roughness: 0.86,
-      })
-    );
-    planterBrick.position.y = 0.09;
-    group.add(planterBrick);
+    const stoneMat = new THREE.MeshStandardMaterial({ color: 0x8c8275, roughness: 0.88 });
+    const noShadowMats = new Set<THREE.Material>();
 
-    const copingSlab = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.52, 0.52, 0.045, 8),
-      stoneMat
-    );
-    copingSlab.position.y = 0.185;
-    group.add(copingSlab);
-
-    const soil = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.43, 0.43, 0.055, 8),
-      new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.95 })
-    );
-    soil.position.y = 0.19;
-    group.add(soil);
-  } else {
-    // Natural mossy earth mound & weathered base stones
-    const mound = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.36, 0.56, 0.14, 12),
-      new THREE.MeshStandardMaterial({ color: 0x3f4f28, roughness: 0.95 })
-    );
-    mound.position.y = 0.07;
-    group.add(mound);
-  }
-
-  const barkMat = new THREE.MeshStandardMaterial({
-    map: barkTex,
-    bumpMap: barkBump,
-    bumpScale: 0.022,
-    roughness: 0.9,
-  });
-
-  const baseY = withPlanter ? 0.19 : 0.06;
-
-  // Exposed twisting flared buttress roots + mossy root pebbles
-  for (let r = 0; r < 6; r++) {
-    const a = (r * Math.PI * 2) / 6 + (r % 2) * 0.18;
-    const rootReach = 0.3 + (r % 2) * 0.06;
-    const rootCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, baseY + 0.3, 0),
-      new THREE.Vector3(Math.cos(a) * 0.15, baseY + 0.12, Math.sin(a) * 0.15),
-      new THREE.Vector3(
-        Math.cos(a + 0.14) * rootReach,
-        baseY + 0.01,
-        Math.sin(a + 0.14) * rootReach
-      ),
-    ]);
-    group.add(new THREE.Mesh(new THREE.TubeGeometry(rootCurve, 9, 0.048, 7, false), barkMat));
-
-    if (r % 2 === 0) {
-      const pebble = new THREE.Mesh(new THREE.DodecahedronGeometry(0.055, 0), stoneMat);
-      pebble.scale.set(1.2, 0.65, 1.0);
-      pebble.position.set(
-        Math.cos(a + 0.4) * 0.28,
-        baseY + 0.02,
-        Math.sin(a + 0.4) * 0.28
+    if (withPlanter) {
+      // Traditional octagonal Kathmandu Chautara brick planter with sandstone coping
+      const planterBrick = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.49, 0.53, 0.18, 8),
+        new THREE.MeshStandardMaterial({
+          map: makeTerracottaTexture('#8c3919', maxAniso),
+          roughness: 0.86,
+        })
       );
-      group.add(pebble);
-    }
-  }
+      planterBrick.position.y = 0.09;
+      baseTemp.add(planterBrick);
 
-  // Naturally curved gnarled Lathe trunk with slight organic lean
-  const trunkProfile = [
-    new THREE.Vector2(0.19, 0),
-    new THREE.Vector2(0.145, 0.32),
-    new THREE.Vector2(0.125, 0.72),
-    new THREE.Vector2(0.112, 1.16),
-    new THREE.Vector2(0.095, 1.54),
-    new THREE.Vector2(0.072, 1.82),
-  ];
-  const trunk = new THREE.Mesh(new THREE.LatheGeometry(trunkProfile, 14), barkMat);
-  trunk.position.y = baseY;
-  group.add(trunk);
-
-  // Upper swaying boughs + secondary twigs + alpha-cutout botanical leaf sprays
-  const canopyGroup = new THREE.Group();
-  canopyGroup.position.set(0, baseY + 1.54, 0);
-  group.add(canopyGroup);
-
-  const twigTips: THREE.Vector3[] = [];
-  const limbAngles = [0.15, 1.22, 2.32, 3.38, 4.46, 5.48];
-  limbAngles.forEach((a, idx) => {
-    const reach = 0.78 + (idx % 3) * 0.14;
-    const rise = 0.58 + (idx % 2) * 0.24;
-    const midPt = new THREE.Vector3(
-      Math.cos(a) * (reach * 0.48),
-      rise * 0.52,
-      Math.sin(a) * (reach * 0.48)
-    );
-    const tipPt = new THREE.Vector3(Math.cos(a) * reach, rise, Math.sin(a) * reach);
-    const limbCurve = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0, 0), midPt, tipPt]);
-    canopyGroup.add(new THREE.Mesh(new THREE.TubeGeometry(limbCurve, 9, 0.045, 7, false), barkMat));
-    twigTips.push(tipPt);
-
-    // Secondary forked twigs sprouting upward and outward from each main limb
-    for (const side of [-1, 1]) {
-      const subAngle = a + side * 0.48;
-      const subLen = 0.42 + (idx % 2) * 0.1;
-      const subTip = new THREE.Vector3(
-        midPt.x + Math.cos(subAngle) * subLen,
-        midPt.y + 0.38 + (side > 0 ? 0.12 : 0),
-        midPt.z + Math.sin(subAngle) * subLen
+      const copingSlab = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.52, 0.52, 0.045, 8),
+        stoneMat
       );
-      const twigCurve = new THREE.CatmullRomCurve3([
-        midPt.clone(),
-        midPt.clone().lerp(subTip, 0.5).add(new THREE.Vector3(0, 0.08, 0)),
-        subTip,
-      ]);
-      canopyGroup.add(
-        new THREE.Mesh(new THREE.TubeGeometry(twigCurve, 6, 0.022, 6, false), barkMat)
+      copingSlab.position.y = 0.185;
+      baseTemp.add(copingSlab);
+
+      const soil = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.43, 0.43, 0.055, 8),
+        new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.95 })
       );
-      twigTips.push(subTip);
+      soil.position.y = 0.19;
+      baseTemp.add(soil);
+    } else {
+      // Natural mossy earth mound & weathered base stones
+      const mound = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.36, 0.56, 0.14, 10),
+        new THREE.MeshStandardMaterial({ color: 0x3f4f28, roughness: 0.95 })
+      );
+      mound.position.y = 0.07;
+      baseTemp.add(mound);
     }
 
-    // Slender hanging Peepal aerial tendrils from lower boughs
-    if (variant === 'peepal' && idx % 2 === 0) {
-      const vineCurve = new THREE.CatmullRomCurve3([
-        midPt.clone(),
-        new THREE.Vector3(midPt.x * 1.08, midPt.y - 0.34, midPt.z * 1.08),
-        new THREE.Vector3(midPt.x * 1.12, midPt.y - 0.68, midPt.z * 1.12),
-      ]);
-      canopyGroup.add(
-        new THREE.Mesh(new THREE.TubeGeometry(vineCurve, 6, 0.011, 5, false), barkMat)
-      );
-    }
-  });
-
-  // Shaded inner foliage core for realistic crown density (not hollow!)
-  const innerCoreMat = new THREE.MeshStandardMaterial({
-    map: leafTex,
-    color: 0x1d4b22,
-    roughness: 0.92,
-  });
-  const coreSpecs: [number, number, number, number][] = [
-    [0, 0.68, 0, 0.44],
-    [-0.36, 0.5, 0.24, 0.32],
-    [0.38, 0.54, -0.2, 0.32],
-    [0.04, 0.88, 0.08, 0.34],
-  ];
-  coreSpecs.forEach(([cx, cy, cz, cr]) => {
-    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(cr, 1), innerCoreMat);
-    core.scale.set(1.12, 0.85, 1.08);
-    core.position.set(cx, cy, cz);
-    canopyGroup.add(core);
-  });
-
-  // Curved alpha-cutout botanical leaf sprig cards with dappled leaf shadows
-  const sprigGeo = new THREE.PlaneGeometry(0.76, 0.8, 3, 3);
-  const sPos = sprigGeo.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < sPos.count; i++) {
-    const sx = sPos.getX(i);
-    const sy = sPos.getY(i);
-    // Gentle botanical arch/cup so every sprig catches directional sunlight naturally
-    sPos.setZ(i, -(sx * sx + sy * sy) * 0.42);
-  }
-  sprigGeo.computeVertexNormals();
-
-  const sprigMatSun = new THREE.MeshStandardMaterial({
-    map: sprigTex,
-    alphaTest: 0.36,
-    side: THREE.DoubleSide,
-    roughness: 0.72,
-    color: 0xf7fee7,
-  });
-  const sprigMatMid = new THREE.MeshStandardMaterial({
-    map: sprigTex,
-    alphaTest: 0.36,
-    side: THREE.DoubleSide,
-    roughness: 0.78,
-    color: 0xd9f99d,
-  });
-  const sprigDepthMat = new THREE.MeshDepthMaterial({
-    depthPacking: THREE.RGBADepthPacking,
-    map: sprigTex,
-    alphaTest: 0.36,
-  });
-
-  const addSprigCluster = (center: THREE.Vector3, scale: number, seed: number) => {
-    for (let p = 0; p < 2; p++) {
-      const card = new THREE.Mesh(sprigGeo, (seed + p) % 3 === 0 ? sprigMatMid : sprigMatSun);
-      card.customDepthMaterial = sprigDepthMat;
-      card.position.copy(center);
-      card.rotation.set(
-        ((seed % 5) - 2) * 0.24 + p * 0.38,
-        seed * 1.15 + p * 1.48,
-        ((seed % 3) - 1) * 0.3
-      );
-      card.scale.setScalar(scale * (p === 0 ? 1.0 : 0.88));
-      canopyGroup.add(card);
-    }
-  };
-
-  twigTips.forEach((tip, idx) => {
-    addSprigCluster(tip, idx < 6 ? 1.08 : 0.92, idx);
-  });
-
-  // High crown zenith sprig clusters
-  const apexPts: [number, number, number][] = [
-    [0, 1.18, 0],
-    [-0.38, 1.02, 0.24],
-    [0.36, 1.04, -0.22],
-    [0.12, 1.06, 0.42],
-    [-0.14, 1.0, -0.4],
-  ];
-  apexPts.forEach(([ax, ay, az], idx) => {
-    addSprigCluster(new THREE.Vector3(ax, ay, az), 1.02, idx + 20);
-  });
-
-  // Multi-petal 3D blossom clusters on flowering Laliguras/Sakura-style street trees
-  if (variant === 'blossom') {
-    const petalMatA = new THREE.MeshStandardMaterial({
-      color: 0xe11d48,
-      roughness: 0.48,
-      side: THREE.DoubleSide,
+    const barkMat = new THREE.MeshStandardMaterial({
+      map: barkTex,
+      bumpMap: barkBump,
+      bumpScale: 0.022,
+      roughness: 0.9,
     });
-    const petalMatB = new THREE.MeshStandardMaterial({
-      color: 0xfb7185,
-      roughness: 0.46,
-      side: THREE.DoubleSide,
+
+    const baseY = withPlanter ? 0.19 : 0.06;
+
+    // Exposed twisting flared buttress roots + mossy root pebbles
+    for (let r = 0; r < 6; r++) {
+      const a = (r * Math.PI * 2) / 6 + (r % 2) * 0.18;
+      const rootReach = 0.3 + (r % 2) * 0.06;
+      const rootCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, baseY + 0.3, 0),
+        new THREE.Vector3(Math.cos(a) * 0.15, baseY + 0.12, Math.sin(a) * 0.15),
+        new THREE.Vector3(
+          Math.cos(a + 0.14) * rootReach,
+          baseY + 0.01,
+          Math.sin(a + 0.14) * rootReach
+        ),
+      ]);
+      baseTemp.add(new THREE.Mesh(new THREE.TubeGeometry(rootCurve, 7, 0.048, 6, false), barkMat));
+
+      if (r % 2 === 0) {
+        const pebble = new THREE.Mesh(new THREE.DodecahedronGeometry(0.055, 0), stoneMat);
+        pebble.scale.set(1.2, 0.65, 1.0);
+        pebble.position.set(
+          Math.cos(a + 0.4) * 0.28,
+          baseY + 0.02,
+          Math.sin(a + 0.4) * 0.28
+        );
+        baseTemp.add(pebble);
+      }
+    }
+
+    // Naturally curved gnarled Lathe trunk with slight organic lean
+    const trunkProfile = [
+      new THREE.Vector2(0.19, 0),
+      new THREE.Vector2(0.145, 0.32),
+      new THREE.Vector2(0.125, 0.72),
+      new THREE.Vector2(0.112, 1.16),
+      new THREE.Vector2(0.095, 1.54),
+      new THREE.Vector2(0.072, 1.82),
+    ];
+    const trunk = new THREE.Mesh(new THREE.LatheGeometry(trunkProfile, 12), barkMat);
+    trunk.position.y = baseY;
+    baseTemp.add(trunk);
+
+    const twigTips: THREE.Vector3[] = [];
+    const limbAngles = [0.15, 1.22, 2.32, 3.38, 4.46, 5.48];
+    limbAngles.forEach((a, idx) => {
+      const reach = 0.78 + (idx % 3) * 0.14;
+      const rise = 0.58 + (idx % 2) * 0.24;
+      const midPt = new THREE.Vector3(
+        Math.cos(a) * (reach * 0.48),
+        rise * 0.52,
+        Math.sin(a) * (reach * 0.48)
+      );
+      const tipPt = new THREE.Vector3(Math.cos(a) * reach, rise, Math.sin(a) * reach);
+      const limbCurve = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0, 0), midPt, tipPt]);
+      canopyTemp.add(new THREE.Mesh(new THREE.TubeGeometry(limbCurve, 7, 0.045, 6, false), barkMat));
+      twigTips.push(tipPt);
+
+      // Secondary forked twigs sprouting upward and outward from each main limb
+      for (const side of [-1, 1]) {
+        const subAngle = a + side * 0.48;
+        const subLen = 0.42 + (idx % 2) * 0.1;
+        const subTip = new THREE.Vector3(
+          midPt.x + Math.cos(subAngle) * subLen,
+          midPt.y + 0.38 + (side > 0 ? 0.12 : 0),
+          midPt.z + Math.sin(subAngle) * subLen
+        );
+        const twigCurve = new THREE.CatmullRomCurve3([
+          midPt.clone(),
+          midPt.clone().lerp(subTip, 0.5).add(new THREE.Vector3(0, 0.08, 0)),
+          subTip,
+        ]);
+        canopyTemp.add(
+          new THREE.Mesh(new THREE.TubeGeometry(twigCurve, 5, 0.022, 5, false), barkMat)
+        );
+        twigTips.push(subTip);
+      }
+
+      // Slender hanging Peepal aerial tendrils from lower boughs
+      if (variant === 'peepal' && idx % 2 === 0) {
+        const vineCurve = new THREE.CatmullRomCurve3([
+          midPt.clone(),
+          new THREE.Vector3(midPt.x * 1.08, midPt.y - 0.34, midPt.z * 1.08),
+          new THREE.Vector3(midPt.x * 1.12, midPt.y - 0.68, midPt.z * 1.12),
+        ]);
+        canopyTemp.add(
+          new THREE.Mesh(new THREE.TubeGeometry(vineCurve, 5, 0.011, 4, false), barkMat)
+        );
+      }
     });
-    const stamenMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, roughness: 0.4 });
-    const petalGeo = new THREE.CircleGeometry(0.036, 6);
+
+    // Shaded inner foliage core for realistic crown density (casts soft canopy shadow!)
+    const innerCoreMat = new THREE.MeshStandardMaterial({
+      map: leafTex,
+      color: 0x1d4b22,
+      roughness: 0.92,
+    });
+    const coreSpecs: [number, number, number, number][] = [
+      [0, 0.68, 0, 0.44],
+      [-0.36, 0.5, 0.24, 0.32],
+      [0.38, 0.54, -0.2, 0.32],
+      [0.04, 0.88, 0.08, 0.34],
+    ];
+    coreSpecs.forEach(([cx, cy, cz, cr]) => {
+      const core = new THREE.Mesh(new THREE.IcosahedronGeometry(cr, 1), innerCoreMat);
+      core.scale.set(1.12, 0.85, 1.08);
+      core.position.set(cx, cy, cz);
+      canopyTemp.add(core);
+    });
+
+    // Curved alpha-cutout botanical leaf sprig cards (merged per material; inner core handles canopy shadows)
+    const sprigGeo = new THREE.PlaneGeometry(0.76, 0.8, 2, 2);
+    const sPos = sprigGeo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < sPos.count; i++) {
+      const sx = sPos.getX(i);
+      const sy = sPos.getY(i);
+      sPos.setZ(i, -(sx * sx + sy * sy) * 0.42);
+    }
+    sprigGeo.computeVertexNormals();
+
+    const sprigMatSun = new THREE.MeshStandardMaterial({
+      map: sprigTex,
+      alphaTest: 0.36,
+      side: THREE.DoubleSide,
+      roughness: 0.72,
+      color: 0xf7fee7,
+    });
+    const sprigMatMid = new THREE.MeshStandardMaterial({
+      map: sprigTex,
+      alphaTest: 0.36,
+      side: THREE.DoubleSide,
+      roughness: 0.78,
+      color: 0xd9f99d,
+    });
+    noShadowMats.add(sprigMatSun);
+    noShadowMats.add(sprigMatMid);
+
+    const addSprigCluster = (center: THREE.Vector3, scale: number, seed: number) => {
+      for (let p = 0; p < 2; p++) {
+        const card = new THREE.Mesh(sprigGeo, (seed + p) % 3 === 0 ? sprigMatMid : sprigMatSun);
+        card.position.copy(center);
+        card.rotation.set(
+          ((seed % 5) - 2) * 0.24 + p * 0.38,
+          seed * 1.15 + p * 1.48,
+          ((seed % 3) - 1) * 0.3
+        );
+        card.scale.setScalar(scale * (p === 0 ? 1.0 : 0.88));
+        canopyTemp.add(card);
+      }
+    };
 
     twigTips.forEach((tip, idx) => {
-      const flower = new THREE.Group();
-      flower.position.copy(tip).add(new THREE.Vector3(0, 0.08, 0));
-      flower.rotation.set((idx % 3) * 0.3, idx * 0.9, 0.25);
-
-      for (let p = 0; p < 5; p++) {
-        const pa = (p * Math.PI * 2) / 5;
-        const pet = new THREE.Mesh(petalGeo, idx % 2 === 0 ? petalMatA : petalMatB);
-        pet.position.set(Math.cos(pa) * 0.032, 0.008, Math.sin(pa) * 0.032);
-        pet.rotation.x = -Math.PI * 0.36;
-        pet.rotation.z = -pa;
-        flower.add(pet);
-      }
-      const center = new THREE.Mesh(new THREE.SphereGeometry(0.015, 6, 6), stamenMat);
-      center.position.y = 0.012;
-      flower.add(center);
-      canopyGroup.add(flower);
+      addSprigCluster(tip, idx < 6 ? 1.08 : 0.92, idx);
     });
+
+    const apexPts: [number, number, number][] = [
+      [0, 1.18, 0],
+      [-0.38, 1.02, 0.24],
+      [0.36, 1.04, -0.22],
+      [0.12, 1.06, 0.42],
+      [-0.14, 1.0, -0.4],
+    ];
+    apexPts.forEach(([ax, ay, az], idx) => {
+      addSprigCluster(new THREE.Vector3(ax, ay, az), 1.02, idx + 20);
+    });
+
+    // Multi-petal 3D blossom clusters merged into 3 draw calls instead of 108 per tree!
+    if (variant === 'blossom') {
+      const petalMatA = new THREE.MeshStandardMaterial({
+        color: 0xe11d48,
+        roughness: 0.48,
+        side: THREE.DoubleSide,
+      });
+      const petalMatB = new THREE.MeshStandardMaterial({
+        color: 0xfb7185,
+        roughness: 0.46,
+        side: THREE.DoubleSide,
+      });
+      const stamenMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, roughness: 0.4 });
+      noShadowMats.add(petalMatA);
+      noShadowMats.add(petalMatB);
+      noShadowMats.add(stamenMat);
+      const petalGeo = new THREE.CircleGeometry(0.036, 5);
+      const stamenGeo = new THREE.SphereGeometry(0.015, 5, 4);
+
+      twigTips.forEach((tip, idx) => {
+        const flower = new THREE.Group();
+        flower.position.copy(tip).add(new THREE.Vector3(0, 0.08, 0));
+        flower.rotation.set((idx % 3) * 0.3, idx * 0.9, 0.25);
+
+        for (let p = 0; p < 5; p++) {
+          const pa = (p * Math.PI * 2) / 5;
+          const pet = new THREE.Mesh(petalGeo, idx % 2 === 0 ? petalMatA : petalMatB);
+          pet.position.set(Math.cos(pa) * 0.032, 0.008, Math.sin(pa) * 0.032);
+          pet.rotation.x = -Math.PI * 0.36;
+          pet.rotation.z = -pa;
+          flower.add(pet);
+        }
+        const center = new THREE.Mesh(stamenGeo, stamenMat);
+        center.position.y = 0.012;
+        flower.add(center);
+        canopyTemp.add(flower);
+      });
+    }
+
+    bp = {
+      baseY,
+      baseMeshes: mergeStaticHierarchyByMaterial(baseTemp, {
+        noShadowMaterials: new Set<THREE.Material>([stoneMat]),
+        markShared: true,
+      }),
+      canopyMeshes: mergeStaticHierarchyByMaterial(canopyTemp, {
+        noShadowMaterials: noShadowMats,
+        markShared: true,
+      }),
+      contactShadowScale: [0.84, 0.84, 0.44],
+    };
+    REALISTIC_TREE_BLUEPRINT_CACHE.set(cacheKey, bp);
   }
+
+  const group = new THREE.Group();
+  group.add(createContactShadow(...bp.contactShadowScale));
+  for (const m of bp.baseMeshes) {
+    const clone = new THREE.Mesh(m.geometry, m.material);
+    if (m.userData.noShadow) clone.userData.noShadow = true;
+    group.add(clone);
+  }
+
+  const canopyGroup = new THREE.Group();
+  canopyGroup.position.set(0, bp.baseY + 1.54, 0);
+  for (const m of bp.canopyMeshes) {
+    const clone = new THREE.Mesh(m.geometry, m.material);
+    if (m.userData.noShadow) clone.userData.noShadow = true;
+    canopyGroup.add(clone);
+  }
+  group.add(canopyGroup);
 
   return { group, canopyGroup };
 }
@@ -9247,7 +9985,32 @@ export function createHeroCharacterMesh(maxAniso = 4): HeroRig {
   });
   const watchDialMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.25 });
 
-  // 2. Relaxed Cropped Medium Charcoal-Grey Cotton Trousers + Folded Ankle Cuffs + Bare Ankles & 5-Toe Feet
+  // 2. Relaxed Cropped Charcoal-Grey Cotton Trousers + Folded Cuffs + Anatomical Ankles & Street Sneakers
+  const heroShoeUpperMat = new THREE.MeshStandardMaterial({
+    color: 0x3b4d5c,
+    roughness: 0.62,
+  });
+  const heroShoeAccentMat = new THREE.MeshStandardMaterial({
+    color: 0xe7decb,
+    roughness: 0.68,
+  });
+  const heroShoeSoleMat = new THREE.MeshStandardMaterial({
+    color: 0xf4efe6,
+    roughness: 0.78,
+  });
+  const heroShoeTreadMat = new THREE.MeshStandardMaterial({
+    color: 0x785032,
+    roughness: 0.9,
+  });
+  const heroLaceMat = new THREE.MeshStandardMaterial({
+    color: 0xfafaf9,
+    roughness: 0.66,
+  });
+  const heroSockMat = new THREE.MeshStandardMaterial({
+    color: 0xd6d3d1,
+    roughness: 0.88,
+  });
+
   const trouserProfile = [
     new THREE.Vector2(0, 0.115),
     new THREE.Vector2(0.058, 0.12),
@@ -9266,7 +10029,19 @@ export function createHeroCharacterMesh(maxAniso = 4): HeroRig {
     legMesh.position.y = -0.62;
     legPivot.add(legMesh);
 
-    addBareAnkleAndFoot(legPivot, xPos, -0.502, trouserMat, skinMat);
+    addDetailedLegAndShoe(legPivot, xPos, {
+      style: 'sneaker',
+      cuffY: -0.502,
+      croppedAnkle: true,
+      trouserMat,
+      skinMat,
+      upperMat: heroShoeUpperMat,
+      accentMat: heroShoeAccentMat,
+      soleMat: heroShoeSoleMat,
+      treadMat: heroShoeTreadMat,
+      laceMat: heroLaceMat,
+      sockMat: heroSockMat,
+    });
     return legPivot;
   };
 
@@ -9390,29 +10165,12 @@ export function createHeroCharacterMesh(maxAniso = 4): HeroRig {
       forearmPivot.add(watchFace);
     }
 
-    const handGroup = new THREE.Group();
-    handGroup.position.set(0, -0.23, 0.008);
-
-    const palm = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.044, 0.044), skinMat);
-    palm.scale.set(0.84, 1, 0.94);
-    handGroup.add(palm);
-
-    [-0.012, -0.004, 0.004, 0.012].forEach((fz, idx) => {
-      const finger = new THREE.Mesh(
-        new THREE.CapsuleGeometry(0.0052, 0.022 - Math.abs(idx - 1.5) * 0.003, 4, 6),
-        skinMat
-      );
-      finger.position.set(0, -0.029, fz);
-      finger.rotation.x = 0.16;
-      handGroup.add(finger);
+    addDetailedHand(forearmPivot, new THREE.Vector3(0, -0.232, 0.006), {
+      isLeft,
+      skinMat,
+      gripCurl: 0.24,
+      handScale: 1.04,
     });
-
-    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.0075, 0.019, 4, 6), skinMat);
-    thumb.position.set(isLeft ? 0.014 : -0.014, -0.011, 0.022);
-    thumb.rotation.set(0.38, 0, isLeft ? -0.34 : 0.34);
-    handGroup.add(thumb);
-
-    forearmPivot.add(handGroup);
     return { armPivot, forearmPivot };
   };
 

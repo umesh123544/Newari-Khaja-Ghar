@@ -5,6 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express, { type Request, type Response } from 'express';
+import { WebSocketServer, WebSocket } from 'ws';
 import {
   GoogleGenAI,
   Modality,
@@ -42,6 +43,18 @@ const ai = geminiApiKey
   : null;
 
 const ttsAi = geminiApiKey
+  ? new GoogleGenAI({
+      apiKey: geminiApiKey,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    })
+  : null;
+
+const liveAi = geminiApiKey
   ? new GoogleGenAI({
       apiKey: geminiApiKey,
       apiVersion: 'v1beta',
@@ -364,7 +377,77 @@ async function synthesizeTtsAudio(
 async function createServer() {
   const app = express();
   const httpServer = http.createServer(app);
-  app.use(express.json({ limit: '64kb' }));
+
+  // Scoped higher body limit for pre-recorded/uploaded audio transcription
+  app.post('/api/transcribe', express.json({ limit: '20mb' }), async (req: Request, res: Response) => {
+    if (!process.env.GEMINI_API_KEY || !ai) {
+      res.status(503).json({
+        error: 'GEMINI_API_KEY is not configured. Check Settings > Secrets.',
+      });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      audioBase64?: unknown;
+      mimeType?: unknown;
+      prompt?: unknown;
+    };
+
+    const audioBase64 = typeof body.audioBase64 === 'string' ? body.audioBase64.trim() : '';
+    const rawMime = typeof body.mimeType === 'string' ? body.mimeType.split(';')[0].trim().toLowerCase() : '';
+    const allowedMimes = new Set([
+      'audio/mp3',
+      'audio/mpeg',
+      'audio/wav',
+      'audio/x-wav',
+      'audio/webm',
+      'audio/ogg',
+      'audio/mp4',
+      'audio/aac',
+      'audio/flac',
+      'audio/x-m4a',
+      'audio/m4a',
+    ]);
+    const mimeType = allowedMimes.has(rawMime) ? rawMime : 'audio/webm';
+    const promptText =
+      typeof body.prompt === 'string' && body.prompt.trim().length > 0
+        ? body.prompt.trim().slice(0, 300)
+        : 'Transcribe this audio accurately with proper punctuation. Preserve Nepali (Devanagari or Roman) and English words naturally.';
+
+    if (!audioBase64 || audioBase64.length < 32) {
+      res.status(400).json({ error: 'Please provide a valid audio clip to transcribe.' });
+      return;
+    }
+
+    try {
+      const response = await withTransientRetry(() =>
+        ai.models.generateContent({
+          model: 'gemini-3.5-transcribe',
+          contents: {
+            parts: [
+              {
+                inlineData: {
+                  mimeType,
+                  data: audioBase64,
+                },
+              },
+              { text: promptText },
+            ],
+          },
+        })
+      );
+
+      res.json({ text: (response.text ?? '').trim() });
+    } catch (err) {
+      const { status, message } = extractGeminiError(
+        err,
+        'Failed to transcribe audio.'
+      );
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.use(express.json({ limit: '512kb' }));
 
   app.post('/api/tts', async (req: Request, res: Response) => {
     const body = (req.body ?? {}) as {
@@ -478,6 +561,327 @@ async function createServer() {
     }
   });
 
+  app.post('/api/maps-grounding', async (req: Request, res: Response) => {
+    if (!process.env.GEMINI_API_KEY || !ai) {
+      res.status(503).json({
+        error: 'GEMINI_API_KEY is not configured. Check Settings > Secrets.',
+      });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      query?: unknown;
+      latitude?: unknown;
+      longitude?: unknown;
+    };
+
+    const query = typeof body.query === 'string' ? body.query.trim().slice(0, 500) : '';
+    if (!query) {
+      res.status(400).json({ error: 'Please enter a place or location question.' });
+      return;
+    }
+
+    const lat = typeof body.latitude === 'number' && Number.isFinite(body.latitude) ? body.latitude : null;
+    const lng = typeof body.longitude === 'number' && Number.isFinite(body.longitude) ? body.longitude : null;
+    const hasLatLng =
+      lat !== null &&
+      lng !== null &&
+      lat >= -90 &&
+      lat <= 90 &&
+      lng >= -180 &&
+      lng <= 180;
+
+    try {
+      const response = await withTransientRetry(() =>
+        ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: query,
+          config: {
+            tools: [{ googleMaps: {} }],
+            ...(hasLatLng
+              ? {
+                  toolConfig: {
+                    retrievalConfig: {
+                      latLng: {
+                        latitude: lat,
+                        longitude: lng,
+                      },
+                    },
+                  },
+                }
+              : {}),
+          },
+        })
+      );
+
+      interface ReviewSnippetOut {
+        text?: string;
+        uri?: string;
+      }
+
+      interface GroundedPlaceOut {
+        title: string;
+        uri: string;
+        placeId?: string;
+        reviewSnippets: ReviewSnippetOut[];
+      }
+
+      const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+      const seenUris = new Set<string>();
+      const places: GroundedPlaceOut[] = [];
+
+      for (const chunk of chunks as Array<{
+        maps?: {
+          uri?: string;
+          title?: string;
+          placeId?: string;
+          placeAnswerSources?: {
+            reviewSnippets?: Array<{
+              uri?: string;
+              reviewUri?: string;
+              text?: string;
+              snippet?: string;
+            }>;
+          };
+        };
+      }>) {
+        const m = chunk?.maps;
+        if (!m?.uri) continue;
+        if (seenUris.has(m.uri)) continue;
+        seenUris.add(m.uri);
+
+        const rawSnippets = m.placeAnswerSources?.reviewSnippets ?? [];
+        const reviewSnippets: ReviewSnippetOut[] = rawSnippets
+          .map((s) => ({
+            text: typeof s.text === 'string' ? s.text : typeof s.snippet === 'string' ? s.snippet : undefined,
+            uri: typeof s.uri === 'string' ? s.uri : typeof s.reviewUri === 'string' ? s.reviewUri : undefined,
+          }))
+          .filter((s) => Boolean(s.text || s.uri));
+
+        places.push({
+          title: m.title || 'View on Google Maps',
+          uri: m.uri,
+          placeId: m.placeId,
+          reviewSnippets,
+        });
+      }
+
+      res.json({
+        text: (response.text ?? '').trim(),
+        places,
+      });
+    } catch (err) {
+      const { status, message } = extractGeminiError(
+        err,
+        'Failed to fetch Google Maps grounded response.'
+      );
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.post('/api/chat', async (req: Request, res: Response) => {
+    if (!process.env.GEMINI_API_KEY || !ai) {
+      res.status(503).json({
+        error: 'GEMINI_API_KEY is not configured. Check Settings > Secrets.',
+      });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      messages?: unknown;
+      model?: unknown;
+      systemInstruction?: unknown;
+    };
+
+    const allowedChatModels = new Set(['gemini-4-hydrogen', 'gemini-3.5-flash-lite']);
+    const selectedModel =
+      typeof body.model === 'string' && allowedChatModels.has(body.model)
+        ? body.model
+        : 'gemini-4-hydrogen';
+
+    const systemInstruction =
+      typeof body.systemInstruction === 'string' && body.systemInstruction.trim().length > 0
+        ? body.systemInstruction.trim().slice(0, 1200)
+        : 'You are a friendly, knowledgeable Nepal & Kathmandu City companion. Help players explore Kathmandu, Pokhara, Bhaktapur, Chitwan, Nagarkot, Newari cuisine, culture, and gameplay tips clearly and concisely.';
+
+    if (!Array.isArray(body.messages) || body.messages.length === 0) {
+      res.status(400).json({ error: 'Please send at least one chat message.' });
+      return;
+    }
+
+    const contents = body.messages
+      .slice(-40)
+      .map((item) => {
+        const m = (item ?? {}) as { role?: unknown; text?: unknown };
+        const text = typeof m.text === 'string' ? m.text.trim().slice(0, 4000) : '';
+        if (!text) return null;
+        return {
+          role: m.role === 'model' ? ('model' as const) : ('user' as const),
+          parts: [{ text }],
+        };
+      })
+      .filter((x): x is { role: 'user' | 'model'; parts: { text: string }[] } => x !== null);
+
+    if (contents.length === 0) {
+      res.status(400).json({ error: 'Chat message cannot be empty.' });
+      return;
+    }
+
+    try {
+      const response = await withTransientRetry(() =>
+        ai.models.generateContent({
+          model: selectedModel,
+          contents,
+          config: {
+            systemInstruction,
+          },
+        })
+      );
+
+      res.json({
+        text: (response.text ?? '').trim(),
+        model: selectedModel,
+      });
+    } catch (err) {
+      const { status, message } = extractGeminiError(
+        err,
+        'Failed to generate chat response.'
+      );
+      res.status(status).json({ error: message });
+    }
+  });
+
+  // Live microphone speech-to-text WebSocket bridge (gemini-3.5-transcribe-live)
+  // Use noServer: true so non-/api/transcribe-live upgrades (such as Vite's client socket) are not aborted.
+  const transcribeWss = new WebSocketServer({ noServer: true });
+  httpServer.on('upgrade', (req, socket, head) => {
+    const pathname = (req.url || '').split('?')[0];
+    if (pathname === '/api/transcribe-live') {
+      transcribeWss.handleUpgrade(req, socket, head, (ws) => {
+        transcribeWss.emit('connection', ws, req);
+      });
+    }
+  });
+
+  transcribeWss.on('connection', (clientWs: WebSocket) => {
+    if (!process.env.GEMINI_API_KEY || !liveAi) {
+      clientWs.send(
+        JSON.stringify({
+          error: 'GEMINI_API_KEY is not configured. Check Settings > Secrets.',
+        })
+      );
+      clientWs.close();
+      return;
+    }
+
+    let closed = false;
+    let sessionRef: {
+      sendRealtimeInput: (input: { audio: { data: string; mimeType: string } }) => void;
+      close: () => void;
+    } | null = null;
+    const pendingAudioChunks: string[] = [];
+
+    const sendSafe = (payload: Record<string, unknown>) => {
+      if (clientWs.readyState === WebSocket.OPEN) {
+        clientWs.send(JSON.stringify(payload));
+      }
+    };
+
+    liveAi.live
+      .connect({
+        model: 'gemini-3.5-transcribe-live',
+        config: {
+          responseModalities: [Modality.TEXT],
+          inputAudioTranscription: {
+            languageCodes: [],
+          },
+        },
+        callbacks: {
+          onopen: () => {
+            sendSafe({ ready: true });
+          },
+          onmessage: (message: LiveServerMessage) => {
+            const content = message.serverContent as
+              | {
+                  interimInputTranscription?: { text?: string };
+                  inputTranscription?: { text?: string };
+                }
+              | undefined;
+            if (content?.interimInputTranscription?.text) {
+              sendSafe({ interimTranscript: content.interimInputTranscription.text });
+            }
+            if (content?.inputTranscription?.text) {
+              sendSafe({ transcript: content.inputTranscription.text });
+            }
+          },
+          onerror: (err: unknown) => {
+            const { message } = extractGeminiError(
+              err,
+              'Live transcription connection error.'
+            );
+            sendSafe({ error: message });
+          },
+          onclose: () => {
+            if (!closed) {
+              closed = true;
+              sendSafe({ closed: true });
+            }
+          },
+        },
+      })
+      .then((session) => {
+        if (closed) {
+          try {
+            session.close();
+          } catch {
+            // ignore
+          }
+          return;
+        }
+        sessionRef = session as unknown as typeof sessionRef;
+        while (pendingAudioChunks.length > 0 && sessionRef) {
+          const chunk = pendingAudioChunks.shift()!;
+          sessionRef.sendRealtimeInput({
+            audio: { data: chunk, mimeType: 'audio/pcm;rate=16000' },
+          });
+        }
+      })
+      .catch((err: unknown) => {
+        const { message } = extractGeminiError(
+          err,
+          'Could not connect to live transcription model.'
+        );
+        sendSafe({ error: message });
+        clientWs.close();
+      });
+
+    clientWs.on('message', (data) => {
+      try {
+        const parsed = JSON.parse(data.toString()) as { audio?: unknown };
+        if (typeof parsed.audio !== 'string' || !parsed.audio) return;
+        if (sessionRef) {
+          sessionRef.sendRealtimeInput({
+            audio: { data: parsed.audio, mimeType: 'audio/pcm;rate=16000' },
+          });
+        } else if (pendingAudioChunks.length < 32) {
+          pendingAudioChunks.push(parsed.audio);
+        }
+      } catch {
+        // ignore malformed client frame
+      }
+    });
+
+    clientWs.on('close', () => {
+      closed = true;
+      try {
+        sessionRef?.close();
+      } catch {
+        // ignore
+      }
+      sessionRef = null;
+    });
+  });
+
   const resolveShareOrigin = (req: Request): string => {
     const host = req.headers['x-forwarded-host'] || req.headers.host;
     if (typeof host === 'string' && host.length > 0) {
@@ -514,12 +918,27 @@ async function createServer() {
     fs.existsSync(path.resolve(__dirname, 'dist', 'index.html'));
 
   if (!isProduction) {
+    // Self-unregister any leftover vite-plugin-pwa dev service worker from earlier dev runs
+    app.get('/dev-sw.js', (_req: Request, res: Response) => {
+      res
+        .status(200)
+        .set({
+          'Content-Type': 'application/javascript; charset=utf-8',
+          'Cache-Control': 'no-store, no-cache, must-revalidate',
+        })
+        .send(
+          `self.addEventListener('install',()=>self.skipWaiting());self.addEventListener('activate',()=>{self.registration.unregister().catch(()=>{});});`
+        );
+    });
+
+    const hmrEnabled = process.env.DISABLE_HMR !== 'true';
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+        hmr: hmrEnabled ? { server: httpServer } : false,
         ws: { server: httpServer },
+        allowedHosts: true,
       },
       appType: 'spa',
     });

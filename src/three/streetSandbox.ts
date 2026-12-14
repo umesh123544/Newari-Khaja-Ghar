@@ -244,6 +244,7 @@ interface ManagedNpc {
   payoutAwarded: boolean;
   isEjectedTemp: boolean;
   isPolice?: boolean;
+  archetypeId?: CustomerArchetypeId;
   stationGuard?: boolean;
   bankId?: string;
   homeX?: number;
@@ -266,6 +267,27 @@ const NEU_KHOJNE_LINES: readonly { np: string; ro: string }[] = [
   { np: 'के निहुँ खोजेको भाई?! आइज भिड्न!', ro: 'Ke nihu khojeko bhai?! Aija bhidna!' },
   { np: 'हेरेर हिँड्न जान्दैनस्?! ल ल भिड्!', ro: 'Herera hidna jandainas?! La la bhid!' },
 ];
+
+const STREET_GREETING_LINES: readonly { np: string; ro: string }[] = [
+  { np: 'नमस्ते भाई! आज कता हिँड्नुभएको?', ro: 'Namaste bhai! Aaja kata hidnubhayeko?' },
+  { np: 'आज काठमाडौँको मौसम कति रमाइलो छ है!', ro: 'Aaja Kathmanduko mausam kati ramailo chha hai!' },
+  { np: 'तातो चिया र सेलरोटी खान आउनुस् न!', ro: 'Tato chiya ra selroti khana aaunus na!' },
+  { np: 'सडकमा गाडी अलि बिस्तारै चलाउनुहोला है!', ro: 'Sadakma gadi ali bistarai chalaunuhola hai!' },
+  { np: 'बिहानैदेखि बजारमा चहलपहल बढेको छ!', ro: 'Bihanaidekhi bazarama chahalpahal badheko chha!' },
+];
+
+const NPC_SPEAKER_LABEL: Record<CustomerArchetypeId, string> = {
+  pasal_dai: 'Pasal Dai',
+  college_didi: 'College Didi',
+  bhaktapur_baje: 'Bhaktapur Baje',
+  sarangi_artist: 'Sarangi Dai',
+  office_kanchha: 'Office Kanchha',
+  mountain_trekker: 'Mountain Trekker',
+  doctor_didi: 'Doctor Didi',
+  festive_aama: 'Festive Aama',
+  local_sahuji: 'Local Sahuji',
+  food_critic: 'Food Critic',
+};
 
 // Pre-allocated scratch vectors & quaternions (zero per-frame allocations)
 const _camGoal = new THREE.Vector3();
@@ -373,8 +395,8 @@ function getVehicleStats(kind: VehicleKind) {
         reverseSpeed: 3.4,
         accel: 7.5,
         turnRate: 2.15,
-        halfLen: 1.92,
-        halfWid: 0.62,
+        halfLen: 2.40,
+        halfWid: 0.69,
         centerOffset: 0,
       };
   }
@@ -739,6 +761,7 @@ export class StreetSandbox {
   private readonly focusCoordsTmp = { x: -1.9, y: 0.02, z: 2.3 };
   private readonly heroCoordsTmp = { x: -1.9, z: 2.3 };
   private lastConfrontSpeakAt = 0;
+  private lastAmbientSpeakAt = 0;
   private lastPoliceSpeakAt = 0;
   private steeringSensitivity = 1.0;
   private activeDensity: CrowdDensityLevel = 'high';
@@ -1661,6 +1684,7 @@ export class StreetSandbox {
       bumpCount: 0,
       payoutAwarded: false,
       isEjectedTemp: false,
+      archetypeId: archetype,
       visible: true,
     });
   }
@@ -2949,7 +2973,7 @@ export class StreetSandbox {
     this.spawnStaticVehicle('parked_pkr_bike', 'motorbike', -256.5, 13.2, -Math.PI / 2);
     this.spawnStaticVehicle('parked_phewa_boat_1', 'boat', -301.2, 14.9, Math.PI * 0.92, 0x0284c7);
     this.spawnStaticVehicle('parked_phewa_boat_2', 'boat', -301.8, 21.1, -Math.PI * 0.88, 0xf59e0b);
-    this.spawnStaticVehicle('parked_phewa_boat_3', 'boat', -305.4, 18.0, Math.PI, 0xdc2626);
+    this.spawnStaticVehicle('parked_phewa_boat_3', 'boat', -306.0, 18.0, Math.PI, 0xdc2626);
     this.spawnStaticVehicle('parked_phewa_boat_4', 'boat', -302.5, 6.5, Math.PI * 0.78, 0x059669);
     this.spawnStaticVehicle('parked_phewa_boat_5', 'boat', -313.8, 14.8, 0.28, 0x7c3aed);
 
@@ -3231,12 +3255,30 @@ export class StreetSandbox {
     this.emitHud(true);
   }
 
-  private speakConfrontationLine() {
+  private npcSpeakerLabel(npc?: ManagedNpc): string {
+    if (!npc) return 'Street Local';
+    if (npc.isPolice) return 'Nepal Police';
+    if (npc.archetypeId) return NPC_SPEAKER_LABEL[npc.archetypeId] ?? 'Street Local';
+    return 'Street Local';
+  }
+
+  private speakConfrontationLine(npc?: ManagedNpc) {
     const now = performance.now();
     if (now - this.lastConfrontSpeakAt < 2300) return;
     this.lastConfrontSpeakAt = now;
     const line = NEU_KHOJNE_LINES[Math.floor(now) % NEU_KHOJNE_LINES.length];
-    nepaliAudio.speakNepali('Street Local', line.np, line.ro, { priority: false });
+    nepaliAudio.speakNepali(this.npcSpeakerLabel(npc), line.np, line.ro, { priority: true });
+  }
+
+  private speakAmbientGreeting(npc: ManagedNpc) {
+    const now = performance.now();
+    if (now - this.lastAmbientSpeakAt < 13500 || now - this.lastConfrontSpeakAt < 6500) return;
+    this.lastAmbientSpeakAt = now;
+    const line =
+      STREET_GREETING_LINES[
+        Math.floor((now + Math.abs(npc.x) * 17) % STREET_GREETING_LINES.length)
+      ];
+    nepaliAudio.speakNepali(this.npcSpeakerLabel(npc), line.np, line.ro, { priority: false });
   }
 
   private getHeroSurfaceHeight(x: number, z: number): number {
@@ -3667,6 +3709,9 @@ export class StreetSandbox {
       this.heroY = this.getHeroSurfaceHeight(this.heroX, this.heroZ);
       this.heroRotY = clampAngle(v.rotY + Math.PI / 2);
       this.heroRig.group.scale.setScalar(1);
+      if (this.heroRig.group.children[0]) {
+        this.heroRig.group.children[0].visible = true;
+      }
       this.drivingVehicle = null;
       if (bailedMidAir) {
         this.pushEvent('🪂 Aago lagyo! Emergency Jump!');
@@ -5456,6 +5501,9 @@ export class StreetSandbox {
     if (this.drivingVehicle) {
       const v = this.drivingVehicle;
       const pose = v.driverSeat.pose;
+      if (this.heroRig.group.children[0]) {
+        this.heroRig.group.children[0].visible = false;
+      }
       const cockpitScale =
         pose === 'plane'
           ? 0.68
@@ -5480,7 +5528,7 @@ export class StreetSandbox {
                 : pose === 'helicopter'
                   ? 0.74
                   : pose === 'boat'
-                    ? 0.72
+                    ? 0.61
                     : 0.68;
 
       _seatLocalVec
@@ -5507,16 +5555,18 @@ export class StreetSandbox {
         this.heroRig.leftForearm.rotation.set(-0.32, 0, 0);
         this.heroRig.rightForearm.rotation.set(-0.32, 0, 0);
       } else if (pose === 'boat') {
-        const rowSwing = Math.abs(v.speed) > 0.2 ? Math.sin(v.oarPhase ?? 0) * 0.34 : 0;
+        const rowDir = Math.sign(v.speed || 1);
+        const rowSwing =
+          Math.abs(v.speed) > 0.18 ? Math.sin(v.oarPhase ?? 0) * 0.28 * rowDir : 0;
         this.heroRig.helmet.visible = false;
         this.heroRig.topi.visible = true;
-        this.heroRig.torsoPivot.rotation.set(0.08 + rowSwing * 0.45, 0, 0);
-        this.heroRig.leftLeg.rotation.set(-1.38, 0, 0.14);
-        this.heroRig.rightLeg.rotation.set(-1.38, 0, -0.14);
-        this.heroRig.leftArm.rotation.set(-0.92 + rowSwing, 0, 0.24);
-        this.heroRig.rightArm.rotation.set(-0.92 + rowSwing, 0, -0.24);
-        this.heroRig.leftForearm.rotation.set(-0.42, 0, 0);
-        this.heroRig.rightForearm.rotation.set(-0.42, 0, 0);
+        this.heroRig.torsoPivot.rotation.set(0.04 + rowSwing * 0.35, 0, 0);
+        this.heroRig.leftLeg.rotation.set(-1.22, 0, 0.12);
+        this.heroRig.rightLeg.rotation.set(-1.22, 0, -0.12);
+        this.heroRig.leftArm.rotation.set(-0.84 + rowSwing, 0, 0.16);
+        this.heroRig.rightArm.rotation.set(-0.84 + rowSwing, 0, -0.16);
+        this.heroRig.leftForearm.rotation.set(-0.36, 0, 0);
+        this.heroRig.rightForearm.rotation.set(-0.36, 0, 0);
       } else if (pose === 'car') {
         this.heroRig.helmet.visible = false;
         this.heroRig.topi.visible = true;
@@ -5552,6 +5602,9 @@ export class StreetSandbox {
     }
 
     this.heroRig.group.scale.setScalar(1);
+    if (this.heroRig.group.children[0]) {
+      this.heroRig.group.children[0].visible = true;
+    }
     this.heroRig.helmet.visible = false;
     this.heroRig.topi.visible = true;
 
@@ -5729,6 +5782,9 @@ export class StreetSandbox {
           this.registerPersonKilled(npc.x, npc.z, Boolean(npc.isPolice));
         }
       } else {
+        if (!npc.isPolice) {
+          this.speakConfrontationLine(npc);
+        }
         this.pushEvent(isHeavy ? '🦶 Heavy Kick!' : '👊 Nice Hit!');
       }
       break;
@@ -6574,11 +6630,12 @@ export class StreetSandbox {
           if (v.oars && v.oars.length > 0) {
             if (Math.abs(v.speed) > 0.18) {
               v.oarPhase = (v.oarPhase ?? 0) + dt * (3.8 + Math.abs(v.speed) * 0.72);
-              const sweep = Math.sin(v.oarPhase) * 0.42;
-              const dip = Math.cos(v.oarPhase) * 0.24;
+              const rowDir = Math.sign(v.speed || 1);
+              const sweep = Math.sin(v.oarPhase) * 0.36 * rowDir;
+              const dip = -Math.cos(v.oarPhase) * 0.18 * rowDir;
               v.oars.forEach((oar) => {
                 const side = (oar.userData.side as number) || 1;
-                oar.rotation.y = sweep * side * Math.sign(v.speed || 1);
+                oar.rotation.y = sweep * side;
                 oar.rotation.x = dip * side;
               });
             } else {
@@ -6690,7 +6747,7 @@ export class StreetSandbox {
                 if (npc.neuCooldown <= 0) {
                   npc.angryTimer = 6.2;
                   npc.calmWalkTimer = 0;
-                  this.speakConfrontationLine();
+                  this.speakConfrontationLine(npc);
                   this.pushEvent('😤 Gaadi le thokyo! Neu khojyo!');
                 }
                 this.spawnImpactBurst(npc.x, npc.y + 0.9, npc.z);
@@ -7440,6 +7497,9 @@ export class StreetSandbox {
         const dx = a.x - this.heroX;
         const dz = a.z - this.heroZ;
         const dist = Math.hypot(dx, dz);
+        if (!a.isPolice && dist >= 1.1 && dist < 3.2 && a.angryTimer <= 0 && a.neuCooldown <= 0) {
+          this.speakAmbientGreeting(a);
+        }
         if (dist < MIN_PERSON_SEP) {
           const nx = dist > 0.001 ? dx / dist : 0;
           const nz = dist > 0.001 ? dz / dist : -1;
@@ -7457,7 +7517,7 @@ export class StreetSandbox {
             a.angryTimer = 6.2;
             a.rotY = Math.atan2(-nx, -nz);
             nepaliAudio.playPunchHit(false);
-            this.speakConfrontationLine();
+            this.speakConfrontationLine(a);
             this.pushEvent('😤 "Bato chhod na!" — Neu Khojyo!');
           }
         }

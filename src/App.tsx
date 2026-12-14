@@ -5,10 +5,12 @@ import {
   Cloud,
   CloudRain,
   Coins,
+  MapPin,
   Maximize2,
   Minimize2,
   Pause,
   Sun,
+  X,
 } from 'lucide-react';
 import {
   getNextWeather,
@@ -22,6 +24,10 @@ import {
 } from './components/Khaja3DViewport';
 import { PauseModal } from './components/GameModals';
 import { SettingsModal } from './components/SettingsModal';
+import {
+  FeatureStudioModal,
+  type StudioTabId,
+} from './components/FeatureStudioModal';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { useLocalDateTime } from './utils/localDateTime';
 import {
@@ -85,6 +91,10 @@ export default function App() {
   const [gameState, setGameState] = useState<GameState>('TITLE_MENU');
   const [sceneReady, setSceneReady] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [studioOpen, setStudioOpen] = useState(false);
+  const [studioTab, setStudioTab] = useState<StudioTabId>('maps');
+  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
+  const [gmpBannerDismissed, setGmpBannerDismissed] = useState(false);
   const [streetGameOver, setStreetGameOver] = useState(false);
   const [streetResetSignal, setStreetResetSignal] = useState(0);
   const [teleportHomeSignal, setTeleportHomeSignal] = useState(0);
@@ -128,7 +138,13 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const onQuotaExceeded = () => {
+      setGmpQuotaExceeded(true);
+      setGmpBannerDismissed(false);
+    };
+    window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
     return () => {
+      window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
       if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
       if (earnTimerRef.current !== null) window.clearTimeout(earnTimerRef.current);
     };
@@ -170,8 +186,8 @@ export default function App() {
   }, [gameState]);
 
   useEffect(() => {
-    nepaliAudio.setMuted(!settings.sfxEnabled, true, true);
-  }, [settings.sfxEnabled]);
+    nepaliAudio.setMuted(!settings.sfxEnabled, !settings.voiceEnabled, true);
+  }, [settings.sfxEnabled, settings.voiceEnabled]);
 
   const handleUpdateSettings = useCallback((next: GameSettings) => {
     setSettings(next);
@@ -253,7 +269,13 @@ export default function App() {
 
   const handleTick = useCallback(
     (dt: number) => {
-      if (gameState !== 'PLAYING' || !sceneReady || streetGameOver || settingsOpen) {
+      if (
+        gameState !== 'PLAYING' ||
+        !sceneReady ||
+        streetGameOver ||
+        settingsOpen ||
+        studioOpen
+      ) {
         return;
       }
       weatherTimerRef.current += dt;
@@ -270,27 +292,63 @@ export default function App() {
         });
       }
     },
-    [gameState, sceneReady, streetGameOver, settingsOpen, showToast]
+    [gameState, sceneReady, streetGameOver, settingsOpen, studioOpen, showToast]
   );
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
-      if (e.key === 'Escape' && (gameState === 'PLAYING' || gameState === 'PAUSED')) {
-        if (settingsOpen) {
-          setSettingsOpen(false);
-        } else {
-          setGameState((s) => (s === 'PAUSED' ? 'PLAYING' : 'PAUSED'));
+      if (e.key === 'Escape') {
+        if (studioOpen) {
+          setStudioOpen(false);
+          return;
+        }
+        if (gameState === 'PLAYING' || gameState === 'PAUSED') {
+          if (settingsOpen) {
+            setSettingsOpen(false);
+          } else {
+            setGameState((s) => (s === 'PAUSED' ? 'PLAYING' : 'PAUSED'));
+          }
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [gameState, settingsOpen]);
+  }, [gameState, settingsOpen, studioOpen]);
+
+  const openStudio = useCallback((tab: StudioTabId = 'maps') => {
+    setStudioTab(tab);
+    setStudioOpen(true);
+  }, []);
 
   return (
     <div className="game-auto-landscape fixed inset-0 w-screen h-dvh overflow-hidden bg-[#090d16] text-[#f8fafc] touch-none">
+      {gmpQuotaExceeded && !gmpBannerDismissed && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm flex items-center justify-center gap-3">
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
+          <button
+            type="button"
+            onClick={() => setGmpBannerDismissed(true)}
+            aria-label="Dismiss quota banner"
+            className="p-1 rounded hover:bg-amber-200 text-amber-900 cursor-pointer shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {gameState === 'TITLE_MENU' ? (
         <TitleScreen
           hasSavedGame={hasSavedGame}
@@ -299,6 +357,7 @@ export default function App() {
           onResetProgress={resetSavedData}
           onStartNew={startNewGame}
           onContinue={continueGame}
+          onOpenStudio={openStudio}
         />
       ) : (
         <>
@@ -378,6 +437,16 @@ export default function App() {
 
               <button
                 type="button"
+                onClick={() => openStudio('maps')}
+                aria-label="Open Google Maps and Gemini Hub"
+                title="Google Maps & Gemini Hub"
+                className="p-1.5 rounded-full bg-slate-800 hover:bg-slate-700 text-amber-300 cursor-pointer shrink-0"
+              >
+                <MapPin className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setGameState((s) => (s === 'PAUSED' ? 'PLAYING' : 'PAUSED'))}
                 aria-label="Pause game"
                 className="p-1.5 rounded-full bg-slate-800 hover:bg-slate-700 text-cyan-200 cursor-pointer shrink-0"
@@ -397,7 +466,7 @@ export default function App() {
             </div>
           )}
 
-          {gameState === 'PAUSED' && !settingsOpen && (
+          {gameState === 'PAUSED' && !settingsOpen && !studioOpen && (
             <PauseModal
               playerName={displayPlayerName}
               cash={money}
@@ -405,6 +474,7 @@ export default function App() {
               onResume={() => setGameState('PLAYING')}
               onTeleportHome={handleTeleportHome}
               onOpenSettings={() => setSettingsOpen(true)}
+              onOpenStudio={() => openStudio('maps')}
               onExitToTitle={() => {
                 if (window.history.state?.kathmanduCityGame) {
                   window.history.replaceState(null, '');
@@ -430,6 +500,13 @@ export default function App() {
 
           <OfflineIndicator />
         </>
+      )}
+
+      {studioOpen && (
+        <FeatureStudioModal
+          initialTab={studioTab}
+          onClose={() => setStudioOpen(false)}
+        />
       )}
     </div>
   );

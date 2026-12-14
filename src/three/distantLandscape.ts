@@ -1539,14 +1539,14 @@ export function buildDistantNepalLandscape(
     variant: 'peepal' | 'blossom';
     rotY: number;
   }[] = [
-    { x: -3.2, z: -14.2, scale: 1.02, variant: 'peepal', rotY: 0.7 },
-    { x: 3.4, z: -14.3, scale: 0.96, variant: 'blossom', rotY: 2.3 },
-    { x: -11.6, z: -13.6, scale: 1.15, variant: 'blossom', rotY: 1.1 },
-    { x: 11.8, z: -13.4, scale: 1.12, variant: 'peepal', rotY: 3.4 },
-    { x: -16.8, z: 0.8, scale: 1.18, variant: 'peepal', rotY: 0.3 },
-    { x: 17.0, z: 0.9, scale: 1.22, variant: 'blossom', rotY: 2.8 },
-    { x: -3.6, z: -23.6, scale: 1.08, variant: 'blossom', rotY: 1.6 },
-    { x: 2.6, z: -24.0, scale: 1.04, variant: 'peepal', rotY: 4.1 },
+    { x: -6.8, z: -15.9, scale: 0.98, variant: 'peepal', rotY: 0.7 },
+    { x: 6.8, z: -15.9, scale: 0.96, variant: 'blossom', rotY: 2.3 },
+    { x: -16.8, z: -15.8, scale: 1.04, variant: 'blossom', rotY: 1.1 },
+    { x: 16.8, z: -15.8, scale: 1.04, variant: 'peepal', rotY: 3.4 },
+    { x: -23.5, z: -15.6, scale: 1.08, variant: 'peepal', rotY: 0.3 },
+    { x: 23.5, z: -15.6, scale: 1.08, variant: 'blossom', rotY: 2.8 },
+    { x: -4.2, z: -24.2, scale: 1.04, variant: 'blossom', rotY: 1.6 },
+    { x: 4.2, z: -24.2, scale: 1.02, variant: 'peepal', rotY: 4.1 },
   ];
 
   heroGroveSpecs.forEach((spec, idx) => {
@@ -1580,8 +1580,8 @@ export function buildDistantNepalLandscape(
   const isValidForestSpot = (tx: number, tz: number): boolean => {
     // Keep clear of every drivable road, bridge, and shoulder across all 5 cities
     if (getDistToNearestOuterRoad(tx, tz) < 3.4) return false;
-    // Clear Kathmandu central district & Tribhuvan Airport plateau
-    if (Math.abs(tx) < 55.5 && tz > -14.8 && tz < 45.5) return false;
+    // Clear Kathmandu central district (including Hero Home, Side Shops & Opposite Buildings) & Tribhuvan Airport
+    if (Math.abs(tx) < 57.5 && tz > -16.8 && tz < 46.5) return false;
     if (tx > 86.0 && tx < 164.0 && tz > -15.5 && tz < 50.5) return false;
     // Clear Pokhara Airstrip, Helipad & Phewa Lake water
     if (tx > -242.0 && tx < -212.0 && tz > 16.0 && tz < 54.0) return false;

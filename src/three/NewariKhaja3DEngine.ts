@@ -906,7 +906,7 @@ export class NewariKhaja3DEngine {
       }
     });
 
-    // 6. Realistic 3D Trees & Blooming Flower Beds positioned cleanly outside Hero's House footprint
+    // 6. Realistic 3D Trees & Blooming Flower Beds positioned cleanly clear of every house, shop, and road
     const treeSpecs: {
       x: number;
       y: number;
@@ -916,12 +916,12 @@ export class NewariKhaja3DEngine {
       withPlanter: boolean;
       rotY: number;
     }[] = [
-      { x: -4.45, y: 0, z: -0.32, scale: 0.88, variant: 'peepal', withPlanter: true, rotY: 0.4 },
-      { x: 4.45, y: 0, z: -0.32, scale: 0.9, variant: 'blossom', withPlanter: true, rotY: 2.1 },
-      { x: -4.55, y: -0.09, z: 2.25, scale: 0.96, variant: 'blossom', withPlanter: false, rotY: 1.2 },
-      { x: 4.55, y: -0.09, z: 2.25, scale: 0.95, variant: 'peepal', withPlanter: false, rotY: 3.6 },
-      { x: -6.15, y: 0.11, z: -9.25, scale: 1.05, variant: 'peepal', withPlanter: true, rotY: 0.9 },
-      { x: 6.15, y: 0.11, z: -9.25, scale: 1.08, variant: 'blossom', withPlanter: true, rotY: 2.8 },
+      { x: -26.8, y: 0, z: -0.35, scale: 0.94, variant: 'peepal', withPlanter: true, rotY: 0.4 },
+      { x: 26.8, y: 0, z: -0.35, scale: 0.96, variant: 'blossom', withPlanter: true, rotY: 2.1 },
+      { x: -17.4, y: -0.09, z: 6.2, scale: 0.95, variant: 'blossom', withPlanter: false, rotY: 1.2 },
+      { x: 17.4, y: -0.09, z: 6.2, scale: 0.95, variant: 'peepal', withPlanter: false, rotY: 3.6 },
+      { x: -22.0, y: 0.11, z: -9.85, scale: 1.02, variant: 'peepal', withPlanter: true, rotY: 0.9 },
+      { x: 22.0, y: 0.11, z: -9.85, scale: 1.04, variant: 'blossom', withPlanter: true, rotY: 2.8 },
     ];
 
     treeSpecs.forEach((spec, idx) => {

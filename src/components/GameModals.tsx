@@ -5,6 +5,7 @@ interface PauseModalProps {
   onResume: () => void;
   onTeleportHome: () => void;
   onOpenSettings?: () => void;
+  onOpenStudio?: () => void;
   onExitToTitle: () => void;
   onResetProgress: () => void;
 }
@@ -16,6 +17,7 @@ export function PauseModal({
   onResume,
   onTeleportHome,
   onOpenSettings,
+  onOpenStudio,
   onExitToTitle,
   onResetProgress,
 }: PauseModalProps) {
@@ -66,6 +68,14 @@ export function PauseModal({
               className="col-span-2 py-2.5 px-3 rounded-xl bg-[#f3e7d1] hover:bg-[#ead7b7] border border-[#d5ba91] text-[#3b200f] text-xs sm:text-sm font-extrabold transition-colors cursor-pointer shadow-xs"
             >
               ⚙️ सेटिङ (मोबाइल स्मूथ र जॉयस्टिक) · Settings
+            </button>
+          )}
+          {onOpenStudio && (
+            <button
+              onClick={onOpenStudio}
+              className="col-span-2 py-2.5 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-cyan-500/50 text-cyan-200 text-xs sm:text-sm font-extrabold transition-colors cursor-pointer shadow-xs"
+            >
+              🗺️ Google Maps, Grounding, Gemini Chat & Audio Transcribe
             </button>
           )}
           <button
