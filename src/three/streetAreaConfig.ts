@@ -97,6 +97,50 @@ export const AREA_BANKS: AreaBankSpec[] = [
   },
 ];
 
+export interface AreaWeaponShopSpec {
+  id: string;
+  name: string;
+  nepaliName: string;
+  centerX: number;
+  centerZ: number;
+  rotY: number;
+}
+
+export const AREA_WEAPON_SHOPS: AreaWeaponShopSpec[] = [
+  {
+    id: 'ktm_weapon_shop',
+    name: 'Kathmandu Weapon Shop',
+    nepaliName: 'काठमाडौँ हतियार पसल',
+    centerX: -11.0,
+    centerZ: 31.2,
+    rotY: 0,
+  },
+  {
+    id: 'pkr_weapon_shop',
+    name: 'Pokhara Armory',
+    nepaliName: 'पोखरा हतियार पसल',
+    centerX: -266.0,
+    centerZ: 60.8,
+    rotY: Math.PI,
+  },
+  {
+    id: 'bkt_weapon_shop',
+    name: 'Bhaktapur Shastra Pasal',
+    nepaliName: 'भक्तपुर हतियार पसल',
+    centerX: 272.0,
+    centerZ: 66.2,
+    rotY: Math.PI,
+  },
+  {
+    id: 'ctw_weapon_shop',
+    name: 'Chitwan Weapon Shop',
+    nepaliName: 'चितवन हतियार पसल',
+    centerX: -14.0,
+    centerZ: 169.4,
+    rotY: Math.PI,
+  },
+];
+
 export interface AreaLandmark {
   id: string;
   label: string;
@@ -1563,6 +1607,7 @@ export const AREA_LANDMARKS: AreaLandmark[] = [
   { id: 'godawari_pul', label: 'Godawari Pul', icon: '🪵', x: 0, z: 58.0, color: '#eab308' },
   { id: 'patan_chowk', label: 'Patan Chowk', icon: '☸️', x: 0, z: 30.8, color: '#eab308' },
   { id: 'ktm_bank_lm', label: 'Nepal Rastra Bank', icon: '🏦', x: 0.0, z: 25.1, color: '#10b981' },
+  { id: 'ktm_weapon_shop_lm', label: 'Weapon Shop', icon: '🔫', x: -11.0, z: 31.2, color: '#f97316' },
   { id: 'police_office', label: 'Police Office', icon: '🚓', x: 11.8, z: 10.2, color: '#2563eb' },
   { id: 'depot', label: 'Sajha Depot', icon: '🚌', x: 34.0, z: 30.2, color: '#34d399' },
   { id: 'airport', label: 'Tribhuvan Airport', icon: '🛫', x: 108.0, z: 14.0, color: '#38bdf8' },
@@ -1571,6 +1616,7 @@ export const AREA_LANDMARKS: AreaLandmark[] = [
   // Pokhara Lakeside Landmarks
   { id: 'pokhara_city', label: 'Pokhara Lakeside', icon: '⛵', x: -272.0, z: 18.0, color: '#38bdf8' },
   { id: 'pkr_bank_lm', label: 'Pokhara Bank', icon: '🏦', x: -257.0, z: 27.6, color: '#10b981' },
+  { id: 'pkr_weapon_shop_lm', label: 'Pokhara Armory', icon: '🔫', x: -266.0, z: 60.8, color: '#f97316' },
   { id: 'pkr_police_lm', label: 'Pokhara Police', icon: '🚓', x: -275.5, z: 10.0, color: '#2563eb' },
   { id: 'phewa_lake', label: 'Phewa Lake & Barahi', icon: '🛕', x: -322.0, z: 18.0, color: '#0ea5e9' },
   { id: 'pokhara_airport', label: 'Pokhara Airport', icon: '🛫', x: -222.0, z: 24.0, color: '#38bdf8' },
@@ -1578,12 +1624,14 @@ export const AREA_LANDMARKS: AreaLandmark[] = [
   // Bhaktapur Heritage City Landmarks
   { id: 'bhaktapur_city', label: 'Bhaktapur Nyatapola', icon: '🏯', x: 295.0, z: 32.0, color: '#fb7185' },
   { id: 'bkt_bank_lm', label: 'Bhaktapur Bank', icon: '🏦', x: 272.0, z: 48.2, color: '#10b981' },
+  { id: 'bkt_weapon_shop_lm', label: 'Bhaktapur Armory', icon: '🔫', x: 272.0, z: 66.2, color: '#f97316' },
   { id: 'bkt_police_lm', label: 'Bhaktapur Police', icon: '🚓', x: 272.0, z: 10.4, color: '#2563eb' },
   { id: 'bhaktapur_helipad', label: 'Bhaktapur Helipad', icon: '🚁', x: 336.0, z: 26.0, color: '#fb923c' },
 
   // Chitwan Safari City Landmarks
   { id: 'chitwan_city', label: 'Chitwan Sauraha', icon: '🦏', x: 12.0, z: 192.0, color: '#34d399' },
   { id: 'ctw_bank_lm', label: 'Chitwan Bank', icon: '🏦', x: 24.0, z: 205.5, color: '#10b981' },
+  { id: 'ctw_weapon_shop_lm', label: 'Chitwan Armory', icon: '🔫', x: -14.0, z: 169.4, color: '#f97316' },
   { id: 'ctw_police_lm', label: 'Sauraha Police', icon: '🚓', x: -24.0, z: 184.4, color: '#2563eb' },
   { id: 'ctw_rapti_lm', label: 'Rapti Safari Jungle', icon: '🌴', x: 0.0, z: 242.0, color: '#22c55e' },
   { id: 'bharatpur_airport', label: 'Bharatpur Airport', icon: '🛫', x: 68.0, z: 204.0, color: '#38bdf8' },
@@ -1860,6 +1908,17 @@ export function getStreetNameAt(x: number, z: number): string {
     const lz = dx * sin + dz * cos;
     if (Math.abs(lx) <= 4.4 && Math.abs(lz) <= 3.1) {
       return lz < -0.2 ? `💰 ${bank.name} Vault` : `🏦 ${bank.nepaliName}`;
+    }
+  }
+  for (const shop of AREA_WEAPON_SHOPS) {
+    const dx = x - shop.centerX;
+    const dz = z - shop.centerZ;
+    const cos = Math.cos(shop.rotY);
+    const sin = Math.sin(shop.rotY);
+    const lx = dx * cos - dz * sin;
+    const lz = dx * sin + dz * cos;
+    if (Math.abs(lx) <= 4.0 && Math.abs(lz) <= 2.6) {
+      return `🔫 ${shop.nepaliName} · Weapon Shop`;
     }
   }
   const bridge = isPointInsideBridge(x, z);

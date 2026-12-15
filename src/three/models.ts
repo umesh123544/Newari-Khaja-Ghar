@@ -30,6 +30,9 @@ import {
   makeWoodTexture,
 } from './textures';
 
+export type HeroWeaponId = 'fists' | 'tools' | 'khukuri' | 'gun';
+export type PickupWeaponId = 'tools' | 'khukuri' | 'gun';
+
 export interface CustomerRig {
   group: THREE.Group;
   leftLeg: THREE.Group;
@@ -39,6 +42,14 @@ export interface CustomerRig {
   head: THREE.Group;
   anchor: THREE.Object3D;
   skullMat: THREE.MeshStandardMaterial;
+}
+
+export interface BankStaffRig {
+  group: THREE.Group;
+  bodyGroup: THREE.Group;
+  leftArm: THREE.Group;
+  rightArm: THREE.Group;
+  head: THREE.Group;
 }
 
 export interface StoveRig {
@@ -156,11 +167,9 @@ export function createSculptedDesignedPlate(
           bumpScale: 0.0018,
         })
       : variant === 'ceramic_mandala'
-        ? new THREE.MeshPhysicalMaterial({
+        ? new THREE.MeshStandardMaterial({
             color: 0xfef8ec,
             roughness: 0.16,
-            clearcoat: 0.85,
-            clearcoatRoughness: 0.12,
           })
         : new THREE.MeshStandardMaterial({
             color: 0x365314,
@@ -207,11 +216,9 @@ export function createSculptedDesignedPlate(
           bumpScale: 0.0014,
         })
       : variant === 'ceramic_mandala'
-        ? new THREE.MeshPhysicalMaterial({
+        ? new THREE.MeshStandardMaterial({
             map: tex,
             roughness: 0.14,
-            clearcoat: 0.9,
-            clearcoatRoughness: 0.1,
           })
         : new THREE.MeshStandardMaterial({
             map: tex,
@@ -432,11 +439,10 @@ export function createStoveAndTawa(isSoftwareGl: boolean): StoveRig {
 
   const knob = new THREE.Mesh(
     new THREE.CylinderGeometry(0.024, 0.028, 0.028, 16),
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       color: 0xb91c1c,
       roughness: 0.28,
       metalness: 0.15,
-      clearcoat: 0.7,
     })
   );
   knob.rotation.x = Math.PI / 2;
@@ -552,12 +558,10 @@ export function createGasCylinderMesh(maxAniso = 4): THREE.Group {
   const g = new THREE.Group();
   g.add(createContactShadow(0.24, 0.24, 0.55));
 
-  const redTankMat = new THREE.MeshPhysicalMaterial({
+  const redTankMat = new THREE.MeshStandardMaterial({
     color: 0xb91c1c,
     roughness: 0.3,
     metalness: 0.28,
-    clearcoat: 0.7,
-    clearcoatRoughness: 0.2,
   });
   const darkRedMat = new THREE.MeshStandardMaterial({
     color: 0x7f1d1d,
@@ -712,11 +716,10 @@ export function createIngredientProp(
     ];
     const bottle = new THREE.Mesh(
       new THREE.LatheGeometry(bottleProfile, 24),
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         color: 0xfef3c7,
         roughness: 0.08,
         metalness: 0.05,
-        clearcoat: 1.0,
         transparent: true,
         opacity: 0.5,
       })
@@ -725,10 +728,9 @@ export function createIngredientProp(
 
     const oilCore = new THREE.Mesh(
       new THREE.CylinderGeometry(0.048, 0.048, 0.105, 18),
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         color: 0xd97706,
         roughness: 0.08,
-        clearcoat: 0.9,
       })
     );
     oilCore.position.y = 0.06;
@@ -825,10 +827,9 @@ export function createIngredientProp(
         const isBrown = (ix + iz) % 2 === 0;
         const egg = new THREE.Mesh(
           eggGeo,
-          new THREE.MeshPhysicalMaterial({
+          new THREE.MeshStandardMaterial({
             color: isBrown ? 0xf3d7b6 : 0xfffbeb,
             roughness: 0.34,
-            clearcoat: 0.28,
           })
         );
         egg.position.set(ex, 0.025, ez);
@@ -879,7 +880,7 @@ export function createIngredientProp(
 
     const batter = new THREE.Mesh(
       new THREE.CylinderGeometry(0.058, 0.058, 0.012, 18),
-      new THREE.MeshPhysicalMaterial({ color: colorHex, roughness: 0.3, clearcoat: 0.45 })
+      new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.3})
     );
     batter.position.y = 0.142;
     group.add(batter);
@@ -1041,28 +1042,22 @@ export function createDishMesh(dishId: DishId, maxAniso = 4): THREE.Group {
   const hammeredBump = getHammeredBump(maxAniso);
 
   const herbMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.62 });
-  const gingerMat = new THREE.MeshPhysicalMaterial({
+  const gingerMat = new THREE.MeshStandardMaterial({
     color: 0xfef08a,
     roughness: 0.35,
-    clearcoat: 0.35,
   });
-  const chiliMat = new THREE.MeshPhysicalMaterial({
+  const chiliMat = new THREE.MeshStandardMaterial({
     color: 0xdc2626,
     roughness: 0.25,
-    clearcoat: 0.6,
   });
   const sesameMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.65 });
-  const eggWhiteMat = new THREE.MeshPhysicalMaterial({
+  const eggWhiteMat = new THREE.MeshStandardMaterial({
     color: 0xfffef8,
     roughness: 0.24,
-    clearcoat: 0.55,
-    clearcoatRoughness: 0.16,
   });
-  const eggYolkMat = new THREE.MeshPhysicalMaterial({
+  const eggYolkMat = new THREE.MeshStandardMaterial({
     color: 0xf59e0b,
     roughness: 0.12,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.08,
   });
 
   const addFreshGarnish = (gx: number, gy: number, gz: number, withGinger = true) => {
@@ -1120,13 +1115,11 @@ export function createDishMesh(dishId: DishId, maxAniso = 4): THREE.Group {
   const addChoilaCluster = (cx: number, cy: number, cz: number, count = 5, spread = 0.036) => {
     const choilaTex = getFoodTexture('choila', maxAniso);
     const choilaBump = getFoodBumpTexture('choila', maxAniso);
-    const meatMat = new THREE.MeshPhysicalMaterial({
+    const meatMat = new THREE.MeshStandardMaterial({
       map: choilaTex,
       bumpMap: choilaBump,
       bumpScale: 0.0035,
       roughness: 0.34,
-      clearcoat: 0.65,
-      clearcoatRoughness: 0.22,
     });
     for (let i = 0; i < count; i++) {
       const a = (i * Math.PI * 2) / count + 0.35;
@@ -1160,13 +1153,12 @@ export function createDishMesh(dishId: DishId, maxAniso = 4): THREE.Group {
     ];
     const bowl = new THREE.Mesh(
       new THREE.LatheGeometry(bowlProfile, 26),
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         map: makeTerracottaTexture(
           dishId === 'juju_dhau' ? '#9a3412' : dishId === 'kwati' ? '#6b2511' : '#7c2d12',
           maxAniso
         ),
         roughness: dishId === 'juju_dhau' ? 0.42 : 0.68,
-        clearcoat: dishId === 'juju_dhau' ? 0.42 : 0.05,
       })
     );
     bowl.position.y = 0.008;
@@ -1174,7 +1166,7 @@ export function createDishMesh(dishId: DishId, maxAniso = 4): THREE.Group {
 
     const contents = new THREE.Mesh(
       new THREE.CylinderGeometry(0.078, 0.076, 0.014, 24),
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         map: getFoodTexture(dishId === 'juju_dhau' ? 'dhau' : 'aalu_tama', maxAniso),
         bumpMap:
           dishId === 'juju_dhau'
@@ -1183,8 +1175,6 @@ export function createDishMesh(dishId: DishId, maxAniso = 4): THREE.Group {
         bumpScale: dishId === 'juju_dhau' ? 0.0014 : 0.0022,
         color: dishId === 'kwati' ? 0xc26d27 : 0xffffff,
         roughness: dishId === 'juju_dhau' ? 0.24 : 0.16,
-        clearcoat: 0.72,
-        clearcoatRoughness: 0.14,
       })
     );
     contents.position.y = 0.064;
@@ -1199,10 +1189,9 @@ export function createDishMesh(dishId: DishId, maxAniso = 4): THREE.Group {
       ].forEach(([px, pz], idx) => {
         const potato = new THREE.Mesh(
           new THREE.DodecahedronGeometry(0.0155, 1),
-          new THREE.MeshPhysicalMaterial({
+          new THREE.MeshStandardMaterial({
             color: idx % 2 === 0 ? 0xfacc15 : 0xd97706,
             roughness: 0.42,
-            clearcoat: 0.5,
           })
         );
         potato.scale.set(1.1, 0.85, 0.95);
@@ -1229,10 +1218,9 @@ export function createDishMesh(dishId: DishId, maxAniso = 4): THREE.Group {
         const r = i % 2 === 0 ? 0.038 : 0.022;
         const bean = new THREE.Mesh(
           new THREE.SphereGeometry(0.0105, 10, 8),
-          new THREE.MeshPhysicalMaterial({
+          new THREE.MeshStandardMaterial({
             color: beanColors[i % beanColors.length],
             roughness: 0.34,
-            clearcoat: 0.5,
           })
         );
         bean.scale.set(1.25, 0.75, 0.88);
@@ -1295,7 +1283,7 @@ export function createDishMesh(dishId: DishId, maxAniso = 4): THREE.Group {
 
     const drink = new THREE.Mesh(
       new THREE.CylinderGeometry(0.048, 0.045, 0.01, 18),
-      new THREE.MeshPhysicalMaterial({ color: 0xfefce8, roughness: 0.08, clearcoat: 0.92 })
+      new THREE.MeshStandardMaterial({ color: 0xfefce8, roughness: 0.08})
     );
     drink.position.set(-0.038, 0.057, 0.012);
     g.add(drink);
@@ -1389,12 +1377,11 @@ export function createDishMesh(dishId: DishId, maxAniso = 4): THREE.Group {
 
       const bara = new THREE.Mesh(
         new THREE.CylinderGeometry(0.032, 0.03, 0.014, 18),
-        new THREE.MeshPhysicalMaterial({
+        new THREE.MeshStandardMaterial({
           map: getFoodTexture('bara', maxAniso),
           bumpMap: getFoodBumpTexture('bara', maxAniso),
           bumpScale: 0.0028,
           roughness: 0.48,
-          clearcoat: 0.25,
         })
       );
       bara.position.set(-0.04, 0.022, -0.048);
@@ -1414,12 +1401,11 @@ export function createDishMesh(dishId: DishId, maxAniso = 4): THREE.Group {
     const isBara = dishId === 'bara';
     const pancake = new THREE.Mesh(
       new THREE.CylinderGeometry(0.092, 0.088, 0.015, 26),
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         map: getFoodTexture(isBara ? 'bara' : 'chatamari', maxAniso),
         bumpMap: getFoodBumpTexture(isBara ? 'bara' : 'chatamari', maxAniso),
         bumpScale: 0.0032,
         roughness: isBara ? 0.46 : 0.62,
-        clearcoat: isBara ? 0.28 : 0.14,
       })
     );
     pancake.position.y = 0.018;
@@ -1444,10 +1430,9 @@ export function createDishMesh(dishId: DishId, maxAniso = 4): THREE.Group {
     g.add(yolk);
 
     if (!isBara) {
-      const keemaMat = new THREE.MeshPhysicalMaterial({
+      const keemaMat = new THREE.MeshStandardMaterial({
         map: getFoodTexture('choila', maxAniso),
         roughness: 0.42,
-        clearcoat: 0.5,
       });
       for (let i = 0; i < 8; i++) {
         const a = (i * Math.PI * 2) / 8;
@@ -1471,21 +1456,17 @@ export function createDishMesh(dishId: DishId, maxAniso = 4): THREE.Group {
       new THREE.Vector2(0, 0.094),
     ];
     const yomariGeo = new THREE.LatheGeometry(yomariProfile, 24);
-    const doughMat = new THREE.MeshPhysicalMaterial({
+    const doughMat = new THREE.MeshStandardMaterial({
       color: 0xfffcf2,
       roughness: 0.3,
-      clearcoat: 0.55,
-      clearcoatRoughness: 0.18,
     });
-    const ribMat = new THREE.MeshPhysicalMaterial({
+    const ribMat = new THREE.MeshStandardMaterial({
       color: 0xfef6dd,
       roughness: 0.34,
-      clearcoat: 0.45,
     });
-    const chakuMat = new THREE.MeshPhysicalMaterial({
+    const chakuMat = new THREE.MeshStandardMaterial({
       color: 0x451a03,
       roughness: 0.16,
-      clearcoat: 0.9,
     });
 
     [-0.036, 0.036].forEach((ox, idx) => {
@@ -1514,17 +1495,15 @@ export function createDishMesh(dishId: DishId, maxAniso = 4): THREE.Group {
   } else if (dishId === 'bhutan' || dishId === 'sanya_khuna') {
     const choilaTex = getFoodTexture('choila', maxAniso);
     const choilaBump = getFoodBumpTexture('choila', maxAniso);
-    const glazedMeat = new THREE.MeshPhysicalMaterial({
+    const glazedMeat = new THREE.MeshStandardMaterial({
       map: choilaTex,
       bumpMap: choilaBump,
       bumpScale: 0.003,
       roughness: 0.3,
-      clearcoat: 0.72,
     });
-    const jellyMat = new THREE.MeshPhysicalMaterial({
+    const jellyMat = new THREE.MeshStandardMaterial({
       color: 0xfacc15,
       roughness: 0.14,
-      clearcoat: 0.95,
       transparent: true,
       opacity: 0.88,
     });
@@ -1542,13 +1521,12 @@ export function createDishMesh(dishId: DishId, maxAniso = 4): THREE.Group {
     }
     addFreshGarnish(0, 0.036, 0, true);
   } else if (dishId === 'sel_roti') {
-    const selMat = new THREE.MeshPhysicalMaterial({
+    const selMat = new THREE.MeshStandardMaterial({
       map: getFoodTexture('bara', maxAniso),
       bumpMap: getFoodBumpTexture('bara', maxAniso),
       bumpScale: 0.004,
       color: 0xf59e0b,
       roughness: 0.34,
-      clearcoat: 0.42,
     });
     [0, 1].forEach((idx) => {
       const ring = new THREE.Mesh(new THREE.TorusGeometry(0.052, 0.0145, 14, 30), selMat);
@@ -1572,19 +1550,18 @@ export function createDishMesh(dishId: DishId, maxAniso = 4): THREE.Group {
 
     const achar = new THREE.Mesh(
       new THREE.CylinderGeometry(0.022, 0.02, 0.008, 14),
-      new THREE.MeshPhysicalMaterial({ color: 0xea580c, roughness: 0.25, clearcoat: 0.65 })
+      new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.25})
     );
     achar.position.set(0.056, 0.033, 0.022);
     g.add(achar);
   } else if (dishId === 'chyang_baji') {
     const curd = new THREE.Mesh(
       new THREE.CylinderGeometry(0.078, 0.074, 0.016, 22),
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         map: getFoodTexture('dhau', maxAniso),
         bumpMap: getFoodBumpTexture('dhau', maxAniso),
         bumpScale: 0.0014,
         roughness: 0.26,
-        clearcoat: 0.65,
       })
     );
     curd.position.set(0, 0.018, 0);
@@ -1613,10 +1590,9 @@ export function createDishMesh(dishId: DishId, maxAniso = 4): THREE.Group {
 
     const curdTop = new THREE.Mesh(
       new THREE.CylinderGeometry(0.022, 0.021, 0.008, 14),
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         map: getFoodTexture('dhau', maxAniso),
         roughness: 0.24,
-        clearcoat: 0.65,
       })
     );
     curdTop.position.set(0.048, 0.038, -0.036);
@@ -1625,12 +1601,11 @@ export function createDishMesh(dishId: DishId, maxAniso = 4): THREE.Group {
     if (dishId === 'khaja_platter') {
       const bara = new THREE.Mesh(
         new THREE.CylinderGeometry(0.036, 0.034, 0.014, 18),
-        new THREE.MeshPhysicalMaterial({
+        new THREE.MeshStandardMaterial({
           map: getFoodTexture('bara', maxAniso),
           bumpMap: getFoodBumpTexture('bara', maxAniso),
           bumpScale: 0.0028,
           roughness: 0.48,
-          clearcoat: 0.25,
         })
       );
       bara.position.set(0.036, 0.02, 0.036);
@@ -1639,10 +1614,9 @@ export function createDishMesh(dishId: DishId, maxAniso = 4): THREE.Group {
     } else {
       addChoilaCluster(0.044, 0.022, 0.034, 4, 0.024);
 
-      const potatoMat = new THREE.MeshPhysicalMaterial({
+      const potatoMat = new THREE.MeshStandardMaterial({
         color: 0xfacc15,
         roughness: 0.36,
-        clearcoat: 0.45,
       });
       [
         [-0.018, -0.052],
@@ -1771,7 +1745,7 @@ export function createVintageRadio(): THREE.Group {
   });
   const body = new THREE.Mesh(
     bodyGeo,
-    new THREE.MeshPhysicalMaterial({ color: 0x6b3a1e, roughness: 0.42, clearcoat: 0.35 })
+    new THREE.MeshStandardMaterial({ color: 0x6b3a1e, roughness: 0.42})
   );
   body.position.set(0, 0.095, -0.058);
   g.add(body);
@@ -1839,7 +1813,7 @@ export function createQRStandee(maxAniso: number): THREE.Group {
 
   const card = new THREE.Mesh(
     new THREE.BoxGeometry(0.134, 0.174, 0.012),
-    new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.22, clearcoat: 0.6 })
+    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.22})
   );
   card.position.set(0, 0.098, -0.005);
   card.rotation.x = -0.18;
@@ -1903,16 +1877,15 @@ export function createWashingBucket(): THREE.Group {
   g.add(
     new THREE.Mesh(
       new THREE.LatheGeometry(profile, 24),
-      new THREE.MeshPhysicalMaterial({ color: 0x0284c7, roughness: 0.3, clearcoat: 0.35 })
+      new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.3})
     )
   );
 
   const water = new THREE.Mesh(
     new THREE.CylinderGeometry(0.148, 0.145, 0.016, 20),
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       color: 0xbae6fd,
       roughness: 0.06,
-      clearcoat: 1.0,
       transparent: true,
       opacity: 0.85,
     })
@@ -1996,11 +1969,10 @@ export function createServingTray(maxAniso = 4): THREE.Group {
     const chargerTex = getPlateTexture(idx === 1 ? 'brass_thal' : 'ceramic_mandala', maxAniso);
     const charger = new THREE.Mesh(
       new THREE.CircleGeometry(0.088, 28),
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         map: chargerTex,
         roughness: idx === 1 ? 0.26 : 0.18,
         metalness: idx === 1 ? 0.72 : 0.08,
-        clearcoat: idx === 1 ? 0.25 : 0.75,
       })
     );
     charger.rotation.x = -Math.PI / 2;
@@ -2915,11 +2887,9 @@ export function createCustomerMesh(
   };
 
   const skinBumpTex = makeSkinBumpTexture();
-  const skinMat = new THREE.MeshPhysicalMaterial({
+  const skinMat = new THREE.MeshStandardMaterial({
     color: skinHexMap[archetypeId],
     roughness: 0.54,
-    clearcoat: 0.08,
-    clearcoatRoughness: 0.65,
     bumpMap: skinBumpTex,
     bumpScale: 0.0022,
   });
@@ -3396,7 +3366,7 @@ export function createCustomerMesh(
     // Side mesh water bottle on backpack
     const bottle = new THREE.Mesh(
       new THREE.CylinderGeometry(0.032, 0.032, 0.15, 10),
-      new THREE.MeshPhysicalMaterial({ color: 0x38bdf8, roughness: 0.18, clearcoat: 0.9 })
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.18})
     );
     bottle.position.set(0.165, 0.89, -0.19);
     group.add(bottle);
@@ -3704,11 +3674,9 @@ export function createCustomerMesh(
       },
       maxAniso
     );
-  const skullMat = new THREE.MeshPhysicalMaterial({
+  const skullMat = new THREE.MeshStandardMaterial({
     map: faceTex,
     roughness: 0.5,
-    clearcoat: 0.08,
-    clearcoatRoughness: 0.65,
     bumpMap: skinBumpTex,
     bumpScale: 0.0022,
   });
@@ -3794,12 +3762,11 @@ export function createCustomerMesh(
       metalness: 0.8,
       roughness: 0.22,
     });
-    const specLensMat = new THREE.MeshPhysicalMaterial({
+    const specLensMat = new THREE.MeshStandardMaterial({
       color: 0xe0f2fe,
       transparent: true,
       opacity: 0.26,
       roughness: 0.06,
-      clearcoat: 1.0,
       depthWrite: false,
     });
     [-0.044, 0.044].forEach((gx) => {
@@ -4072,17 +4039,396 @@ export function createRectangularJhingatiRoof(
   return g;
 }
 
-export function createPoliceOfficerMesh(maxAniso = 4): CustomerRig {
+export function createPistolMesh(): THREE.Group {
+  const g = new THREE.Group();
+  const slideMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.28,
+    metalness: 0.85,
+  });
+  const frameMat = new THREE.MeshStandardMaterial({
+    color: 0x0f172a,
+    roughness: 0.56,
+    metalness: 0.28,
+  });
+  const gripMat = new THREE.MeshStandardMaterial({
+    color: 0x18181b,
+    roughness: 0.82,
+  });
+  const chromeMat = new THREE.MeshStandardMaterial({
+    color: 0xcbd5e1,
+    roughness: 0.18,
+    metalness: 0.92,
+  });
+
+  // Upper slide + muzzle barrel extending +Z
+  const slide = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.034, 0.21), slideMat);
+  slide.position.set(0, 0.036, 0.072);
+  g.add(slide);
+
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.032, 10), chromeMat);
+  barrel.rotation.x = Math.PI / 2;
+  barrel.position.set(0, 0.036, 0.184);
+  g.add(barrel);
+
+  const frontSight = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.008, 0.012), chromeMat);
+  frontSight.position.set(0, 0.056, 0.165);
+  g.add(frontSight);
+
+  const rearSight = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.008, 0.012), frameMat);
+  rearSight.position.set(0, 0.056, -0.02);
+  g.add(rearSight);
+
+  // Lower polymer frame + grip tilted naturally
+  const underRail = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.02, 0.18), frameMat);
+  underRail.position.set(0, 0.012, 0.068);
+  g.add(underRail);
+
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.105, 0.044), gripMat);
+  grip.position.set(0, -0.04, -0.006);
+  grip.rotation.x = -0.22;
+  g.add(grip);
+
+  const magPlate = new THREE.Mesh(new THREE.BoxGeometry(0.031, 0.012, 0.048), chromeMat);
+  magPlate.position.set(0, -0.092, -0.018);
+  magPlate.rotation.x = -0.22;
+  g.add(magPlate);
+
+  const triggerGuard = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.028, 0.048), frameMat);
+  triggerGuard.position.set(0, -0.008, 0.042);
+  g.add(triggerGuard);
+
+  return g;
+}
+
+export function createKhukuriMesh(): THREE.Group {
+  const g = new THREE.Group();
+  const bladeMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    roughness: 0.16,
+    metalness: 0.94,
+  });
+  const handleMat = new THREE.MeshStandardMaterial({
+    color: 0x451a03,
+    roughness: 0.52,
+  });
+  const brassMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    roughness: 0.25,
+    metalness: 0.88,
+  });
+
+  // Carved hardwood handle along -Z/+Z grip
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.02, 0.145, 10), handleMat);
+  handle.rotation.x = Math.PI / 2;
+  handle.position.set(0, 0, -0.025);
+  g.add(handle);
+
+  const buttCap = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.024, 0.022, 10), brassMat);
+  buttCap.rotation.x = Math.PI / 2;
+  buttCap.position.set(0, 0, -0.098);
+  g.add(buttCap);
+
+  const bolster = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.018, 0.024, 10), brassMat);
+  bolster.rotation.x = Math.PI / 2;
+  bolster.position.set(0, 0, 0.052);
+  g.add(bolster);
+
+  // Iconic forward-swept curved Nepali Khukuri steel blade
+  const bladeShape = new THREE.Shape();
+  bladeShape.moveTo(0, -0.016);
+  bladeShape.lineTo(0.11, -0.02);
+  bladeShape.quadraticCurveTo(0.24, -0.002, 0.34, 0.055);
+  bladeShape.quadraticCurveTo(0.25, 0.068, 0.15, 0.042);
+  bladeShape.quadraticCurveTo(0.07, 0.024, 0, 0.022);
+  bladeShape.closePath();
+
+  const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, {
+    depth: 0.008,
+    bevelEnabled: true,
+    bevelThickness: 0.0025,
+    bevelSize: 0.0025,
+    bevelSegments: 2,
+  });
+  bladeGeo.rotateY(-Math.PI / 2);
+  bladeGeo.translate(0.004, 0, 0.058);
+  const blade = new THREE.Mesh(bladeGeo, bladeMat);
+  g.add(blade);
+
+  return g;
+}
+
+export function createToolsMesh(): THREE.Group {
+  const g = new THREE.Group();
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: 0x94a3b8,
+    roughness: 0.28,
+    metalness: 0.86,
+  });
+  const gripMat = new THREE.MeshStandardMaterial({
+    color: 0xdc2626,
+    roughness: 0.62,
+  });
+  const darkTipMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    roughness: 0.36,
+    metalness: 0.82,
+  });
+
+  // Rubberized industrial wrench/crowbar grip
+  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.021, 0.17, 10), gripMat);
+  grip.rotation.x = Math.PI / 2;
+  grip.position.set(0, 0, -0.015);
+  g.add(grip);
+
+  // Forged steel hexagonal shaft
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.017, 0.38, 8), steelMat);
+  shaft.rotation.x = Math.PI / 2;
+  shaft.position.set(0, 0, 0.24);
+  g.add(shaft);
+
+  // Heavy Open-End Mechanic Wrench + Pry Claw Head
+  const wrenchHead = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.085, 0.075), darkTipMat);
+  wrenchHead.position.set(0, 0.016, 0.44);
+  g.add(wrenchHead);
+
+  const upperJaw = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.022, 0.055), steelMat);
+  upperJaw.position.set(0, 0.048, 0.485);
+  upperJaw.rotation.x = -0.25;
+  g.add(upperJaw);
+
+  const lowerJaw = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.022, 0.055), steelMat);
+  lowerJaw.position.set(0, -0.008, 0.485);
+  lowerJaw.rotation.x = 0.25;
+  g.add(lowerJaw);
+
+  return g;
+}
+
+export function createWeaponPickupMesh(kind: PickupWeaponId): THREE.Group {
+  const g = new THREE.Group();
+  const colorHex = kind === 'gun' ? 0x22d3ee : kind === 'khukuri' ? 0xfacc15 : 0xf97316;
+
+  const weaponModel =
+    kind === 'gun'
+      ? createPistolMesh()
+      : kind === 'khukuri'
+        ? createKhukuriMesh()
+        : createToolsMesh();
+  weaponModel.scale.setScalar(kind === 'gun' ? 1.85 : 1.38);
+  weaponModel.rotation.set(-0.22, Math.PI * 0.2, 0.28);
+  weaponModel.position.set(0, 0.44, 0);
+  weaponModel.traverse((ch) => {
+    if (ch instanceof THREE.Mesh) ch.userData.noShadow = true;
+  });
+  g.add(weaponModel);
+
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.36, 0.48, 24),
+    new THREE.MeshBasicMaterial({
+      color: colorHex,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.88,
+    })
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.04;
+  ring.userData.noShadow = true;
+  g.add(ring);
+
+  const auraDisc = new THREE.Mesh(
+    new THREE.CircleGeometry(0.35, 20),
+    new THREE.MeshBasicMaterial({
+      color: colorHex,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.28,
+    })
+  );
+  auraDisc.rotation.x = -Math.PI / 2;
+  auraDisc.position.y = 0.032;
+  auraDisc.userData.noShadow = true;
+  g.add(auraDisc);
+
+  g.userData.ringMesh = ring;
+  g.userData.weaponModel = weaponModel;
+  return g;
+}
+
+export function createBankStaffRig(
+  role: 'teller' | 'manager',
+  skinHex: string,
+  hairHex: string,
+  maxAniso = 4
+): BankStaffRig {
+  const group = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  group.add(bodyGroup);
+
+  const skinMat = new THREE.MeshStandardMaterial({
+    color: skinHex,
+    roughness: 0.52,
+    bumpMap: makeSkinBumpTexture(),
+    bumpScale: 0.002,
+  });
+  const shirtMat = new THREE.MeshStandardMaterial({
+    map: makeGarmentTexture('#f8fafc', 'formal', maxAniso),
+    roughness: 0.65,
+  });
+  const vestMat = new THREE.MeshStandardMaterial({
+    map: makeGarmentTexture(role === 'manager' ? '#1e293b' : '#1e3a8a', 'formal', maxAniso),
+    roughness: 0.72,
+  });
+  const pantsMat = new THREE.MeshStandardMaterial({
+    color: 0x0f172a,
+    roughness: 0.82,
+  });
+  const tieMat = new THREE.MeshStandardMaterial({
+    color: role === 'manager' ? 0xb45309 : 0xb91c1c,
+    roughness: 0.45,
+  });
+  const shoeMat = new THREE.MeshStandardMaterial({ color: 0x09090b, roughness: 0.3, metalness: 0.16 });
+  const leatherMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.4 });
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.25, metalness: 0.86 });
+  const hairMat = new THREE.MeshStandardMaterial({ color: hairHex, roughness: 0.86 });
+
+  const legProfile = [
+    new THREE.Vector2(0, 0.115),
+    new THREE.Vector2(0.055, 0.12),
+    new THREE.Vector2(0.064, 0.26),
+    new THREE.Vector2(0.072, 0.44),
+    new THREE.Vector2(0.08, 0.62),
+    new THREE.Vector2(0, 0.62),
+  ];
+  const legGeo = new THREE.LatheGeometry(legProfile, 12);
+  [-0.102, 0.102].forEach((xPos) => {
+    const legPivot = new THREE.Group();
+    legPivot.position.set(xPos, 0.66, 0);
+    const legMesh = new THREE.Mesh(legGeo, pantsMat);
+    legMesh.position.y = -0.62;
+    legPivot.add(legMesh);
+    addDetailedLegAndShoe(legPivot, xPos, {
+      style: 'oxford',
+      cuffY: -0.505,
+      croppedAnkle: false,
+      trouserMat: pantsMat,
+      skinMat,
+      upperMat: shoeMat,
+      accentMat: leatherMat,
+      soleMat: leatherMat,
+      treadMat: shoeMat,
+      laceMat: leatherMat,
+      sockMat: pantsMat,
+    });
+    bodyGroup.add(legPivot);
+  });
+
+  const hip = new THREE.Mesh(new THREE.CylinderGeometry(0.175, 0.162, 0.13, 12), pantsMat);
+  hip.scale.set(1.05, 1, 0.68);
+  hip.position.y = 0.67;
+  bodyGroup.add(hip);
+
+  const torsoProfile = [
+    new THREE.Vector2(0, 0),
+    new THREE.Vector2(0.16, 0.02),
+    new THREE.Vector2(0.156, 0.19),
+    new THREE.Vector2(0.188, 0.44),
+    new THREE.Vector2(0.165, 0.53),
+    new THREE.Vector2(0.07, 0.56),
+    new THREE.Vector2(0, 0.56),
+  ];
+  const torso = new THREE.Mesh(new THREE.LatheGeometry(torsoProfile, 16), shirtMat);
+  torso.scale.set(1.06, 1, 0.68);
+  torso.position.y = 0.705;
+  bodyGroup.add(torso);
+
+  // Tailored Bank Waistcoat / Blazer Vest + Necktie + Gold Bank Staff ID Badge
+  const waistcoat = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.38, 0.245), vestMat);
+  waistcoat.position.set(0, 0.96, 0.002);
+  bodyGroup.add(waistcoat);
+
+  const tie = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.25, 0.018), tieMat);
+  tie.position.set(0, 1.07, 0.128);
+  bodyGroup.add(tie);
+
+  const idBadge = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.038, 0.012), goldMat);
+  idBadge.position.set(0.088, 1.09, 0.128);
+  bodyGroup.add(idBadge);
+
+  const makeStaffArm = (xPos: number, isLeft: boolean) => {
+    const armPivot = new THREE.Group();
+    armPivot.position.set(xPos, 1.135, 0);
+    const sleeveMat = role === 'manager' ? vestMat : shirtMat;
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.048, 8, 8), sleeveMat);
+    armPivot.add(cap);
+    const sleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.044, 0.18, 6, 8), sleeveMat);
+    sleeve.position.y = -0.135;
+    armPivot.add(sleeve);
+    const forearm = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.036, 0.16, 6, 8),
+      role === 'manager' ? sleeveMat : skinMat
+    );
+    forearm.position.y = -0.335;
+    armPivot.add(forearm);
+    addDetailedHand(armPivot, new THREE.Vector3(0, -0.445, 0.006), {
+      isLeft,
+      skinMat,
+      gripCurl: 0.28,
+      handScale: 1.0,
+    });
+    return armPivot;
+  };
+  const leftArm = makeStaffArm(-0.206, true);
+  const rightArm = makeStaffArm(0.206, false);
+  bodyGroup.add(leftArm, rightArm);
+
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.098, 0.04, 12), shirtMat);
+  collar.position.y = 1.232;
+  bodyGroup.add(collar);
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.068, 0.11, 12), skinMat);
+  neck.position.y = 1.265;
+  bodyGroup.add(neck);
+
+  const head = new THREE.Group();
+  head.position.y = 1.402;
+  const skullMat = new THREE.MeshStandardMaterial({
+    map: makeFaceTexture(
+      skinHex,
+      { browHex: hairHex, tika: true, tikaStyle: 'dot', mood: 'happy' },
+      maxAniso
+    ),
+    roughness: 0.5,
+  });
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.138, 20, 16), skullMat);
+  skull.rotation.y = -Math.PI / 2;
+  skull.scale.set(0.98, 1.06, 0.93);
+  head.add(skull);
+
+  const hairCap = new THREE.Mesh(
+    new THREE.SphereGeometry(0.143, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.52),
+    hairMat
+  );
+  hairCap.rotation.x = -0.26;
+  hairCap.position.set(0, 0.015, -0.012);
+  head.add(hairCap);
+  bodyGroup.add(head);
+
+  return { group, bodyGroup, leftArm, rightArm, head };
+}
+
+export function createPoliceOfficerMesh(
+  maxAniso = 4,
+  heldWeapon: PickupWeaponId = 'tools'
+): CustomerRig {
   const group = new THREE.Group();
   group.add(createContactShadow(0.29, 0.25, 0.58));
 
   const skinBumpTex = makeSkinBumpTexture();
   const skinHex = '#d59a70';
-  const skinMat = new THREE.MeshPhysicalMaterial({
+  const skinMat = new THREE.MeshStandardMaterial({
     color: skinHex,
     roughness: 0.54,
-    clearcoat: 0.08,
-    clearcoatRoughness: 0.65,
     bumpMap: skinBumpTex,
     bumpScale: 0.0022,
   });
@@ -4122,11 +4468,10 @@ export function createPoliceOfficerMesh(maxAniso = 4): CustomerRig {
     roughness: 0.14,
     metalness: 0.94,
   });
-  const sunglassMat = new THREE.MeshPhysicalMaterial({
+  const sunglassMat = new THREE.MeshStandardMaterial({
     color: 0x090d16,
     roughness: 0.08,
     metalness: 0.75,
-    clearcoat: 1.0,
   });
   const crimsonMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.62 });
 
@@ -4323,25 +4668,35 @@ export function createPoliceOfficerMesh(maxAniso = 4): CustomerRig {
     });
 
     if (isRight) {
-      // Steel-capped Nepal Police Lathi Baton + Handle Strap
-      const lathi = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.017, 0.022, 0.72, 10),
-        new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.5 })
-      );
-      lathi.rotation.x = Math.PI * 0.45;
-      lathi.position.set(0, -0.455, 0.26);
-      armPivot.add(lathi);
-      const ferrule = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.06, 10), chromeMat);
-      ferrule.rotation.x = Math.PI * 0.45;
-      ferrule.position.set(0, -0.495, 0.58);
-      armPivot.add(ferrule);
-      const handleWrap = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.024, 0.024, 0.15, 10),
-        leatherMat
-      );
-      handleWrap.rotation.x = Math.PI * 0.45;
-      handleWrap.position.set(0, -0.452, 0.04);
-      armPivot.add(handleWrap);
+      // Modular Police Hand Weapons so each officer visually carries Tools, Khukuri, or Gun!
+      const weaponMount = new THREE.Group();
+      weaponMount.position.set(0, -0.452, 0.01);
+      armPivot.add(weaponMount);
+
+      const toolsGroup = createToolsMesh();
+      toolsGroup.scale.setScalar(1.12);
+      toolsGroup.rotation.x = Math.PI * 0.44;
+      toolsGroup.visible = heldWeapon === 'tools';
+      weaponMount.add(toolsGroup);
+
+      const khukuriGroup = createKhukuriMesh();
+      khukuriGroup.scale.setScalar(1.16);
+      khukuriGroup.rotation.x = Math.PI * 0.42;
+      khukuriGroup.visible = heldWeapon === 'khukuri';
+      weaponMount.add(khukuriGroup);
+
+      const gunGroup = createPistolMesh();
+      gunGroup.scale.setScalar(1.24);
+      gunGroup.rotation.x = Math.PI * 0.48;
+      gunGroup.visible = heldWeapon === 'gun';
+      weaponMount.add(gunGroup);
+
+      group.userData.heldWeapon = heldWeapon;
+      group.userData.weaponMeshes = {
+        tools: toolsGroup,
+        khukuri: khukuriGroup,
+        gun: gunGroup,
+      };
     }
 
     return armPivot;
@@ -4367,7 +4722,7 @@ export function createPoliceOfficerMesh(maxAniso = 4): CustomerRig {
     { browHex: '#18181b', mustache: true, tika: false, mood: 'angry' },
     maxAniso
   );
-  const skullMat = new THREE.MeshPhysicalMaterial({
+  const skullMat = new THREE.MeshStandardMaterial({
     map: faceTex,
     roughness: 0.5,
     bumpMap: skinBumpTex,
@@ -4612,12 +4967,10 @@ function createDetailedHelmetMesh(
   shellTex.colorSpace = THREE.SRGBColorSpace;
   shellTex.anisotropy = maxAniso;
 
-  const shellMat = new THREE.MeshPhysicalMaterial({
+  const shellMat = new THREE.MeshStandardMaterial({
     map: shellTex,
     roughness: 0.14,
     metalness: 0.16,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.08,
   });
   const linerMat = new THREE.MeshStandardMaterial({
     color: 0x18181b,
@@ -4641,11 +4994,10 @@ function createDetailedHelmetMesh(
     roughness: 0.28,
     metalness: 0.25,
   });
-  const visorMat = new THREE.MeshPhysicalMaterial({
+  const visorMat = new THREE.MeshStandardMaterial({
     color: 0x0f172a,
     roughness: 0.04,
     metalness: 0.22,
-    clearcoat: 1.0,
     transparent: true,
     opacity: 0.38,
     depthWrite: false,
@@ -4831,49 +5183,39 @@ export function createVehicleMesh(
   const skinBumpTex = makeSkinBumpTexture();
   const tireMat = new THREE.MeshStandardMaterial({ color: 0x161619, roughness: 0.88 });
   const rimMat = new THREE.MeshStandardMaterial({ color: 0xd4d4d8, roughness: 0.18, metalness: 0.92 });
-  const glassMat = new THREE.MeshPhysicalMaterial({
+  const glassMat = new THREE.MeshStandardMaterial({
     color: 0x7dd3fc,
     roughness: 0.04,
     metalness: 0.34,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.03,
-    reflectivity: 1.0,
     envMapIntensity: 1.9,
     transparent: true,
     opacity: 0.56,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
-  const visorGlassMat = new THREE.MeshPhysicalMaterial({
+  const visorGlassMat = new THREE.MeshStandardMaterial({
     color: 0x1e3a5f,
     roughness: 0.03,
     metalness: 0.38,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.02,
-    reflectivity: 1.0,
     envMapIntensity: 2.0,
     transparent: true,
     opacity: 0.62,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
-  const lensGlassMat = new THREE.MeshPhysicalMaterial({
+  const lensGlassMat = new THREE.MeshStandardMaterial({
     color: 0xf8fafc,
     roughness: 0.03,
     metalness: 0.22,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.02,
     envMapIntensity: 1.85,
     transparent: true,
     opacity: 0.52,
     depthWrite: false,
   });
-  const mirrorGlassMat = new THREE.MeshPhysicalMaterial({
+  const mirrorGlassMat = new THREE.MeshStandardMaterial({
     color: 0xe0f2fe,
     roughness: 0.02,
     metalness: 0.98,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.02,
     envMapIntensity: 2.0,
   });
   const headlightMat = new THREE.MeshStandardMaterial({
@@ -5085,19 +5427,15 @@ export function createVehicleMesh(
       },
       maxAniso
     );
-    const skinMat = new THREE.MeshPhysicalMaterial({
+    const skinMat = new THREE.MeshStandardMaterial({
       color: skinHex,
       roughness: 0.54,
-      clearcoat: 0.08,
-      clearcoatRoughness: 0.65,
       bumpMap: skinBumpTex,
       bumpScale: 0.002,
     });
-    const skullMat = new THREE.MeshPhysicalMaterial({
+    const skullMat = new THREE.MeshStandardMaterial({
       map: faceTex,
       roughness: 0.5,
-      clearcoat: 0.08,
-      clearcoatRoughness: 0.65,
       bumpMap: skinBumpTex,
       bumpScale: 0.002,
     });
@@ -5163,15 +5501,13 @@ export function createVehicleMesh(
     const woodBumpTex = makeWoodBumpTexture(maxAniso);
     woodBumpTex.repeat.set(3, 2);
 
-    const hullPaintMat = new THREE.MeshPhysicalMaterial({
+    const hullPaintMat = new THREE.MeshStandardMaterial({
       color: 0x0284c7,
       map: woodPlankBaseTex,
       bumpMap: woodBumpTex,
       bumpScale: 0.0085,
       roughness: 0.35,
       metalness: 0.06,
-      clearcoat: 0.68,
-      clearcoatRoughness: 0.28,
       side: THREE.DoubleSide,
     });
     const innerWoodMat = new THREE.MeshStandardMaterial({
@@ -5656,11 +5992,10 @@ export function createVehicleMesh(
 
   if (kind === 'scooter') {
     g.add(createContactShadow(0.68, 0.3, 0.52));
-    const pinkMat = new THREE.MeshPhysicalMaterial({
+    const pinkMat = new THREE.MeshStandardMaterial({
       color: 0xdb2777,
       roughness: 0.16,
       metalness: 0.42,
-      clearcoat: 1.0,
     });
     const fairingShape = new THREE.Shape();
     fairingShape.moveTo(-0.54, 0.28);
@@ -5759,10 +6094,9 @@ export function createVehicleMesh(
     speedoGlass.position.set(0.368, 0.906, 0);
     g.add(speedoGlass);
 
-    const pearlTrimMat = new THREE.MeshPhysicalMaterial({
+    const pearlTrimMat = new THREE.MeshStandardMaterial({
       color: 0xf8fafc,
       roughness: 0.22,
-      clearcoat: 0.85,
     });
 
     const innerApron = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.44, 0.28), pearlTrimMat);
@@ -5966,11 +6300,10 @@ export function createVehicleMesh(
 
   if (kind === 'motorbike') {
     g.add(createContactShadow(0.76, 0.32, 0.55));
-    const tankMat = new THREE.MeshPhysicalMaterial({
+    const tankMat = new THREE.MeshStandardMaterial({
       color: 0xb91c1c,
       roughness: 0.16,
       metalness: 0.48,
-      clearcoat: 1.0,
     });
     const frameMat = new THREE.MeshStandardMaterial({
       color: 0x18181b,
@@ -6454,15 +6787,13 @@ export function createVehicleMesh(
 
   if (kind === 'safa_tempo') {
     g.add(createContactShadow(1.08, 0.64, 0.56));
-    const whiteMat = new THREE.MeshPhysicalMaterial({
+    const whiteMat = new THREE.MeshStandardMaterial({
       color: 0xf8fafc,
       roughness: 0.28,
-      clearcoat: 0.7,
     });
-    const blueMat = new THREE.MeshPhysicalMaterial({
+    const blueMat = new THREE.MeshStandardMaterial({
       color: 0x0284c7,
       roughness: 0.26,
-      clearcoat: 0.78,
     });
 
     // Lower body chassis + open window cabin posts + roof (so interior, driver & passengers show through!)
@@ -6706,12 +7037,10 @@ export function createVehicleMesh(
     // ============================================================================
     g.add(createContactShadow(1.42, 0.74, 0.58));
 
-    const carPaintMat = new THREE.MeshPhysicalMaterial({
+    const carPaintMat = new THREE.MeshStandardMaterial({
       color: 0xb91c1c, // Deep metallic crimson-ruby Kathmandu sedan paint
       roughness: 0.16,
       metalness: 0.42,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.06,
     });
     const bumperTrimMat = new THREE.MeshStandardMaterial({
       color: 0x141418,
@@ -7228,19 +7557,15 @@ export function createVehicleMesh(
     // ============================================================================
     g.add(createContactShadow(1.48, 0.78, 0.6));
 
-    const policeWhiteMat = new THREE.MeshPhysicalMaterial({
+    const policeWhiteMat = new THREE.MeshStandardMaterial({
       color: 0xf8fafc,
       roughness: 0.16,
       metalness: 0.18,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.06,
     });
-    const policeNavyMat = new THREE.MeshPhysicalMaterial({
+    const policeNavyMat = new THREE.MeshStandardMaterial({
       color: 0x172554,
       roughness: 0.18,
       metalness: 0.38,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.08,
     });
     const policeRedAccentMat = new THREE.MeshStandardMaterial({
       color: 0xdc2626,
@@ -7676,35 +8001,30 @@ export function createVehicleMesh(
       wheels.push(wheelGroup);
     };
 
-    const fusePaintMat = new THREE.MeshPhysicalMaterial({
+    const fusePaintMat = new THREE.MeshStandardMaterial({
       color: 0xf8fafc,
       roughness: 0.16,
       metalness: 0.22,
-      clearcoat: 0.96,
-      clearcoatRoughness: 0.08,
     });
-    const crimsonLiveryMat = new THREE.MeshPhysicalMaterial({
+    const crimsonLiveryMat = new THREE.MeshStandardMaterial({
       color: 0xb91c1c,
       roughness: 0.22,
       metalness: 0.28,
-      clearcoat: 0.88,
     });
-    const skyBlueLiveryMat = new THREE.MeshPhysicalMaterial({
+    const skyBlueLiveryMat = new THREE.MeshStandardMaterial({
       color: 0x0284c7,
       roughness: 0.24,
       metalness: 0.25,
-      clearcoat: 0.84,
     });
     const navyAccentMat = new THREE.MeshStandardMaterial({
       color: 0x1e3a8a,
       roughness: 0.34,
       metalness: 0.42,
     });
-    const wingAlloyMat = new THREE.MeshPhysicalMaterial({
+    const wingAlloyMat = new THREE.MeshStandardMaterial({
       color: 0xe2e8f0,
       roughness: 0.28,
       metalness: 0.48,
-      clearcoat: 0.68,
     });
     const deiceBootMat = new THREE.MeshStandardMaterial({
       color: 0x18181b,
@@ -8305,16 +8625,13 @@ export function createVehicleMesh(
     g.userData.propellers = propellers;
     g.userData.wheels = [];
 
-    const fuseMat = new THREE.MeshPhysicalMaterial({
+    const fuseMat = new THREE.MeshStandardMaterial({
       color: 0xf8fafc,
       roughness: 0.18,
-      clearcoat: 0.94,
-      clearcoatRoughness: 0.1,
     });
-    const crimsonMat = new THREE.MeshPhysicalMaterial({
+    const crimsonMat = new THREE.MeshStandardMaterial({
       color: 0xb91c1c,
       roughness: 0.24,
-      clearcoat: 0.88,
     });
     const navyMat = new THREE.MeshStandardMaterial({
       color: 0x1e3a8a,
@@ -8749,10 +9066,9 @@ export function createVehicleMesh(
   // HIGH-DETAIL SAJHA YATAYAT CITY BUS (Open Interior, Driver, Passengers, Doors)
   // ============================================================================
   g.add(createContactShadow(2.2, 0.8, 0.58));
-  const greenMat = new THREE.MeshPhysicalMaterial({
+  const greenMat = new THREE.MeshStandardMaterial({
     color: 0x15803d,
     roughness: 0.28,
-    clearcoat: 0.85,
   });
   const darkGreenMat = new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.45 });
   const yellowMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.4 });
@@ -9935,6 +10251,8 @@ export interface HeroRig {
   leftLeg: THREE.Group;
   rightLeg: THREE.Group;
   anchor: THREE.Object3D;
+  weaponMeshes: Record<PickupWeaponId, THREE.Group>;
+  muzzleFlash: THREE.Mesh;
 }
 
 export function createHeroCharacterMesh(maxAniso = 4): HeroRig {
@@ -9946,11 +10264,9 @@ export function createHeroCharacterMesh(maxAniso = 4): HeroRig {
 
   const skinHex = '#e2a37d';
   const skinBumpTex = makeSkinBumpTexture();
-  const skinMat = new THREE.MeshPhysicalMaterial({
+  const skinMat = new THREE.MeshStandardMaterial({
     color: skinHex,
     roughness: 0.48,
-    clearcoat: 0.08,
-    clearcoatRoughness: 0.65,
     bumpMap: skinBumpTex,
     bumpScale: 0.0024,
   });
@@ -10177,6 +10493,45 @@ export function createHeroCharacterMesh(maxAniso = 4): HeroRig {
   const leftArmRig = makeHeroArm(-0.212, true);
   const rightArmRig = makeHeroArm(0.212, false);
 
+  // Hero Right Hand Weapon Mount (ALL hidden initially until Hero defeats police & loots pickups!)
+  const heroWeaponMount = new THREE.Group();
+  heroWeaponMount.position.set(0, -0.236, 0.012);
+  rightArmRig.forearmPivot.add(heroWeaponMount);
+
+  const heroToolsMesh = createToolsMesh();
+  heroToolsMesh.scale.setScalar(1.1);
+  heroToolsMesh.rotation.x = Math.PI * 0.44;
+  heroToolsMesh.visible = false;
+  heroWeaponMount.add(heroToolsMesh);
+
+  const heroKhukuriMesh = createKhukuriMesh();
+  heroKhukuriMesh.scale.setScalar(1.14);
+  heroKhukuriMesh.rotation.x = Math.PI * 0.42;
+  heroKhukuriMesh.visible = false;
+  heroWeaponMount.add(heroKhukuriMesh);
+
+  const heroGunMesh = createPistolMesh();
+  heroGunMesh.scale.setScalar(1.22);
+  heroGunMesh.rotation.x = Math.PI * 0.48;
+  heroGunMesh.visible = false;
+  heroWeaponMount.add(heroGunMesh);
+
+  const muzzleFlash = new THREE.Mesh(
+    new THREE.ConeGeometry(0.055, 0.16, 6),
+    new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.92 })
+  );
+  muzzleFlash.rotation.x = Math.PI / 2;
+  muzzleFlash.position.set(0, 0.036, 0.25);
+  muzzleFlash.visible = false;
+  muzzleFlash.userData.noShadow = true;
+  heroGunMesh.add(muzzleFlash);
+
+  const weaponMeshes: Record<PickupWeaponId, THREE.Group> = {
+    tools: heroToolsMesh,
+    khukuri: heroKhukuriMesh,
+    gun: heroGunMesh,
+  };
+
   // 5. Anatomical Neck & Expressive Rosy-Cheeked Nepali Face + Red Tilak Tika + Slate Nepali Topi
   const neckProfile = [
     new THREE.Vector2(0, 0),
@@ -10205,11 +10560,9 @@ export function createHeroCharacterMesh(maxAniso = 4): HeroRig {
     },
     maxAniso
   );
-  const skullMat = new THREE.MeshPhysicalMaterial({
+  const skullMat = new THREE.MeshStandardMaterial({
     map: faceTex,
     roughness: 0.48,
-    clearcoat: 0.08,
-    clearcoatRoughness: 0.65,
     bumpMap: skinBumpTex,
     bumpScale: 0.0024,
   });
@@ -10361,6 +10714,8 @@ export function createHeroCharacterMesh(maxAniso = 4): HeroRig {
     leftLeg,
     rightLeg,
     anchor,
+    weaponMeshes,
+    muzzleFlash,
   };
 }
 
@@ -10369,17 +10724,14 @@ export function createPoliceHelicopterMesh(maxAniso = 4): THREE.Group {
   const propellers: THREE.Object3D[] = [];
   g.userData.propellers = propellers;
 
-  const hullMat = new THREE.MeshPhysicalMaterial({
+  const hullMat = new THREE.MeshStandardMaterial({
     color: 0x0f172a,
     roughness: 0.2,
     metalness: 0.38,
-    clearcoat: 0.96,
-    clearcoatRoughness: 0.08,
   });
-  const whiteStripeMat = new THREE.MeshPhysicalMaterial({
+  const whiteStripeMat = new THREE.MeshStandardMaterial({
     color: 0xf8fafc,
     roughness: 0.18,
-    clearcoat: 0.92,
   });
   const crimsonMat = new THREE.MeshStandardMaterial({
     color: 0xdc2626,
@@ -10406,11 +10758,10 @@ export function createPoliceHelicopterMesh(maxAniso = 4): THREE.Group {
     metalness: 0.5,
   });
   const bladeTipMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.35 });
-  const visorMat = new THREE.MeshPhysicalMaterial({
+  const visorMat = new THREE.MeshStandardMaterial({
     color: 0x0f172a,
     roughness: 0.06,
     metalness: 0.35,
-    clearcoat: 1.0,
     transparent: true,
     opacity: 0.45,
     depthWrite: false,
@@ -10731,7 +11082,7 @@ export function createPoliceStationMesh(maxAniso = 4): THREE.Group {
   });
   const crimsonTrimMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.5 });
   const graniteMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.85 });
-  const glassLobbyMat = new THREE.MeshPhysicalMaterial({
+  const glassLobbyMat = new THREE.MeshStandardMaterial({
     color: 0x38bdf8,
     emissive: 0x0284c7,
     emissiveIntensity: 0.45,

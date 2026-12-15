@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
+  Coins,
   RotateCcw,
   Sparkles,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -17,8 +19,11 @@ import {
 import {
   NewariKhaja3DEngine,
   type ClickAction,
+  type HeroWeaponId,
   type StreetHudSnapshot,
+  type WeaponShopItemId,
 } from '../three/NewariKhaja3DEngine';
+import { WEAPON_SHOP_CATALOG } from '../three/weaponShopBuilding';
 import { getHomeRoomLabel } from '../three/heroHomeHouse';
 import { nepaliAudio, type NepaliSubtitleEvent } from '../audio/nepaliAudio';
 import { StreetAreaMap } from './StreetAreaMap';
@@ -31,6 +36,7 @@ export interface ActionToast3D {
 
 interface Khaja3DViewportProps {
   weather: WeatherType;
+  cash?: number;
   actionToast?: ActionToast3D | null;
   resetSignal?: number;
   teleportHomeSignal?: number;
@@ -38,6 +44,7 @@ interface Khaja3DViewportProps {
   touchControls: TouchControlSettings;
   onTick: (dt: number) => void;
   onStreetCashEarned?: (amount: number, reason: string) => void;
+  onStreetCashSpent?: (amount: number, reason: string) => void;
   onStreetGameOverChange?: (isGameOver: boolean) => void;
   onStreetRestartGame?: () => void;
   onStreetExitToMenu?: () => void;
@@ -57,6 +64,7 @@ const DEFAULT_STREET_HUD: StreetHudSnapshot = {
   insideRoom: 'hall',
   homeInteractKind: null,
   bankInteract: null,
+  weaponShopInteract: null,
   comboHits: 0,
   speedKmh: 0,
   altitudeM: 0,
@@ -65,6 +73,9 @@ const DEFAULT_STREET_HUD: StreetHudSnapshot = {
   streetName: '🏠 Home Hall · बैठक कोठा',
   isGameOver: false,
   heroHurtAt: 0,
+  equippedWeapon: 'fists',
+  unlockedWeapons: ['fists'],
+  gunAmmo: 0,
   radar: {
     heroX: -1.9,
     heroZ: 2.3,
@@ -75,8 +86,22 @@ const DEFAULT_STREET_HUD: StreetHudSnapshot = {
   },
 };
 
+const WEAPON_SLOTS: {
+  id: HeroWeaponId;
+  keyLabel: string;
+  icon: string;
+  name: string;
+  actionLabel: string;
+}[] = [
+  { id: 'fists', keyLabel: '1', icon: '👊', name: 'Fists', actionLabel: '👊 Fight' },
+  { id: 'tools', keyLabel: '2', icon: '🔧', name: 'Tools', actionLabel: '🔧 Smash' },
+  { id: 'khukuri', keyLabel: '3', icon: '🗡️', name: 'Khukuri', actionLabel: '🗡️ Slash' },
+  { id: 'gun', keyLabel: '4', icon: '🔫', name: 'Pistol', actionLabel: '🔫 Shoot' },
+];
+
 export function Khaja3DViewport({
   weather,
+  cash = 0,
   actionToast = null,
   resetSignal = 0,
   teleportHomeSignal = 0,
@@ -84,6 +109,7 @@ export function Khaja3DViewport({
   touchControls,
   onTick,
   onStreetCashEarned,
+  onStreetCashSpent,
   onStreetGameOverChange,
   onStreetRestartGame,
   onStreetExitToMenu,
@@ -104,8 +130,11 @@ export function Khaja3DViewport({
     ready: false,
     dismissed: false,
   });
+  const [webglError, setWebglError] = useState<string | null>(null);
+  const [engineMountKey, setEngineMountKey] = useState(0);
   const [streetHud, setStreetHud] = useState<StreetHudSnapshot>(DEFAULT_STREET_HUD);
   const [streetMapOpen, setStreetMapOpen] = useState(false);
+  const [weaponShopOpen, setWeaponShopOpen] = useState(false);
   const [bloodFlash, setBloodFlash] = useState(false);
   const [activeSubtitle, setActiveSubtitle] = useState<NepaliSubtitleEvent | null>(null);
   const [joyKnob, setJoyKnob] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -157,7 +186,17 @@ export function Khaja3DViewport({
     const el = mountRef.current;
     if (!el) return;
 
+    setWebglError(null);
+    setLoadState({
+      progress: 6,
+      label: 'काठमाडौँ सिटी सुरु हुँदैछ...',
+      ready: false,
+      dismissed: false,
+    });
+
+    let engine: NewariKhaja3DEngine | null = null;
     const handleSceneAction = (action: ClickAction) => {
+      if (!engine) return;
       if (action.type === 'dog') {
         engine.triggerDogBark(true);
       } else if (action.type === 'stray_dog') {
@@ -167,44 +206,58 @@ export function Khaja3DViewport({
       }
     };
 
-    const engine = new NewariKhaja3DEngine(
-      el,
-      handleSceneAction,
-      (dt) => {
-        onTickRef.current(dt);
-      },
-      (snap) => {
-        setStreetHud(snap);
-        if (lastGameOverRef.current !== snap.isGameOver) {
-          lastGameOverRef.current = snap.isGameOver;
-          onStreetGameOverRef.current?.(snap.isGameOver);
-        }
-      },
-      (amount, reason) => {
-        onStreetCashRef.current?.(amount, reason);
-      },
-      (progress, label, ready) => {
-        setLoadState((prev) => ({
-          progress,
-          label,
-          ready,
-          dismissed: prev.dismissed,
-        }));
-        if (ready) {
-          onSceneReadyRef.current?.(true);
-        }
-      },
-      initialGraphicsRef.current,
-      initialSensitivityRef.current
-    );
-    engineRef.current = engine;
+    try {
+      engine = new NewariKhaja3DEngine(
+        el,
+        handleSceneAction,
+        (dt) => {
+          onTickRef.current(dt);
+        },
+        (snap) => {
+          setStreetHud(snap);
+          if (lastGameOverRef.current !== snap.isGameOver) {
+            lastGameOverRef.current = snap.isGameOver;
+            onStreetGameOverRef.current?.(snap.isGameOver);
+          }
+        },
+        (amount, reason) => {
+          onStreetCashRef.current?.(amount, reason);
+        },
+        (progress, label, ready) => {
+          setLoadState((prev) => ({
+            progress,
+            label,
+            ready,
+            dismissed: prev.dismissed,
+          }));
+          if (ready) {
+            onSceneReadyRef.current?.(true);
+          }
+        },
+        initialGraphicsRef.current,
+        initialSensitivityRef.current
+      );
+      engineRef.current = engine;
+    } catch (err) {
+      console.warn('3D WebGL initialization failed:', err);
+      setWebglError(
+        'तपाईँको ब्राउजरमा 3D WebGL ग्राफिक्स सुरु हुन सकेन। कृपया पुन: प्रयास गर्नुहोस् वा पेज रिफ्रेस गर्नुहोस्।'
+      );
+      setLoadState({
+        progress: 100,
+        label: '',
+        ready: true,
+        dismissed: true,
+      });
+      onSceneReadyRef.current?.(true);
+    }
 
     return () => {
       onSceneReadyRef.current?.(false);
-      engine.dispose();
+      engine?.dispose();
       engineRef.current = null;
     };
-  }, []);
+  }, [engineMountKey]);
 
   useEffect(() => {
     engineRef.current?.setWeather(weather);
@@ -330,6 +383,35 @@ export function Khaja3DViewport({
     }
   }, [streetHud.isDriving, pushCombinedStreetInput]);
 
+  const openWeaponShop = useCallback(() => {
+    keysDownRef.current.clear();
+    joyActiveRef.current = null;
+    joyVecRef.current = { x: 0, y: 0 };
+    clearSteerAndGasButtons();
+    setJoyKnob({ x: 0, y: 0 });
+    setJoyEngagedUi(false);
+    engineRef.current?.setStreetInput(0, 0, false);
+    setWeaponShopOpen(true);
+  }, [clearSteerAndGasButtons]);
+
+  useEffect(() => {
+    if (weaponShopOpen && (streetHud.isGameOver || streetHud.isDriving || !streetHud.weaponShopInteract)) {
+      setWeaponShopOpen(false);
+    }
+  }, [weaponShopOpen, streetHud.isGameOver, streetHud.isDriving, streetHud.weaponShopInteract]);
+
+  const handleBuyShopItem = useCallback(
+    (itemId: WeaponShopItemId) => {
+      const spec = WEAPON_SHOP_CATALOG.find((c) => c.id === itemId);
+      if (!spec || cash < spec.price) return;
+      const ok = engineRef.current?.purchaseShopItem(itemId);
+      if (ok) {
+        onStreetCashSpent?.(spec.price, `${spec.icon} ${spec.name} किनियो! (-रु ${spec.price.toLocaleString()})`);
+      }
+    },
+    [cash, onStreetCashSpent]
+  );
+
   // Direct Open-World Keyboard Controls
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -337,6 +419,15 @@ export function Khaja3DViewport({
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
       nepaliAudio.unlock();
       if (streetHud.isGameOver) return;
+
+      if (weaponShopOpen) {
+        if (e.code === 'Escape' || e.code === 'KeyR' || e.key === 'r' || e.key === 'R') {
+          e.preventDefault();
+          e.stopPropagation();
+          setWeaponShopOpen(false);
+        }
+        return;
+      }
 
       if (
         e.code === 'KeyW' ||
@@ -389,6 +480,9 @@ export function Khaja3DViewport({
         } else if (snap?.bankInteract) {
           e.preventDefault();
           engineRef.current?.triggerBankLoot();
+        } else if (snap?.weaponShopInteract) {
+          e.preventDefault();
+          openWeaponShop();
         }
         return;
       }
@@ -405,8 +499,36 @@ export function Khaja3DViewport({
         return;
       }
 
+      if (e.code === 'KeyQ') {
+        e.preventDefault();
+        engineRef.current?.cycleWeapon(1);
+        return;
+      }
+
+      if (e.code === 'Digit1') {
+        e.preventDefault();
+        engineRef.current?.selectWeapon('fists');
+        return;
+      }
+      if (e.code === 'Digit2') {
+        e.preventDefault();
+        engineRef.current?.selectWeapon('tools');
+        return;
+      }
+      if (e.code === 'Digit3') {
+        e.preventDefault();
+        engineRef.current?.selectWeapon('khukuri');
+        return;
+      }
+      if (e.code === 'Digit4') {
+        e.preventDefault();
+        engineRef.current?.selectWeapon('gun');
+        return;
+      }
+
       if (e.code === 'Escape' && streetMapOpen) {
         e.preventDefault();
+        e.stopPropagation();
         setStreetMapOpen(false);
       }
     };
@@ -438,7 +560,7 @@ export function Khaja3DViewport({
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('blur', handleBlur);
     };
-  }, [streetHud.isGameOver, streetMapOpen, pushCombinedStreetInput, clearSteerAndGasButtons]);
+  }, [streetHud.isGameOver, streetMapOpen, weaponShopOpen, openWeaponShop, pushCombinedStreetInput, clearSteerAndGasButtons]);
 
   const showTouchHud =
     touchControls.visibility === 'always' ||
@@ -600,6 +722,48 @@ export function Khaja3DViewport({
               </button>
             </div>
 
+            {/* GTA Vice City Style Weapon Inventory Bar (Fists -> Police Drops: Tools, Khukuri, Pistol) */}
+            {!streetHud.isDriving && (
+              <div className="pointer-events-auto flex items-center gap-1 px-1.5 py-1 rounded-xl bg-[#090d16]/90 border border-pink-500/60 shadow-[0_0_16px_rgba(236,72,153,0.22)]">
+                {WEAPON_SLOTS.map((slot) => {
+                  const unlocked = streetHud.unlockedWeapons.includes(slot.id);
+                  const active = streetHud.equippedWeapon === slot.id;
+                  return (
+                    <button
+                      key={slot.id}
+                      type="button"
+                      onClick={() => engineRef.current?.selectWeapon(slot.id)}
+                      title={
+                        unlocked
+                          ? `[${slot.keyLabel}] ${slot.name}`
+                          : `${slot.name} — Weapon Shop bata kinnu hos wa Police maarera linu hos`
+                      }
+                      className={`relative flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-extrabold border transition-all cursor-pointer ${
+                        active
+                          ? 'bg-gradient-to-r from-pink-600 to-amber-500 text-white border-yellow-200 shadow-md scale-105'
+                          : unlocked
+                            ? 'bg-slate-800/95 hover:bg-slate-700 text-slate-100 border-slate-600'
+                            : 'bg-slate-900/75 text-slate-500 border-slate-800/80 opacity-65'
+                      }`}
+                    >
+                      <span className="text-[10px] opacity-75 font-mono-tabular">
+                        {slot.keyLabel}
+                      </span>
+                      <span className="text-sm leading-none">{slot.icon}</span>
+                      {slot.id === 'gun' && unlocked && (
+                        <span className="text-[10px] font-mono-tabular text-cyan-200">
+                          {streetHud.gunAmmo}
+                        </span>
+                      )}
+                      {!unlocked && (
+                        <span className="text-[9px] leading-none">🔒</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             {streetHud.isDriving &&
               streetHud.drivingVehicleStage &&
               streetHud.drivingVehicleStage !== 'healthy' && (
@@ -693,6 +857,19 @@ export function Khaja3DViewport({
                             : '🏧 ATM लुट्नुहोस् · Loot ATM'
                     } (+Rs ${streetHud.bankInteract.payout.toLocaleString()})`
                   : `⏳ ${streetHud.bankInteract.bankName} · Restocking (${streetHud.bankInteract.cooldownSec}s)`}
+              </button>
+            )}
+          {!showTouchHud &&
+            !streetHud.isDriving &&
+            streetHud.homeInteractKind === null &&
+            streetHud.bankInteract === null &&
+            streetHud.weaponShopInteract !== null && (
+              <button
+                type="button"
+                onClick={openWeaponShop}
+                className="pointer-events-auto fixed bottom-6 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-xl border-2 border-orange-200 bg-gradient-to-r from-orange-600 to-red-600 hover:brightness-110 text-white text-xs sm:text-sm font-extrabold shadow-xl cursor-pointer animate-bounce"
+              >
+                [R] 🔫 {streetHud.weaponShopInteract.nepaliName} · हतियार किन्नुहोस्
               </button>
             )}
 
@@ -920,27 +1097,47 @@ export function Khaja3DViewport({
                 )}
               </div>
 
-              {/* 2. Primary Action: Fight (on foot) / Horn (driving) */}
-              <button
-                type="button"
-                onClick={() =>
-                  streetHud.isDriving
-                    ? engineRef.current?.triggerStreetHorn()
-                    : engineRef.current?.triggerStreetPunch()
-                }
+              {/* 2. Primary Action: Fight / Weapon Attack (on foot) / Horn (driving) */}
+              <div
                 style={getTouchSlotStyle('primaryAction', touchControls.buttonSize)}
-                className={`pointer-events-auto fixed z-20 active:scale-95 border-2 font-extrabold shadow-xl cursor-pointer whitespace-nowrap touch-none select-none ${
-                  streetHud.isDriving
-                    ? 'min-h-[44px] px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#140e0b] border-amber-100 text-xs sm:text-sm'
-                    : 'min-h-[44px] px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 hover:brightness-110 text-white border-pink-200 text-xs sm:text-sm'
-                }`}
+                className="pointer-events-auto fixed z-20 flex items-center gap-1.5 touch-none select-none"
               >
-                {streetHud.isDriving
-                  ? streetHud.drivingVehicle === 'police_car'
-                    ? '🚨 Siren'
-                    : '📢 Horn'
-                  : '👊 Fight'}
-              </button>
+                {!streetHud.isDriving && streetHud.unlockedWeapons.length > 1 && (
+                  <button
+                    type="button"
+                    aria-label="Cycle weapon"
+                    onClick={() => engineRef.current?.cycleWeapon(1)}
+                    className="min-h-[44px] px-2.5 py-2 rounded-xl bg-[#0f172a]/92 hover:bg-slate-800 active:scale-95 text-amber-200 border-2 border-amber-400/80 text-xs font-extrabold shadow-xl cursor-pointer whitespace-nowrap"
+                  >
+                    🔄
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    streetHud.isDriving
+                      ? engineRef.current?.triggerStreetHorn()
+                      : engineRef.current?.triggerStreetPunch()
+                  }
+                  className={`active:scale-95 border-2 font-extrabold shadow-xl cursor-pointer whitespace-nowrap ${
+                    streetHud.isDriving
+                      ? 'min-h-[44px] px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#140e0b] border-amber-100 text-xs sm:text-sm'
+                      : 'min-h-[44px] px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 hover:brightness-110 text-white border-pink-200 text-xs sm:text-sm'
+                  }`}
+                >
+                  {streetHud.isDriving
+                    ? streetHud.drivingVehicle === 'police_car'
+                      ? '🚨 Siren'
+                      : '📢 Horn'
+                    : streetHud.equippedWeapon === 'gun'
+                      ? `🔫 Shoot (${streetHud.gunAmmo})`
+                      : streetHud.equippedWeapon === 'khukuri'
+                        ? '🗡️ Slash'
+                        : streetHud.equippedWeapon === 'tools'
+                          ? '🔧 Smash'
+                          : '👊 Fight'}
+                </button>
+              </div>
 
               {/* 3. Vehicle Action: Hijack / Board / Exit Ride */}
               <button
@@ -1022,6 +1219,19 @@ export function Khaja3DViewport({
                       : `⏳ ${streetHud.bankInteract.cooldownSec}s`}
                   </button>
                 )}
+              {!streetHud.isDriving &&
+                streetHud.homeInteractKind === null &&
+                streetHud.bankInteract === null &&
+                streetHud.weaponShopInteract !== null && (
+                  <button
+                    type="button"
+                    onClick={openWeaponShop}
+                    style={getTouchSlotStyle('homeAction', touchControls.buttonSize)}
+                    className="pointer-events-auto fixed z-20 min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-extrabold border-2 shadow-xl cursor-pointer whitespace-nowrap touch-none select-none bg-gradient-to-r from-orange-600 to-red-600 text-white border-orange-200 ring-2 ring-orange-400 animate-bounce"
+                  >
+                    🔫 Weapon Shop
+                  </button>
+                )}
 
               {/* 5. Brake / Reverse Pedal when driving */}
               {streetHud.isDriving && (
@@ -1069,6 +1279,141 @@ export function Khaja3DViewport({
                 </button>
               )}
             </>
+          )}
+
+          {/* WEAPON SHOP ARMORY MODAL */}
+          {weaponShopOpen && (
+            <div
+              className="pointer-events-auto fixed inset-0 z-40 bg-[#050811]/85 flex items-center justify-center p-3 sm:p-4"
+              onClick={() => setWeaponShopOpen(false)}
+            >
+              <div
+                className="w-full max-w-xl rounded-2xl bg-[#0b111e] border-2 border-orange-500/85 shadow-[0_24px_60px_rgba(0,0,0,0.85)] overflow-hidden flex flex-col max-h-[90vh]"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="px-4 py-3 bg-[#151c2c] border-b border-orange-500/35 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <h2 className="text-sm sm:text-base font-black text-orange-300 truncate">
+                      🔫 {streetHud.weaponShopInteract?.nepaliName ?? 'हतियार पसल'} · WEAPON SHOP
+                    </h2>
+                    <p className="text-[11px] text-slate-300 font-semibold truncate">
+                      {streetHud.weaponShopInteract?.shopName ?? 'Kathmandu Armory'} · Buy Tools, Khukuri, Pistol &amp; Ammo
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-950 border border-emerald-500/50 text-emerald-300 text-xs font-extrabold font-mono-tabular">
+                      <Coins className="w-3.5 h-3.5 text-amber-400" />
+                      रु {cash.toLocaleString()}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setWeaponShopOpen(false)}
+                      aria-label="Close weapon shop"
+                      className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="p-3 sm:p-4 grid grid-cols-1 sm:grid-cols-2 gap-2.5 overflow-y-auto">
+                  {WEAPON_SHOP_CATALOG.map((item) => {
+                    const weaponId: HeroWeaponId | null =
+                      item.id === 'ammo' ? null : item.id;
+                    const owned =
+                      weaponId !== null && streetHud.unlockedWeapons.includes(weaponId);
+                    const equipped =
+                      weaponId !== null && streetHud.equippedWeapon === weaponId;
+                    const canAfford = cash >= item.price;
+                    return (
+                      <div
+                        key={item.id}
+                        className={`rounded-xl border p-3 flex flex-col justify-between gap-2.5 ${
+                          equipped
+                            ? 'bg-[#1a1524] border-amber-400/80'
+                            : 'bg-[#111827] border-slate-700/80'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="text-2xl leading-none shrink-0">{item.icon}</span>
+                              <div className="min-w-0">
+                                <div className="text-xs sm:text-sm font-black text-white truncate">
+                                  {item.name}
+                                </div>
+                                <div className="text-[11px] font-bold text-amber-300 truncate">
+                                  {item.nepaliName}
+                                </div>
+                              </div>
+                            </div>
+                            <span className="px-2 py-0.5 rounded bg-slate-800 border border-slate-600 text-[10px] font-extrabold font-mono-tabular text-emerald-300 shrink-0">
+                              रु {item.price.toLocaleString()}
+                            </span>
+                          </div>
+                          <p className="mt-1.5 text-[11px] text-slate-300 leading-snug">
+                            {item.summary}
+                          </p>
+                          <div className="mt-1.5 flex items-center justify-between text-[10px] font-bold text-cyan-300">
+                            <span>{item.damageLabel}</span>
+                            {item.id === 'gun' && owned && (
+                              <span className="text-amber-300 font-mono-tabular">
+                                Ammo: {streetHud.gunAmmo}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {owned && item.id !== 'ammo' ? (
+                          <button
+                            type="button"
+                            disabled={equipped}
+                            onClick={() => {
+                              if (item.id !== 'ammo') {
+                                engineRef.current?.selectWeapon(item.id);
+                              }
+                            }}
+                            className={`w-full py-2 px-3 rounded-lg text-xs font-extrabold border transition-colors ${
+                              equipped
+                                ? 'bg-amber-500/20 text-amber-200 border-amber-400/60 cursor-default'
+                                : 'bg-cyan-700 hover:bg-cyan-600 text-white border-cyan-400/60 cursor-pointer'
+                            }`}
+                          >
+                            {equipped ? '✓ Equipped · हातमा छ' : 'Equip · लिनुहोस्'}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={!canAfford}
+                            onClick={() => handleBuyShopItem(item.id)}
+                            className={`w-full py-2 px-3 rounded-lg text-xs font-extrabold border transition-colors ${
+                              canAfford
+                                ? 'bg-gradient-to-r from-orange-600 to-amber-500 hover:brightness-110 text-white border-orange-200 cursor-pointer'
+                                : 'bg-slate-800/80 text-slate-400 border-slate-700 cursor-not-allowed'
+                            }`}
+                          >
+                            {canAfford
+                              ? `Buy · किन्नुहोस् (रु ${item.price.toLocaleString()})`
+                              : `नपुग रु ${(item.price - cash).toLocaleString()}`}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="px-4 py-2 bg-[#151c2c] border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-300">
+                  <span>💡 पुलिसलाई हराएर पनि हतियार लुट्न सकिन्छ!</span>
+                  <button
+                    type="button"
+                    onClick={() => setWeaponShopOpen(false)}
+                    className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold border border-slate-600 cursor-pointer"
+                  >
+                    Done
+                  </button>
+                </div>
+              </div>
+            </div>
           )}
         </>
       ) : (
@@ -1156,6 +1501,41 @@ export function Khaja3DViewport({
 
             <div className="mt-4 text-center text-[11px] text-cyan-200/65">
               तपाईँको घर, सडक, हिमाल, पुलिस र गाडीहरू स्मूथ चल्न ग्राफिक्स तयार हुँदैछ
+            </div>
+          </div>
+        </div>
+      )}
+
+      {webglError && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#090d16] px-6 text-[#f8fafc]">
+          <div className="w-full max-w-md rounded-2xl border-2 border-amber-500/75 bg-gradient-to-b from-[#1e1b2e] via-[#121322] to-[#0a0c15] p-6 text-center shadow-[0_24px_60px_rgba(0,0,0,0.85)]">
+            <div className="mx-auto mb-3 inline-flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-400/70 bg-amber-950/60 text-2xl">
+              ⚠️
+            </div>
+            <div className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-amber-400">
+              WEBGL GRAPHICS RECOVERY
+            </div>
+            <h2 className="mt-1 text-xl font-black text-white">
+              3D ग्राफिक्स सुरु गर्न सकिएन
+            </h2>
+            <p className="mt-2 text-xs sm:text-sm text-slate-200 leading-relaxed">
+              {webglError}
+            </p>
+            <div className="mt-5 flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={() => setEngineMountKey((k) => k + 1)}
+                className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 hover:brightness-110 active:scale-95 text-white font-extrabold text-sm border border-amber-200 cursor-pointer"
+              >
+                🔄 पुन: प्रयास गर्नुहोस् · Retry 3D City
+              </button>
+              <button
+                type="button"
+                onClick={() => onStreetExitToMenu?.()}
+                className="w-full py-2 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 font-bold text-sm border border-slate-600 cursor-pointer"
+              >
+                🏠 मुख्य मेनु · Main Menu
+              </button>
             </div>
           </div>
         </div>

@@ -1009,11 +1009,6 @@ export function createKhajaGharHouse(
     lanterns.push(lantern);
   });
 
-  // Soft Warm Golden Facade Accent Light illuminating upper carved wood & signboard
-  const facadeGlowLight = new THREE.PointLight(0xffb454, 1.45, 9.5);
-  facadeGlowLight.position.set(0, 4.15, -1.25);
-  group.add(facadeGlowLight);
-
   enableObjShadows(group);
 
   const update = (
@@ -1035,8 +1030,6 @@ export function createKhajaGharHouse(
     const weatherGlowBoost = 1.0 + rainIntensity * 0.65;
     glowWinMat.emissiveIntensity =
       (1.0 + Math.sin(elapsed * 2.1) * 0.08) * weatherGlowBoost;
-    facadeGlowLight.intensity =
-      (1.4 + Math.sin(elapsed * 3.4) * 0.14) * (1 + rainIntensity * 0.45);
 
     // Animate Jili Mili sparkling fairy lights (rainbow-gold festival chase + sparkle shimmer!)
     for (let i = 0; i < bulbEntries.length; i++) {
@@ -1736,10 +1729,12 @@ export function createSideHeritageShops(
   const dispose = () => {
     group.traverse((obj) => {
       if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
-        obj.geometry.dispose();
+        if (!obj.geometry?.userData?.shared) obj.geometry.dispose();
         if (Array.isArray(obj.material)) {
-          obj.material.forEach((m) => m.dispose());
-        } else {
+          obj.material.forEach((m) => {
+            if (!m?.userData?.shared) m.dispose();
+          });
+        } else if (!obj.material?.userData?.shared) {
           obj.material.dispose();
         }
       }

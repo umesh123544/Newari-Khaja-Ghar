@@ -834,10 +834,13 @@ export function createHeroHomeHouse(
   toiletTank.position.set(0.74, 0.56, 8.26);
   group.add(toiletTank);
 
-  // Warm Interior Ceiling Glow Light (illuminates cutaway interior cleanly!)
-  const interiorLight = new THREE.PointLight(0xffdca8, 1.6, 11.5);
-  interiorLight.position.set(0, 2.45, centerZ);
-  group.add(interiorLight);
+  // Warm Interior Ceiling Strip (lit softly by engine homeFillLight without extra dynamic PointLight)
+  const ceilingGlowStrip = new THREE.Mesh(
+    new THREE.BoxGeometry(1.6, 0.04, 0.35),
+    new THREE.MeshBasicMaterial({ color: 0xffe4b5 })
+  );
+  ceilingGlowStrip.position.set(0, 2.75, centerZ);
+  group.add(ceilingGlowStrip);
 
   // --------------------------------------------------------------------------
   // 4. EXTERIOR UPPER STORY, ROOF, GAJUR, SIGNBOARD & JILI MILI FAIRY LIGHTS
@@ -1011,8 +1014,8 @@ export function createHeroHomeHouse(
 
   if (!isSoftwareGl) {
     group.traverse((ch) => {
-      if (ch instanceof THREE.Mesh && !(ch.material instanceof THREE.MeshBasicMaterial)) {
-        ch.castShadow = true;
+      if (ch instanceof THREE.Mesh && !ch.userData?.noShadow && !(ch.material instanceof THREE.MeshBasicMaterial)) {
+        ch.castShadow = !ch.material?.transparent;
         ch.receiveShadow = true;
       }
     });
@@ -1045,7 +1048,6 @@ export function createHeroHomeHouse(
 
     // Architectural dollhouse cutaway when Hero walks inside any of the 4 rooms!
     cutawayExteriorGroup.visible = !heroInside;
-    interiorLight.intensity = heroInside ? 2.15 : 1.15 + rainIntensity * 0.45;
 
     const weatherGlowBoost = 1.0 + rainIntensity * 0.65;
     glowWinMat.emissiveIntensity =
@@ -1083,10 +1085,12 @@ export function createHeroHomeHouse(
   const dispose = () => {
     group.traverse((obj) => {
       if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
-        obj.geometry.dispose();
+        if (!obj.geometry?.userData?.shared) obj.geometry.dispose();
         if (Array.isArray(obj.material)) {
-          obj.material.forEach((m) => m.dispose());
-        } else {
+          obj.material.forEach((m) => {
+            if (!m?.userData?.shared) m.dispose();
+          });
+        } else if (!obj.material?.userData?.shared) {
           obj.material.dispose();
         }
       }

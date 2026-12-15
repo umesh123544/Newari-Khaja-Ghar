@@ -63,14 +63,14 @@ export const GRAPHICS_PRESET_VALUES: Record<
     crowdDensity: 'low',
   },
   medium: {
-    resolutionScale: 1.0,
+    resolutionScale: 0.95,
     fpsLimit: 60,
     shadowsEnabled: false,
     drawDistance: 'medium',
     crowdDensity: 'normal',
   },
   high: {
-    resolutionScale: 1.25,
+    resolutionScale: 1.0,
     fpsLimit: 60,
     shadowsEnabled: true,
     drawDistance: 'far',
@@ -93,7 +93,7 @@ export function detectAutoGraphicsTier(): Exclude<GraphicsPreset, 'auto'> {
   if (mem <= 2 || cores <= 4 || (isMobile && (mem <= 3 || dpr <= 1.5))) {
     return 'low';
   }
-  if (isMobile || mem <= 4 || cores <= 6) {
+  if (isMobile || mem <= 8 || cores <= 8) {
     return 'medium';
   }
   return 'high';

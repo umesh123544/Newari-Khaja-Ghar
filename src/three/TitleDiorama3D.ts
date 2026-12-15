@@ -34,6 +34,7 @@ import {
   type FpsLimit,
   type GraphicsSettings,
 } from '../game/settings';
+import { createSafeWebGLRenderer } from './webglSafe';
 
 const _emberDummy = new THREE.Object3D();
 const EMBER_COUNT = 38;
@@ -48,6 +49,8 @@ export class TitleDiorama3D {
 
   private frameId = 0;
   private disposed = false;
+  private contextLost = false;
+  private envRenderTarget: THREE.WebGLRenderTarget | null = null;
   private lastTime = performance.now();
   private elapsed = 0;
 
@@ -76,20 +79,9 @@ export class TitleDiorama3D {
   constructor(container: HTMLElement, initialGraphics?: GraphicsSettings) {
     this.container = container;
 
-    this.isSoftwareGl = (() => {
-      const gl = document.createElement('canvas').getContext('webgl2');
-      if (!gl) return true;
-      const ext = gl.getExtension('WEBGL_debug_renderer_info');
-      const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-      const gpu = String(gl.getParameter(param));
-      gl.getExtension('WEBGL_lose_context')?.loseContext();
-      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-    })();
-
-    this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
-      powerPreference: 'high-performance',
-    });
+    const { renderer, isSoftwareGl } = createSafeWebGLRenderer();
+    this.isSoftwareGl = isSoftwareGl;
+    this.renderer = renderer;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.16;
@@ -126,7 +118,10 @@ export class TitleDiorama3D {
     this.scene.add(this.skyDome);
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const roomEnv = new RoomEnvironment();
+    this.envRenderTarget = pmrem.fromScene(roomEnv, 0.04);
+    this.scene.environment = this.envRenderTarget.texture;
+    roomEnv.dispose();
     pmrem.dispose();
 
     this.camera = new THREE.PerspectiveCamera(
@@ -163,7 +158,7 @@ export class TitleDiorama3D {
 
   private getEffectivePixelRatio(): number {
     if (this.isSoftwareGl) return Math.max(0.6, Math.min(1, this.resolutionScale));
-    return Math.max(0.55, Math.min(window.devicePixelRatio || 1, 1.5) * this.resolutionScale);
+    return Math.max(0.55, Math.min(window.devicePixelRatio || 1, 1.35) * this.resolutionScale);
   }
 
   public applyGraphics(graphics: GraphicsSettings) {
@@ -424,12 +419,31 @@ export class TitleDiorama3D {
         : null;
     ro?.observe(this.container);
 
+    const handleContextLost = (e: Event) => {
+      e.preventDefault();
+      this.contextLost = true;
+      cancelAnimationFrame(this.frameId);
+      clearTimeout(this.frameId);
+    };
+
+    const handleContextRestored = () => {
+      this.contextLost = false;
+      if (!this.disposed) {
+        this.startLoop();
+      }
+    };
+
+    const canvas = this.renderer.domElement;
+    canvas.addEventListener('webglcontextlost', handleContextLost);
+    canvas.addEventListener('webglcontextrestored', handleContextRestored);
     window.addEventListener('pointermove', handlePointerMove);
     window.addEventListener('resize', handleResize);
     window.addEventListener('orientationchange', handleResize);
 
     this.cleanupListeners = () => {
       ro?.disconnect();
+      canvas.removeEventListener('webglcontextlost', handleContextLost);
+      canvas.removeEventListener('webglcontextrestored', handleContextRestored);
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('resize', handleResize);
       window.removeEventListener('orientationchange', handleResize);
@@ -437,15 +451,19 @@ export class TitleDiorama3D {
   }
 
   private afterDraw(cb: () => void) {
+    if (this.disposed || this.contextLost) return;
     const gl = this.renderer.getContext() as WebGL2RenderingContext;
-    if (!gl || typeof gl.fenceSync !== 'function') {
+    if (!gl || typeof gl.fenceSync !== 'function' || gl.isContextLost?.()) {
       this.frameId = window.setTimeout(cb, Math.max(32, Math.round(1000 / this.targetFps)));
       return;
     }
     const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     gl.flush();
     const poll = () => {
-      if (this.disposed) return;
+      if (this.disposed || this.contextLost) {
+        if (sync) gl.deleteSync(sync);
+        return;
+      }
       const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
       if (state === gl.UNSIGNALED) {
         this.frameId = window.setTimeout(poll, 5);
@@ -458,10 +476,11 @@ export class TitleDiorama3D {
   }
 
   private startLoop() {
+    if (this.disposed || this.contextLost) return;
     this.lastTime = performance.now();
 
     const tick = () => {
-      if (this.disposed) return;
+      if (this.disposed || this.contextLost) return;
       const now = performance.now();
       if (!this.isSoftwareGl && this.targetFps < 60 && this.lastLoopRenderAt > 0) {
         const minInterval = 1000 / this.targetFps - 2;
@@ -555,14 +574,20 @@ export class TitleDiorama3D {
 
     this.scene.traverse((obj) => {
       if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
-        obj.geometry.dispose();
+        if (!obj.geometry?.userData?.shared) {
+          obj.geometry.dispose();
+        }
         if (Array.isArray(obj.material)) {
-          obj.material.forEach((m) => m.dispose());
-        } else {
+          obj.material.forEach((m) => {
+            if (!m?.userData?.shared) m.dispose();
+          });
+        } else if (!obj.material?.userData?.shared) {
           obj.material.dispose();
         }
       }
     });
+    this.envRenderTarget?.dispose();
+    this.envRenderTarget = null;
     this.disposableTextures.forEach((t) => t.dispose());
     this.heroHouse?.dispose();
     this.sideShops?.dispose();

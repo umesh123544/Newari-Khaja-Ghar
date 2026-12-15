@@ -9,6 +9,7 @@ import {
   makeSignTexture,
   makeVaultSteelTexture,
 } from './textures';
+import { createBankStaffRig, type BankStaffRig } from './models';
 
 export type BankLootZoneKind = 'vault' | 'teller' | 'atm' | 'crate';
 
@@ -51,9 +52,11 @@ export const BANK_LOCAL_COLLIDERS: BankLocalRect[] = [
   // Exterior ATM Kiosk (front left porch) & Cash Delivery Trolley (front right porch)
   { minX: -3.48, maxX: -2.48, minZ: 3.1, maxZ: 3.72 },
   { minX: 2.48, maxX: 3.52, minZ: 3.1, maxZ: 3.72 },
-  // Interior Teller Counters (left & right, leaving 2.6m center aisle lx = -1.3..1.3)
-  { minX: -4.16, maxX: -1.32, minZ: 0.05, maxZ: 0.68 },
-  { minX: 1.32, maxX: 4.16, minZ: 0.05, maxZ: 0.68 },
+  // Interior Cash / Teller Counters (left & right, shifted slightly forward so staff stand cleanly at lz = 0.08)
+  { minX: -4.16, maxX: -1.32, minZ: 0.30, maxZ: 0.94 },
+  { minX: 1.32, maxX: 4.16, minZ: 0.30, maxZ: 0.94 },
+  // Lobby Customer Service / Manager Podium (left front corner)
+  { minX: -3.92, maxX: -3.05, minZ: 1.98, maxZ: 2.68 },
   // Steel Vault Partition Wall (leaving 2.1m vault doorway lx = -1.05..1.05)
   { minX: -4.2, maxX: -1.06, minZ: -0.52, maxZ: -0.18 },
   { minX: 1.06, maxX: 4.2, minZ: -0.52, maxZ: -0.18 },
@@ -573,11 +576,7 @@ export function createBankBuilding(
   alarmDome.position.set(4.15, BANK_FLOOR_Y + 2.92, 3.16);
   group.add(alarmDome);
 
-  const alarmLight = isSoftwareGl ? null : new THREE.PointLight(0xef4444, 0, 12);
-  if (alarmLight) {
-    alarmLight.position.set(4.15, BANK_FLOOR_Y + 3.05, 3.4);
-    group.add(alarmLight);
-  }
+  const alarmLight: THREE.PointLight | null = null;
 
   // 5. Lobby Brass Stanchions + Bulletproof Teller Counters + Register Cash
   for (const sx of [-1.25, 1.25]) {
@@ -595,52 +594,127 @@ export function createBankBuilding(
     group.add(rope);
   }
 
-  // Twin Teller Counters (lx = -2.75 & lx = +2.75, lz = 0.35)
+  // Twin Cash / Teller Counters (lx = -2.75 & lx = +2.75, lz = 0.62)
   const tellerCashGroup = new THREE.Group();
   group.add(tellerCashGroup);
 
+  const counterSignMat = new THREE.MeshBasicMaterial({
+    map: makeSignTexture('💵 CASH COUNTER · नगद काउन्टर', '#0f172a', '#fde047', maxAniso),
+  });
+  const registerBodyMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    metalness: 0.68,
+    roughness: 0.34,
+  });
+  const ledScreenMat = new THREE.MeshStandardMaterial({
+    color: 0x22c55e,
+    emissive: 0x16a34a,
+    emissiveIntensity: 1.25,
+    roughness: 0.2,
+  });
+
   for (const tx of [-2.75, 2.75]) {
     const deskBase = new THREE.Mesh(new THREE.BoxGeometry(2.75, 0.98, 0.56), m.darkTeakMat);
-    deskBase.position.set(tx, BANK_FLOOR_Y + 0.49, 0.36);
+    deskBase.position.set(tx, BANK_FLOOR_Y + 0.49, 0.62);
     group.add(deskBase);
 
     const marbleTop = new THREE.Mesh(new THREE.BoxGeometry(2.82, 0.08, 0.64), m.marbleFloorMat);
-    marbleTop.position.set(tx, BANK_FLOOR_Y + 1.0, 0.36);
+    marbleTop.position.set(tx, BANK_FLOOR_Y + 1.0, 0.62);
     group.add(marbleTop);
 
-    // Bulletproof Glass Partition with Cash Pass-through Window Gap
-    const glassPanel = new THREE.Mesh(new THREE.BoxGeometry(2.68, 0.96, 0.04), m.glassMat);
-    glassPanel.position.set(tx, BANK_FLOOR_Y + 1.66, 0.52);
+    // Bulletproof Glass Partition with Lower Cash Pass-Through Window Gap
+    const glassPanel = new THREE.Mesh(new THREE.BoxGeometry(2.68, 0.88, 0.04), m.glassMat);
+    glassPanel.position.set(tx, BANK_FLOOR_Y + 1.72, 0.78);
     group.add(glassPanel);
 
     for (const px of [-1.25, 0, 1.25]) {
       const brassPost = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.18, 0.06), m.brassMat);
-      brassPost.position.set(tx + px, BANK_FLOOR_Y + 1.59, 0.52);
+      brassPost.position.set(tx + px, BANK_FLOOR_Y + 1.59, 0.78);
       group.add(brassPost);
     }
 
-    // Teller Monitor
+    // Illuminated CASH COUNTER Signboard above Glass Window
+    const counterSign = new THREE.Mesh(new THREE.PlaneGeometry(1.95, 0.28), counterSignMat);
+    counterSign.position.set(tx, BANK_FLOOR_Y + 2.28, 0.79);
+    group.add(counterSign);
+
+    // Stainless Steel Deal Tray & Intercom Speaker Grille at Window
+    const dealTray = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.025, 0.24), m.vaultSteelMat);
+    dealTray.position.set(tx, BANK_FLOOR_Y + 1.05, 0.78);
+    group.add(dealTray);
+    const speakerDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.02, 12), m.brassMat);
+    speakerDisc.rotation.x = Math.PI / 2;
+    speakerDisc.position.set(tx, BANK_FLOOR_Y + 1.55, 0.78);
+    group.add(speakerDisc);
+
+    // Teller Monitor + Keyboard facing Cashier
     const monitor = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.28, 0.04), m.atmBodyMat);
-    monitor.position.set(tx + (tx < 0 ? -0.75 : 0.75), BANK_FLOOR_Y + 1.22, 0.22);
+    monitor.position.set(tx + (tx < 0 ? -0.75 : 0.75), BANK_FLOOR_Y + 1.22, 0.46);
     group.add(monitor);
+    const keyboard = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.02, 0.14), m.atmBodyMat);
+    keyboard.position.set(tx + (tx < 0 ? -0.75 : 0.75), BANK_FLOOR_Y + 1.05, 0.42);
+    group.add(keyboard);
+
+    // Cash Register Drawer + Desktop Note Counting Machine + POS Keypad
+    const cashRegister = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.14, 0.34), registerBodyMat);
+    cashRegister.position.set(tx + (tx < 0 ? 0.55 : -0.55), BANK_FLOOR_Y + 1.11, 0.54);
+    group.add(cashRegister);
+    const regDisplay = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.08, 0.04), ledScreenMat);
+    regDisplay.position.set(tx + (tx < 0 ? 0.55 : -0.55), BANK_FLOOR_Y + 1.22, 0.52);
+    group.add(regDisplay);
+
+    const noteCounter = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.18, 0.24), m.atmBodyMat);
+    noteCounter.position.set(tx + (tx < 0 ? -0.22 : 0.22), BANK_FLOOR_Y + 1.13, 0.52);
+    group.add(noteCounter);
+    const counterLed = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.05, 0.02), ledScreenMat);
+    counterLed.position.set(tx + (tx < 0 ? -0.22 : 0.22), BANK_FLOOR_Y + 1.16, 0.645);
+    group.add(counterLed);
 
     // Detailed Teller Cash Trays & Rupee Bundles (inside tellerCashGroup so they vanish when looted!)
     for (let b = 0; b < 4; b++) {
       const stack = createCashBrickMesh(assets, b % 2 === 0 ? 1000 : 500);
-      stack.position.set(tx - 0.35 + b * 0.3, BANK_FLOOR_Y + 1.09, 0.4);
+      stack.position.set(tx - 0.35 + b * 0.26, BANK_FLOOR_Y + 1.09, 0.68);
       stack.rotation.y = (b - 1.5) * 0.12;
       tellerCashGroup.add(stack);
 
       const upperStack = createCashBrickMesh(assets, 1000);
-      upperStack.position.set(tx - 0.35 + b * 0.3, BANK_FLOOR_Y + 1.185, 0.39);
+      upperStack.position.set(tx - 0.35 + b * 0.26, BANK_FLOOR_Y + 1.185, 0.67);
       upperStack.rotation.y = (b - 1) * -0.1;
       tellerCashGroup.add(upperStack);
     }
     const tellerSack = createMoneySackMesh(assets);
     tellerSack.scale.setScalar(0.82);
-    tellerSack.position.set(tx + (tx < 0 ? 0.85 : -0.85), BANK_FLOOR_Y + 1.04, 0.24);
+    tellerSack.position.set(tx + (tx < 0 ? 0.96 : -0.96), BANK_FLOOR_Y + 1.04, 0.52);
     tellerCashGroup.add(tellerSack);
   }
+
+  // Lobby Manager Brass Desk Podium (Left Front Side)
+  const podiumBase = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.96, 0.48), m.darkTeakMat);
+  podiumBase.position.set(-3.48, BANK_FLOOR_Y + 0.48, 2.42);
+  group.add(podiumBase);
+  const podiumTop = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.06, 0.54), m.brassMat);
+  podiumTop.position.set(-3.48, BANK_FLOOR_Y + 0.99, 2.42);
+  group.add(podiumTop);
+
+  // 5b. Bank Staff Members (2 Cashiers/Tellers behind Cash Counters + 1 Bank Manager in Lobby)
+  const bankStaff: { rig: BankStaffRig; baseY: number; phase: number; role: 'teller' | 'manager' }[] = [];
+  const leftTeller = createBankStaffRig('teller', '#d99e77', '#18181b', maxAniso);
+  leftTeller.group.position.set(-2.75, BANK_FLOOR_Y, 0.08);
+  leftTeller.group.rotation.y = 0;
+  group.add(leftTeller.group);
+  bankStaff.push({ rig: leftTeller, baseY: BANK_FLOOR_Y, phase: 0.4, role: 'teller' });
+
+  const rightTeller = createBankStaffRig('teller', '#c98860', '#09090b', maxAniso);
+  rightTeller.group.position.set(2.75, BANK_FLOOR_Y, 0.08);
+  rightTeller.group.rotation.y = 0;
+  group.add(rightTeller.group);
+  bankStaff.push({ rig: rightTeller, baseY: BANK_FLOOR_Y, phase: 2.1, role: 'teller' });
+
+  const floorManager = createBankStaffRig('manager', '#e0a984', '#27272a', maxAniso);
+  floorManager.group.position.set(-3.48, BANK_FLOOR_Y, 2.04);
+  floorManager.group.rotation.y = 0.62;
+  group.add(floorManager.group);
+  bankStaff.push({ rig: floorManager, baseY: BANK_FLOOR_Y, phase: 1.3, role: 'manager' });
 
   // 6. Steel Armored Vault Wall & Giant Circular Spoked Vault Door (lz = -0.35)
   for (const vx of [-2.65, 2.65]) {
@@ -812,11 +886,13 @@ export function createBankBuilding(
     vaultCashGroup.add(floorSack);
   }
 
-  const vaultLight = isSoftwareGl ? null : new THREE.PointLight(0xfde047, 1.85, 8.5);
-  if (vaultLight) {
-    vaultLight.position.set(0, BANK_FLOOR_Y + 2.45, -1.75);
-    group.add(vaultLight);
-  }
+  const vaultLight: THREE.PointLight | null = null;
+  const vaultGlowStrip = new THREE.Mesh(
+    new THREE.BoxGeometry(2.4, 0.05, 0.35),
+    new THREE.MeshBasicMaterial({ color: 0xfef08a })
+  );
+  vaultGlowStrip.position.set(0, BANK_FLOOR_Y + 2.85, -1.75);
+  group.add(vaultGlowStrip);
 
   // 8. Exterior Perimeter Money Around the Bank ("oripari bank ma paisa hosh"):
   //    8a. Left Porch 24/7 ATM Kiosk + Cash Tray (`atmCashGroup`)
@@ -890,7 +966,7 @@ export function createBankBuilding(
   // Enable shadows politely on architectural shells
   if (!isSoftwareGl) {
     group.traverse((ch) => {
-      if (ch instanceof THREE.Mesh && ch.material !== m.glassMat) {
+      if (ch instanceof THREE.Mesh && !ch.userData?.noShadow && ch.material !== m.glassMat && !(ch.material instanceof THREE.MeshBasicMaterial)) {
         ch.castShadow = true;
         ch.receiveShadow = true;
       }
@@ -977,21 +1053,40 @@ export function createBankBuilding(
       leftDoorPivot.rotation.y = -swing;
       rightDoorPivot.rotation.y = swing;
 
-      // Subtle vault wheel rotation & golden vault shimmer
+      // Subtle vault wheel rotation
       vaultWheelPivot.rotation.z = Math.sin(elapsed * 0.45) * 0.12;
-      if (vaultLight) {
-        vaultLight.intensity = inside ? 2.35 : 1.15;
-      }
 
       // Flashing red bank heist alarm beacon
       if (instance.alarmTimer > 0) {
         instance.alarmTimer = Math.max(0, instance.alarmTimer - dt);
         const flash = Math.sin(elapsed * 16) > 0 ? 3.8 : 0.2;
         alarmDomeMat.emissiveIntensity = flash;
-        if (alarmLight) alarmLight.intensity = flash * 1.1;
       } else {
         alarmDomeMat.emissiveIntensity = 0.4 + Math.sin(elapsed * 2.2) * 0.2;
-        if (alarmLight) alarmLight.intensity = 0;
+      }
+
+      // Animate Bank Staff (working behind cash counters normally, hands up & ducking during alarm!)
+      const isPanic = instance.alarmTimer > 0;
+      for (let sIdx = 0; sIdx < bankStaff.length; sIdx++) {
+        const st = bankStaff[sIdx];
+        if (isPanic) {
+          const tremble = Math.sin(elapsed * 18 + st.phase) * 0.08;
+          st.rig.bodyGroup.position.y = THREE.MathUtils.damp(st.rig.bodyGroup.position.y, -0.16, 10, dt);
+          st.rig.leftArm.rotation.x = THREE.MathUtils.damp(st.rig.leftArm.rotation.x, -2.55 + tremble, 12, dt);
+          st.rig.rightArm.rotation.x = THREE.MathUtils.damp(st.rig.rightArm.rotation.x, -2.55 - tremble, 12, dt);
+          st.rig.head.rotation.y = Math.sin(elapsed * 7 + st.phase) * 0.28;
+        } else if (st.role === 'teller') {
+          st.rig.bodyGroup.position.y = THREE.MathUtils.damp(st.rig.bodyGroup.position.y, 0, 8, dt);
+          const countSwing = Math.sin(elapsed * 2.8 + st.phase) * 0.1;
+          st.rig.leftArm.rotation.x = THREE.MathUtils.damp(st.rig.leftArm.rotation.x, -0.72 + countSwing, 8, dt);
+          st.rig.rightArm.rotation.x = THREE.MathUtils.damp(st.rig.rightArm.rotation.x, -0.74 - countSwing, 8, dt);
+          st.rig.head.rotation.y = Math.sin(elapsed * 0.9 + st.phase) * 0.22;
+        } else {
+          st.rig.bodyGroup.position.y = THREE.MathUtils.damp(st.rig.bodyGroup.position.y, 0, 8, dt);
+          st.rig.leftArm.rotation.x = THREE.MathUtils.damp(st.rig.leftArm.rotation.x, -0.18, 8, dt);
+          st.rig.rightArm.rotation.x = THREE.MathUtils.damp(st.rig.rightArm.rotation.x, -0.45 + Math.sin(elapsed * 1.4) * 0.08, 8, dt);
+          st.rig.head.rotation.y = inside ? Math.sin(elapsed * 1.2) * 0.24 : Math.sin(elapsed * 0.5) * 0.15;
+        }
       }
 
       // Restock loot cooldowns & smooth cash pile pop-in/out scale
@@ -1013,7 +1108,6 @@ export function createBankBuilding(
     resetLoot() {
       instance.alarmTimer = 0;
       alarmDomeMat.emissiveIntensity = 0.4;
-      if (alarmLight) alarmLight.intensity = 0;
       for (const z of zones) {
         z.cooldownTimer = 0;
         z.visualScale = 1;
@@ -1024,10 +1118,12 @@ export function createBankBuilding(
     dispose() {
       group.traverse((ch) => {
         if (ch instanceof THREE.Mesh) {
-          ch.geometry.dispose();
+          if (!ch.geometry?.userData?.shared) ch.geometry.dispose();
           if (Array.isArray(ch.material)) {
-            ch.material.forEach((mat) => mat.dispose());
-          } else {
+            ch.material.forEach((mat) => {
+              if (!mat?.userData?.shared) mat.dispose();
+            });
+          } else if (!ch.material?.userData?.shared) {
             ch.material.dispose();
           }
         }
@@ -1064,11 +1160,11 @@ export function getNearestBankLootZone(
       };
     }
 
-    // 2. Teller Counters (standing near either Left or Right teller glass counter)
+    // 2. Teller Counters (standing near either Left or Right Cash Counter)
     const tellerZone = bank.zones[1];
     if (
-      local.lz >= 0.35 &&
-      local.lz <= 2.35 &&
+      local.lz >= 0.6 &&
+      local.lz <= 2.45 &&
       Math.abs(local.lx) >= 0.6 &&
       Math.abs(local.lx) <= 4.1
     ) {

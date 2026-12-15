@@ -267,6 +267,18 @@ export default function App() {
     [showEarnPopup, showToast]
   );
 
+  const handleStreetCashSpent = useCallback(
+    (amount: number, reason: string) => {
+      if (amount > 0) {
+        setMoney((m) => Math.max(0, m - amount));
+      }
+      if (reason) {
+        showToast(reason, 'green');
+      }
+    },
+    [showToast]
+  );
+
   const handleTick = useCallback(
     (dt: number) => {
       if (
@@ -363,6 +375,7 @@ export default function App() {
         <>
           <Khaja3DViewport
             weather={weather}
+            cash={money}
             actionToast={actionToast}
             resetSignal={streetResetSignal}
             teleportHomeSignal={teleportHomeSignal}
@@ -370,6 +383,7 @@ export default function App() {
             touchControls={settings.touchControls}
             onTick={handleTick}
             onStreetCashEarned={handleStreetCashEarned}
+            onStreetCashSpent={handleStreetCashSpent}
             onStreetGameOverChange={setStreetGameOver}
             onStreetRestartGame={handleResetProgress}
             onStreetExitToMenu={exitToTitleMenu}

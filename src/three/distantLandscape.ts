@@ -35,6 +35,7 @@ import {
   AREA_BANKS,
   AREA_BUILDINGS,
   AREA_ROADS,
+  AREA_WEAPON_SHOPS,
   PHEWA_BARAHI_ISLAND,
   getDrivableSurfaceHeight,
   getGodawariStreamCenterX,
@@ -1606,6 +1607,10 @@ export function buildDistantNepalLandscape(
     for (let i = 0; i < AREA_BANKS.length; i++) {
       const bk = AREA_BANKS[i];
       if (Math.abs(tx - bk.centerX) < 7.2 && Math.abs(tz - bk.centerZ) < 6.2) return false;
+    }
+    for (let i = 0; i < AREA_WEAPON_SHOPS.length; i++) {
+      const ws = AREA_WEAPON_SHOPS[i];
+      if (Math.abs(tx - ws.centerX) < 6.8 && Math.abs(tz - ws.centerZ) < 5.6) return false;
     }
     // Clear Bagmati, Godawari, and Rapti waterways
     if (tx >= -196.0 && xRangeBagmati(tx)) {

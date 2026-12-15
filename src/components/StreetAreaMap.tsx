@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { Compass, Map as MapIcon, Maximize2, X } from 'lucide-react';
 import {
   AREA_BANKS,
@@ -7,6 +7,7 @@ import {
   AREA_CITIES,
   AREA_LANDMARKS,
   AREA_ROADS,
+  AREA_WEAPON_SHOPS,
   PHEWA_BARAHI_ISLAND,
   STREET_WORLD_BOUNDS,
   getGodawariStreamCenterX,
@@ -76,12 +77,13 @@ const BAGMATI_RIVER_PATH = buildBagmatiSvgPath();
 const GODAWARI_STREAM_PATH = buildGodawariStreamSvgPath();
 const RAPTI_RIVER_PATH = buildRaptiRiverSvgPath();
 
-function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean) {
-  const { heroX, heroZ, heroRotY, vehicles, npcs, policeChopper } = hud.radar;
-  const heroDeg = 180 - (heroRotY * 180) / Math.PI;
+const StaticWorldLayers = memo(function StaticWorldLayers({
+  detailedLabels,
+}: {
+  detailedLabels: boolean;
+}) {
   const worldW = STREET_WORLD_BOUNDS.maxX - STREET_WORLD_BOUNDS.minX;
   const worldH = STREET_WORLD_BOUNDS.maxZ - STREET_WORLD_BOUNDS.minZ;
-  const markerScale = detailedLabels ? 2.4 : 1;
 
   return (
     <>
@@ -326,6 +328,26 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
         </g>
       ))}
 
+      {/* Enterable Weapon Shops Across Kathmandu, Pokhara, Bhaktapur & Chitwan */}
+      {AREA_WEAPON_SHOPS.map((shop) => (
+        <g
+          key={shop.id}
+          transform={`translate(${shop.centerX} ${shop.centerZ}) rotate(${(-shop.rotY * 180) / Math.PI})`}
+        >
+          <rect
+            x={-4.0}
+            y={-2.6}
+            width={8.0}
+            height={5.2}
+            rx={0.4}
+            fill="#991b1b"
+            stroke="#fb923c"
+            strokeWidth={detailedLabels ? 0.65 : 0.35}
+          />
+          <rect x={-3.2} y={2.6} width={6.4} height={0.65} fill="#ea580c" />
+        </g>
+      ))}
+
       {/* Prominent Regional City Labels in Full Map */}
       {detailedLabels &&
         AREA_CITIES.map((city) => (
@@ -383,7 +405,23 @@ function renderWorldSvgContents(hud: StreetHudSnapshot, detailedLabels: boolean)
           )}
         </g>
       ))}
+    </>
+  );
+});
 
+function DynamicWorldMarkers({
+  hud,
+  detailedLabels,
+}: {
+  hud: StreetHudSnapshot;
+  detailedLabels: boolean;
+}) {
+  const { heroX, heroZ, heroRotY, vehicles, npcs, policeChopper } = hud.radar;
+  const heroDeg = 180 - (heroRotY * 180) / Math.PI;
+  const markerScale = detailedLabels ? 2.4 : 1;
+
+  return (
+    <>
       {/* Pedestrians & Nepal Police */}
       {npcs.map((n, idx) =>
         n.isPolice ? (
@@ -613,7 +651,8 @@ export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
               className="w-full h-full block"
               aria-hidden="true"
             >
-              {renderWorldSvgContents(hud, false)}
+              <StaticWorldLayers detailedLabels={false} />
+              <DynamicWorldMarkers hud={hud} detailedLabels={false} />
             </svg>
             <div
               className={`pointer-events-none absolute top-0.5 left-1/2 -translate-x-1/2 px-0.5 rounded bg-[#090d16]/80 font-extrabold text-cyan-300 leading-tight ${
@@ -667,7 +706,8 @@ export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
                 } ${STREET_WORLD_BOUNDS.maxZ - STREET_WORLD_BOUNDS.minZ + 28}`}
                 className="w-full h-full rounded-xl border border-slate-700"
               >
-                {renderWorldSvgContents(hud, true)}
+                <StaticWorldLayers detailedLabels={true} />
+                <DynamicWorldMarkers hud={hud} detailedLabels={true} />
               </svg>
             </div>
 
@@ -716,6 +756,10 @@ export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
                 <span className="flex items-center gap-1">
                   <span className="inline-block w-3 h-2 rounded-sm bg-emerald-700 border border-yellow-300" />
                   Bank
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="inline-block w-3 h-2 rounded-sm bg-red-800 border border-orange-400" />
+                  Weapon Shop
                 </span>
                 <span className="flex items-center gap-1">
                   <span className="inline-block w-2 h-2 rounded-full bg-rose-400" />

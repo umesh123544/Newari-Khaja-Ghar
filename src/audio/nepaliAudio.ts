@@ -2031,6 +2031,145 @@ class GameSoundEngine {
     thud.stop(now + 0.12);
   }
 
+  public playGunshot(distanceNorm = 0): void {
+    const ctx = this.ensureContext(this.audioUnlocked);
+    if (!ctx || !this.mixBus || this.sfxMuted || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const atten = Math.max(0.18, 1 - Math.max(0, Math.min(1, distanceNorm)) * 0.78);
+
+    // Sharp supersonic crack + powder pop
+    if (this.noiseBuffer) {
+      const crack = ctx.createBufferSource();
+      crack.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1650, now);
+      bp.frequency.exponentialRampToValueAtTime(240, now + 0.16);
+      bp.Q.setValueAtTime(0.85, now);
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.001, now);
+      ng.gain.linearRampToValueAtTime(0.55 * atten, now + 0.003);
+      ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.2);
+      crack.connect(bp);
+      bp.connect(ng);
+      ng.connect(this.mixBus);
+      crack.start(now, Math.random() * 2.5, 0.22);
+    }
+
+    // Punchy low barrel thump
+    const thump = ctx.createOscillator();
+    const tg = ctx.createGain();
+    thump.type = 'triangle';
+    thump.frequency.setValueAtTime(195, now);
+    thump.frequency.exponentialRampToValueAtTime(42, now + 0.09);
+    tg.gain.setValueAtTime(0.42 * atten, now);
+    tg.gain.exponentialRampToValueAtTime(0.0001, now + 0.1);
+    thump.connect(tg);
+    tg.connect(this.mixBus);
+    thump.start(now);
+    thump.stop(now + 0.11);
+  }
+
+  public playKhukuriSlash(hit = false): void {
+    const ctx = this.ensureContext(this.audioUnlocked);
+    if (!ctx || !this.mixBus || this.sfxMuted || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+
+    if (this.noiseBuffer) {
+      const whoosh = ctx.createBufferSource();
+      whoosh.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1200, now);
+      bp.frequency.exponentialRampToValueAtTime(3400, now + 0.08);
+      bp.Q.setValueAtTime(2.6, now);
+      const wg = ctx.createGain();
+      wg.gain.setValueAtTime(0.001, now);
+      wg.gain.linearRampToValueAtTime(hit ? 0.34 : 0.22, now + 0.012);
+      wg.gain.exponentialRampToValueAtTime(0.0001, now + 0.13);
+      whoosh.connect(bp);
+      bp.connect(wg);
+      wg.connect(this.mixBus);
+      whoosh.start(now, Math.random() * 2, 0.15);
+    }
+
+    if (hit) {
+      const shing = ctx.createOscillator();
+      const sg = ctx.createGain();
+      shing.type = 'sine';
+      shing.frequency.setValueAtTime(2650, now);
+      shing.frequency.exponentialRampToValueAtTime(1450, now + 0.11);
+      sg.gain.setValueAtTime(0.14, now);
+      sg.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+      shing.connect(sg);
+      sg.connect(this.mixBus);
+      shing.start(now);
+      shing.stop(now + 0.13);
+    }
+  }
+
+  public playToolSwingHit(hit = false): void {
+    const ctx = this.ensureContext(this.audioUnlocked);
+    if (!ctx || !this.mixBus || this.sfxMuted || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+
+    this.playPunchHit(hit);
+    if (hit) {
+      // Heavy steel wrench metallic ring
+      [520, 1085].forEach((hz, idx) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(hz, now);
+        osc.frequency.exponentialRampToValueAtTime(hz * 0.88, now + 0.18);
+        g.gain.setValueAtTime(idx === 0 ? 0.2 : 0.1, now);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.2);
+        osc.connect(g);
+        g.connect(this.mixBus!);
+        osc.start(now);
+        osc.stop(now + 0.22);
+      });
+    }
+  }
+
+  public playWeaponPickup(): void {
+    const ctx = this.ensureContext(this.audioUnlocked);
+    if (!ctx || !this.mixBus || this.sfxMuted || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+
+    [587.33, 880, 1174.66].forEach((hz, idx) => {
+      const t0 = now + idx * 0.055;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(hz, t0);
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(0.16, t0 + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.16);
+      osc.connect(g);
+      g.connect(this.mixBus!);
+      osc.start(t0);
+      osc.stop(t0 + 0.18);
+    });
+  }
+
+  public playEmptyClick(): void {
+    const ctx = this.ensureContext(this.audioUnlocked);
+    if (!ctx || !this.mixBus || this.sfxMuted || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(1400, now);
+    osc.frequency.exponentialRampToValueAtTime(420, now + 0.025);
+    g.gain.setValueAtTime(0.12, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.03);
+    osc.connect(g);
+    g.connect(this.mixBus);
+    osc.start(now);
+    osc.stop(now + 0.035);
+  }
+
   public playLevelUp(): void {
     this.playCoinEarned(1500);
   }
