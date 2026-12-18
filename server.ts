@@ -515,10 +515,18 @@ async function createServer() {
       shopLevel?: unknown;
       topicSeed?: unknown;
     };
-    const day = typeof body.day === 'number' ? body.day : 1;
-    const shopLevel = typeof body.shopLevel === 'number' ? body.shopLevel : 1;
+    const day =
+      typeof body.day === 'number' && Number.isFinite(body.day)
+        ? Math.max(1, Math.min(9999, Math.floor(body.day)))
+        : 1;
+    const shopLevel =
+      typeof body.shopLevel === 'number' && Number.isFinite(body.shopLevel)
+        ? Math.max(1, Math.min(99, Math.floor(body.shopLevel)))
+        : 1;
     const topicSeed =
-      typeof body.topicSeed === 'number' ? body.topicSeed : Math.floor(Math.random() * 100);
+      typeof body.topicSeed === 'number' && Number.isFinite(body.topicSeed)
+        ? Math.max(0, Math.min(9999, Math.floor(body.topicSeed)))
+        : Math.floor(Math.random() * 100);
 
     try {
       const response = await withTransientRetry(() =>
@@ -752,15 +760,499 @@ async function createServer() {
   });
 
   // Live microphone speech-to-text WebSocket bridge (gemini-3.5-transcribe-live)
-  // Use noServer: true so non-/api/transcribe-live upgrades (such as Vite's client socket) are not aborted.
+  // AND Real-Time Open-World Multiplayer Server (/api/multiplayer)
+  // Use noServer: true so Vite's client socket is never aborted.
   const transcribeWss = new WebSocketServer({ noServer: true });
+  const multiplayerWss = new WebSocketServer({ noServer: true });
+
+  const ALLOWED_MP_VEHICLES = new Set([
+    'scooter',
+    'motorbike',
+    'safa_tempo',
+    'sajha_bus',
+    'car',
+    'police_car',
+    'plane',
+    'helicopter',
+    'boat',
+  ]);
+  const ALLOWED_MP_WEAPONS = new Set(['fists', 'tools', 'khukuri', 'gun']);
+
+  interface ServerMpPlayer {
+    id: string;
+    ws: WebSocket;
+    roomId: string;
+    uid?: string;
+    name: string;
+    avatarColor: string;
+    x: number;
+    y: number;
+    z: number;
+    rotY: number;
+    speed: number;
+    isDriving: boolean;
+    vehicleKind: string | null;
+    weapon: string;
+    hp: number;
+    armor: number;
+    wantedStars: number;
+    cash: number;
+    kills: number;
+    isDead: boolean;
+    punching: boolean;
+    lastChatAt: number;
+    lastAttackAt: number;
+    lastSeenAt: number;
+  }
+
+  interface ServerMpChatEntry {
+    id: string;
+    senderId: string;
+    senderName: string;
+    avatarColor: string;
+    text: string;
+    timestamp: number;
+    kind: 'chat' | 'system' | 'kill';
+  }
+
+  interface ServerMpRoom {
+    id: string;
+    title: string;
+    weather: 'sunny' | 'cloudy' | 'rainy';
+    players: Map<string, ServerMpPlayer>;
+    chatHistory: ServerMpChatEntry[];
+    dirty: boolean;
+    lastBroadcastAt: number;
+  }
+
+  const mpRooms = new Map<string, ServerMpRoom>();
+  mpRooms.set('KTM-PUBLIC', {
+    id: 'KTM-PUBLIC',
+    title: 'Kathmandu Public City · खुला शहर',
+    weather: 'sunny',
+    players: new Map(),
+    chatHistory: [],
+    dirty: false,
+    lastBroadcastAt: 0,
+  });
+
+  const sanitizeMpRoomId = (raw: unknown): string => {
+    if (typeof raw !== 'string') return 'KTM-PUBLIC';
+    const cleaned = raw
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, '')
+      .slice(0, 20);
+    return cleaned.length >= 3 ? cleaned : 'KTM-PUBLIC';
+  };
+
+  const sanitizeMpName = (raw: unknown): string => {
+    if (typeof raw !== 'string') return 'Kathmandu Player';
+    const cleaned = raw.replace(/\s+/g, ' ').trim().slice(0, 28);
+    return cleaned.length > 0 ? cleaned : 'Kathmandu Player';
+  };
+
+  const sanitizeMpColor = (raw: unknown, seed: string): string => {
+    if (typeof raw === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw)) return raw;
+    const palette = ['#ef4444', '#f59e0b', '#10b981', '#06b6d4', '#3b82f6', '#ec4899'];
+    let h = 0;
+    for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) | 0;
+    return palette[Math.abs(h) % palette.length];
+  };
+
+  const clampNumMp = (val: unknown, min: number, max: number, fallback: number): number => {
+    if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
+    return Math.max(min, Math.min(max, val));
+  };
+
+  const toPlayerSnapshot = (p: ServerMpPlayer) => ({
+    id: p.id,
+    uid: p.uid,
+    name: p.name,
+    avatarColor: p.avatarColor,
+    x: Math.round(p.x * 100) / 100,
+    y: Math.round(p.y * 100) / 100,
+    z: Math.round(p.z * 100) / 100,
+    rotY: Math.round(p.rotY * 1000) / 1000,
+    speed: Math.round(p.speed * 100) / 100,
+    isDriving: p.isDriving,
+    vehicleKind: p.vehicleKind,
+    weapon: p.weapon,
+    hp: p.hp,
+    armor: p.armor,
+    wantedStars: p.wantedStars,
+    cash: p.cash,
+    kills: p.kills,
+    isDead: p.isDead,
+    punching: p.punching,
+  });
+
+  const broadcastToRoom = (
+    room: ServerMpRoom,
+    payload: Record<string, unknown>,
+    excludeId?: string
+  ) => {
+    const encoded = JSON.stringify(payload);
+    for (const player of room.players.values()) {
+      if (excludeId && player.id === excludeId) continue;
+      if (player.ws.readyState === WebSocket.OPEN) {
+        try {
+          player.ws.send(encoded);
+        } catch {
+          // ignore closed socket race
+        }
+      }
+    }
+  };
+
+  const pushRoomChat = (room: ServerMpRoom, entry: ServerMpChatEntry) => {
+    room.chatHistory.push(entry);
+    if (room.chatHistory.length > 40) {
+      room.chatHistory.shift();
+    }
+    broadcastToRoom(room, { type: 'chat:msg', entry });
+  };
+
+  const removePlayerFromRoom = (player: ServerMpPlayer | null) => {
+    if (!player) return;
+    const room = mpRooms.get(player.roomId);
+    if (!room) return;
+    if (!room.players.delete(player.id)) return;
+
+    broadcastToRoom(room, {
+      type: 'player:left',
+      playerId: player.id,
+      name: player.name,
+    });
+    pushRoomChat(room, {
+      id: crypto.randomUUID().slice(0, 12),
+      senderId: 'system',
+      senderName: 'System',
+      avatarColor: '#94a3b8',
+      text: `${player.name} सहरबाट बाहिरिनुभयो।`,
+      timestamp: Date.now(),
+      kind: 'system',
+    });
+
+    if (room.players.size === 0 && room.id !== 'KTM-PUBLIC') {
+      mpRooms.delete(room.id);
+    }
+  };
+
+  // 15 Hz room state sync tick + stale connection guard
+  setInterval(() => {
+    const now = Date.now();
+    for (const room of mpRooms.values()) {
+      for (const player of room.players.values()) {
+        if (now - player.lastSeenAt > 45_000) {
+          try {
+            player.ws.terminate();
+          } catch {
+            // ignore
+          }
+          removePlayerFromRoom(player);
+        }
+      }
+      if (room.players.size > 0 && (room.dirty || now - room.lastBroadcastAt > 350)) {
+        room.dirty = false;
+        room.lastBroadcastAt = now;
+        const snapshots = Array.from(room.players.values()).map(toPlayerSnapshot);
+        broadcastToRoom(room, { type: 'world:tick', players: snapshots });
+      }
+    }
+  }, 66);
+
+  app.get('/api/online-rooms', (_req: Request, res: Response) => {
+    const rooms = Array.from(mpRooms.values())
+      .map((r) => ({
+        id: r.id,
+        roomId: r.id,
+        title: r.title,
+        weather: 'sunny',
+        players: r.players.size,
+        maxPlayers: 24,
+      }))
+      .sort((a, b) => b.players - a.players);
+    const totalOnline = rooms.reduce((acc, r) => acc + r.players, 0);
+    res.json({ totalOnline, rooms });
+  });
+
   httpServer.on('upgrade', (req, socket, head) => {
     const pathname = (req.url || '').split('?')[0];
     if (pathname === '/api/transcribe-live') {
       transcribeWss.handleUpgrade(req, socket, head, (ws) => {
         transcribeWss.emit('connection', ws, req);
       });
+    } else if (pathname === '/api/multiplayer') {
+      multiplayerWss.handleUpgrade(req, socket, head, (ws) => {
+        multiplayerWss.emit('connection', ws, req);
+      });
     }
+  });
+
+  multiplayerWss.on('connection', (ws: WebSocket) => {
+    let activePlayer: ServerMpPlayer | null = null;
+
+    ws.on('message', (rawData) => {
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(rawData.toString()) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+
+      const now = Date.now();
+      const type = typeof msg.type === 'string' ? msg.type : '';
+
+      if (type === 'ping') {
+        if (activePlayer) activePlayer.lastSeenAt = now;
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'pong', ts: msg.ts ?? now, serverTime: now }));
+        }
+        return;
+      }
+
+      if (type === 'join') {
+        const requestedRoomId = sanitizeMpRoomId(msg.roomId);
+        if (activePlayer && activePlayer.roomId === requestedRoomId) {
+          activePlayer.name = sanitizeMpName(msg.name);
+          activePlayer.lastSeenAt = now;
+          return;
+        }
+        if (activePlayer) {
+          removePlayerFromRoom(activePlayer);
+          activePlayer = null;
+        }
+
+        let room = mpRooms.get(requestedRoomId);
+        if (!room) {
+          room = {
+            id: requestedRoomId,
+            title:
+              typeof msg.roomTitle === 'string' && msg.roomTitle.trim().length > 0
+                ? msg.roomTitle.trim().slice(0, 40)
+                : `Kathmandu Room · ${requestedRoomId}`,
+            weather: 'sunny',
+            players: new Map(),
+            chatHistory: [],
+            dirty: false,
+            lastBroadcastAt: 0,
+          };
+          mpRooms.set(requestedRoomId, room);
+        }
+
+        if (room.players.size >= 24) {
+          ws.send(
+            JSON.stringify({
+              type: 'error',
+              message: 'यो रूम भरिएको छ (Max 24 players)। अर्को रूम छान्नुहोस्।',
+            })
+          );
+          return;
+        }
+
+        const id = crypto.randomUUID().slice(0, 10);
+        const uid =
+          typeof msg.uid === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(msg.uid)
+            ? msg.uid
+            : undefined;
+        const playerName = sanitizeMpName(msg.name);
+        const avatarColor = sanitizeMpColor(msg.avatarColor, uid ?? id);
+
+        const player: ServerMpPlayer = {
+          id,
+          ws,
+          roomId: requestedRoomId,
+          uid,
+          name: playerName,
+          avatarColor,
+          x: clampNumMp(msg.x, -420, 420, -1.9),
+          y: clampNumMp(msg.y, -20, 260, 0),
+          z: clampNumMp(msg.z, -320, 320, 2.3),
+          rotY: clampNumMp(msg.rotY, -Math.PI * 4, Math.PI * 4, 0),
+          speed: 0,
+          isDriving: false,
+          vehicleKind: null,
+          weapon: 'fists',
+          hp: 100,
+          armor: 0,
+          wantedStars: 0,
+          cash: clampNumMp(msg.cash, 0, 99999999, 500),
+          kills: 0,
+          isDead: false,
+          punching: false,
+          lastChatAt: 0,
+          lastAttackAt: 0,
+          lastSeenAt: now,
+        };
+
+        room.players.set(id, player);
+        room.dirty = true;
+        activePlayer = player;
+
+        ws.send(
+          JSON.stringify({
+            type: 'init',
+            selfId: id,
+            roomId: room.id,
+            roomTitle: room.title,
+            weather: room.weather,
+            players: Array.from(room.players.values()).map(toPlayerSnapshot),
+            chatHistory: room.chatHistory,
+          })
+        );
+
+        broadcastToRoom(
+          room,
+          {
+            type: 'player:joined',
+            player: toPlayerSnapshot(player),
+          },
+          id
+        );
+
+        pushRoomChat(room, {
+          id: crypto.randomUUID().slice(0, 12),
+          senderId: 'system',
+          senderName: 'System',
+          avatarColor: '#22d3ee',
+          text: `${player.name} काठमाडौँ अनलाइनमा जोड्नुभयो!`,
+          timestamp: now,
+          kind: 'system',
+        });
+        return;
+      }
+
+      if (!activePlayer) return;
+      const room = mpRooms.get(activePlayer.roomId);
+      if (!room) return;
+      activePlayer.lastSeenAt = now;
+
+      if (type === 'state') {
+        activePlayer.x = clampNumMp(msg.x, -420, 420, activePlayer.x);
+        activePlayer.y = clampNumMp(msg.y, -20, 260, activePlayer.y);
+        activePlayer.z = clampNumMp(msg.z, -320, 320, activePlayer.z);
+        activePlayer.rotY = clampNumMp(msg.rotY, -Math.PI * 4, Math.PI * 4, activePlayer.rotY);
+        activePlayer.speed = clampNumMp(msg.speed, -60, 140, 0);
+        activePlayer.isDriving = Boolean(msg.isDriving);
+        activePlayer.vehicleKind =
+          typeof msg.vehicleKind === 'string' && ALLOWED_MP_VEHICLES.has(msg.vehicleKind)
+            ? msg.vehicleKind
+            : null;
+        activePlayer.weapon =
+          typeof msg.weapon === 'string' && ALLOWED_MP_WEAPONS.has(msg.weapon)
+            ? msg.weapon
+            : 'fists';
+        // Allow respawn/heal reset cleanly when player heals or respawns
+        const reportedHp = clampNumMp(msg.hp, 0, 100, activePlayer.hp);
+        const reportedDead = Boolean(msg.isDead);
+        if (activePlayer.isDead && !reportedDead && reportedHp >= 90) {
+          activePlayer.isDead = false;
+          activePlayer.hp = 100;
+        } else {
+          activePlayer.hp = reportedHp;
+          activePlayer.isDead = reportedDead;
+        }
+        activePlayer.armor = clampNumMp(msg.armor, 0, 100, activePlayer.armor);
+        activePlayer.wantedStars = Math.round(clampNumMp(msg.wantedStars, 0, 5, 0));
+        activePlayer.cash = Math.round(clampNumMp(msg.cash, 0, 99999999, activePlayer.cash));
+        activePlayer.punching = Boolean(msg.punching);
+        room.dirty = true;
+        return;
+      }
+
+      if (type === 'chat') {
+        if (now - activePlayer.lastChatAt < 450) return;
+        const rawText = typeof msg.text === 'string' ? msg.text.replace(/\s+/g, ' ').trim().slice(0, 160) : '';
+        if (!rawText) return;
+        const text = rawText.replace(
+          /\b(fuck|shit|bitch|asshole|bastard|dick|pussy|cunt|slut|whore|motherfucker|madarchod|bhenchod|randi|muji|lado|puti|machikne)\b/gi,
+          (match) => '*'.repeat(Math.min(6, match.length))
+        );
+        activePlayer.lastChatAt = now;
+        pushRoomChat(room, {
+          id: crypto.randomUUID().slice(0, 12),
+          senderId: activePlayer.id,
+          senderName: activePlayer.name,
+          avatarColor: activePlayer.avatarColor,
+          text,
+          timestamp: now,
+          kind: 'chat',
+        });
+        return;
+      }
+
+      if (type === 'attack') {
+        if (activePlayer.isDead || now - activePlayer.lastAttackAt < 160) return;
+        const targetId = typeof msg.targetId === 'string' ? msg.targetId : '';
+        const target = room.players.get(targetId);
+        if (!target || target.id === activePlayer.id || target.isDead) return;
+
+        const weapon =
+          typeof msg.weapon === 'string' && ALLOWED_MP_WEAPONS.has(msg.weapon)
+            ? msg.weapon
+            : 'fists';
+        const dist = Math.hypot(target.x - activePlayer.x, target.z - activePlayer.z);
+        const maxRange = weapon === 'gun' ? 54 : 5.4;
+        if (dist > maxRange) return;
+
+        activePlayer.lastAttackAt = now;
+        const headshot = weapon === 'gun' && Boolean(msg.headshot);
+        const maxAllowedDmg =
+          weapon === 'gun' ? (headshot ? 100 : 32) : weapon === 'khukuri' ? 42 : weapon === 'tools' ? 34 : 20;
+        const rawDmg = Math.round(clampNumMp(msg.damage, 1, maxAllowedDmg, 18));
+
+        let remainingDmg = rawDmg;
+        if (target.armor > 0) {
+          const absorbed = Math.min(target.armor, remainingDmg);
+          target.armor = Math.max(0, Math.round(target.armor - absorbed));
+          remainingDmg = Math.max(0, remainingDmg - absorbed);
+        }
+        target.hp = Math.max(0, Math.round(target.hp - remainingDmg));
+        const fatal = target.hp <= 0;
+        if (fatal) {
+          target.hp = 0;
+          target.isDead = true;
+          activePlayer.kills += 1;
+          pushRoomChat(room, {
+            id: crypto.randomUUID().slice(0, 12),
+            senderId: 'system',
+            senderName: 'Kill Feed',
+            avatarColor: '#f43f5e',
+            text: headshot
+              ? `🎯 ${activePlayer.name} ले ${target.name} लाई HEADSHOT हान्नुभयो!`
+              : `💥 ${activePlayer.name} ले ${target.name} लाई नकआउट गर्नुभयो!`,
+            timestamp: now,
+            kind: 'kill',
+          });
+        }
+        room.dirty = true;
+
+        broadcastToRoom(room, {
+          type: 'player:hit',
+          attackerId: activePlayer.id,
+          attackerName: activePlayer.name,
+          targetId: target.id,
+          targetName: target.name,
+          weapon,
+          damage: rawDmg,
+          remainingHp: target.hp,
+          remainingArmor: target.armor,
+          headshot,
+          fatal,
+        });
+      }
+    });
+
+    ws.on('error', (err) => {
+      console.warn('[Multiplayer WS Error]', err instanceof Error ? err.message : err);
+      removePlayerFromRoom(activePlayer);
+      activePlayer = null;
+    });
+
+    ws.on('close', () => {
+      removePlayerFromRoom(activePlayer);
+      activePlayer = null;
+    });
   });
 
   transcribeWss.on('connection', (clientWs: WebSocket) => {
@@ -871,6 +1363,17 @@ async function createServer() {
       }
     });
 
+    clientWs.on('error', (err) => {
+      console.warn('[Live Transcribe WS Client Error]', err instanceof Error ? err.message : err);
+      closed = true;
+      try {
+        sessionRef?.close();
+      } catch {
+        // ignore
+      }
+      sessionRef = null;
+    });
+
     clientWs.on('close', () => {
       closed = true;
       try {
@@ -917,6 +1420,17 @@ async function createServer() {
     process.env.NODE_ENV === 'production' &&
     fs.existsSync(path.resolve(__dirname, 'dist', 'index.html'));
 
+  app.get('/.well-known/assetlinks.json', (_req: Request, res: Response) => {
+    const prodPath = path.resolve(__dirname, 'dist', '.well-known', 'assetlinks.json');
+    const pubPath = path.resolve(__dirname, 'public', '.well-known', 'assetlinks.json');
+    const targetPath = fs.existsSync(prodPath) ? prodPath : pubPath;
+    if (fs.existsSync(targetPath)) {
+      res.type('application/json').sendFile(targetPath);
+      return;
+    }
+    res.status(404).json({ error: 'assetlinks.json not found' });
+  });
+
   if (!isProduction) {
     // Self-unregister any leftover vite-plugin-pwa dev service worker from earlier dev runs
     app.get('/dev-sw.js', (_req: Request, res: Response) => {
@@ -943,7 +1457,7 @@ async function createServer() {
       appType: 'spa',
     });
 
-    app.get(['/', '/index.html'], async (req: Request, res: Response, next) => {
+    app.get(['/', '/index.html', '/privacy'], async (req: Request, res: Response, next) => {
       try {
         const rawHtml = fs.readFileSync(path.resolve(__dirname, 'index.html'), 'utf-8');
         const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
@@ -966,9 +1480,10 @@ async function createServer() {
       res.type('html').send(rewriteShareMeta(rawIndexHtml, resolveShareOrigin(req)));
     };
 
-    app.get(['/', '/index.html'], sendResolvedHtml);
+    app.get(['/', '/index.html', '/privacy'], sendResolvedHtml);
     app.use(
       express.static(distDir, {
+        dotfiles: 'allow',
         setHeaders: (res, filePath) => {
           if (filePath.endsWith('og-share-card.jpg') || filePath.endsWith('.png')) {
             res.setHeader('Cache-Control', 'public, max-age=86400');

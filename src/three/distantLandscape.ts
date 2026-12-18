@@ -14,7 +14,7 @@ import {
 
 export interface DistantLandscapeHandle {
   group: THREE.Group;
-  update: (elapsed: number, dt: number, rainIntensity: number) => void;
+  update: (elapsed: number, dt: number, rainIntensity: number, focusX?: number, focusZ?: number) => void;
   dispose: () => void;
 }
 
@@ -52,23 +52,46 @@ import {
 export { getRiverCenterZ, getRiverHalfWidth };
 
 function getDistToNearestOuterRoad(x: number, z: number): number {
-  let best = 999;
-  for (const r of AREA_ROADS) {
+  let bestSq = 998001;
+  for (let i = 0; i < AREA_ROADS.length; i++) {
+    const r = AREA_ROADS[i];
     const hw = r.width * 0.5;
     if (r.axis === 'x') {
       const dx = x < r.start ? r.start - x : x > r.end ? x - r.end : 0;
       const dz = Math.max(0, Math.abs(z - r.centerCoord) - hw);
-      best = Math.min(best, Math.hypot(dx, dz));
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestSq) bestSq = dSq;
     } else {
       const dz = z < r.start ? r.start - z : z > r.end ? z - r.end : 0;
       const dx = Math.max(0, Math.abs(x - r.centerCoord) - hw);
-      best = Math.min(best, Math.hypot(dx, dz));
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestSq) bestSq = dSq;
     }
   }
-  return best;
+  return Math.sqrt(bestSq);
 }
 
 export function getValleyTerrainHeight(x: number, z: number): number {
+  // Exact O(1) fast paths for flat urban basins (zero effect outside city interiors)
+  if (x >= -53.0 && x <= 53.0 && z >= -12.5 && z <= 43.0) {
+    return -0.22;
+  }
+  if (x >= 92.5 && x <= 158.0 && z >= -9.0 && z <= 45.5) {
+    return -0.18;
+  }
+  if (x >= -293.0 && x <= -195.0 && z >= -33.0 && z <= 69.0) {
+    return -0.22;
+  }
+  if (x >= 239.0 && x <= 357.0 && z >= -1.0 && z <= 113.0) {
+    return -0.22;
+  }
+  if (x >= -67.0 && x <= 93.0 && z >= 153.0 && z <= 225.0) {
+    return -0.22;
+  }
+  if (x >= 63.0 && x <= 199.0 && z <= -159.0 && z >= -211.0) {
+    return 7.32;
+  }
+
   const inBagmatiSpan = x >= -196.0 && x <= 218.0;
   const rCenter = getRiverCenterZ(x);
   const rHalfW = getRiverHalfWidth(x);
@@ -1886,22 +1909,26 @@ export function buildDistantNepalLandscape(
 
   return {
     group,
-    update: (elapsed: number, dt: number, rainIntensity: number) => {
+    update: (elapsed: number, dt: number, rainIntensity: number, focusX = 0, focusZ = 0) => {
       riverUniforms.uTime.value = elapsed;
       riverWaterTex.offset.x = (riverWaterTex.offset.x + dt * (0.12 + rainIntensity * 0.06)) % 1;
       riverBumpTex.offset.x = (riverBumpTex.offset.x + dt * 0.21) % 1;
       riverBumpTex.offset.y = Math.sin(elapsed * 0.55) * 0.04;
 
       const windBoost = 1 + rainIntensity * 0.85;
-      for (let i = 0; i < animatedFlags.length; i++) {
-        const f = animatedFlags[i];
-        f.mesh.rotation.x = Math.sin(elapsed * 4.2 + f.phase) * 0.24 * windBoost;
-        f.mesh.rotation.z = Math.cos(elapsed * 3.1 + f.phase * 1.3) * 0.14 * windBoost;
+      if (Math.abs(focusZ) < 110 && (Math.abs(focusX) < 110 || focusX < -230)) {
+        for (let i = 0; i < animatedFlags.length; i++) {
+          const f = animatedFlags[i];
+          f.mesh.rotation.x = Math.sin(elapsed * 4.2 + f.phase) * 0.24 * windBoost;
+          f.mesh.rotation.z = Math.cos(elapsed * 3.1 + f.phase * 1.3) * 0.14 * windBoost;
+        }
       }
-      for (let i = 0; i < animatedCanopies.length; i++) {
-        const c = animatedCanopies[i];
-        c.obj.rotation.z = Math.sin(elapsed * 1.35 + c.phase) * 0.018 * windBoost;
-        c.obj.rotation.x = Math.cos(elapsed * 1.05 + c.phase * 1.2) * 0.012 * windBoost;
+      if (Math.abs(focusX) < 88 && Math.abs(focusZ) < 88) {
+        for (let i = 0; i < animatedCanopies.length; i++) {
+          const c = animatedCanopies[i];
+          c.obj.rotation.z = Math.sin(elapsed * 1.35 + c.phase) * 0.018 * windBoost;
+          c.obj.rotation.x = Math.cos(elapsed * 1.05 + c.phase * 1.2) * 0.012 * windBoost;
+        }
       }
       for (let i = 0; i < animatedMist.length; i++) {
         const m = animatedMist[i];

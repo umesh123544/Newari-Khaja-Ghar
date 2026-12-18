@@ -11,6 +11,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+import { safeParseJsonResponse } from '../utils/safeFetchJson';
 
 type TranscribeMode = 'live' | 'upload';
 
@@ -214,9 +215,12 @@ export function AudioTranscribePanel() {
           mimeType,
         }),
       });
-      const data = (await res.json()) as { text?: string; error?: string };
-      if (!res.ok) {
-        setError(data.error || 'Could not transcribe audio.');
+      const data = await safeParseJsonResponse<{ text?: string; error?: string }>(res);
+      if (!res.ok || !data) {
+        setError(
+          data?.error ||
+            'Audio transcription AI server is currently unavailable. Try again later or play the 3D city offline.'
+        );
         return;
       }
 

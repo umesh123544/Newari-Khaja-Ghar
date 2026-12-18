@@ -18,17 +18,19 @@ export function detectSoftwareGlFromContext(
   }
 }
 
-export function createSafeWebGLRenderer(): {
+export function createSafeWebGLRenderer(preferAntialias = true): {
   renderer: THREE.WebGLRenderer;
   isSoftwareGl: boolean;
 } {
   // Never allocate a throwaway canvas and call WEBGL_lose_context.loseContext():
   // Chromium counts synthetic context losses per origin and blocks subsequent WebGL creation.
-  const preferAntialias = cachedIsSoftwareGl === null ? true : !cachedIsSoftwareGl;
+  const useAntialias =
+    preferAntialias && (cachedIsSoftwareGl === null ? true : !cachedIsSoftwareGl);
   const attempts: THREE.WebGLRendererParameters[] = [
     {
-      antialias: preferAntialias,
+      antialias: useAntialias,
       powerPreference: cachedIsSoftwareGl ? 'default' : 'high-performance',
+      failIfMajorPerformanceCaveat: false,
     },
     {
       antialias: false,
@@ -46,7 +48,12 @@ export function createSafeWebGLRenderer(): {
   for (const params of attempts) {
     try {
       const renderer = new THREE.WebGLRenderer(params);
-      const isSoftwareGl = detectSoftwareGlFromContext(renderer.getContext());
+      const gl = renderer.getContext();
+      if (!gl || gl.isContextLost?.()) {
+        renderer.dispose();
+        continue;
+      }
+      const isSoftwareGl = detectSoftwareGlFromContext(gl);
       return { renderer, isSoftwareGl };
     } catch (err) {
       lastError = err;
@@ -61,7 +68,7 @@ export function createSafeWebGLRenderer(): {
       powerPreference: 'default',
       failIfMajorPerformanceCaveat: false,
     });
-    if (gl1) {
+    if (gl1 && !gl1.isContextLost?.()) {
       const renderer = new THREE.WebGLRenderer({ canvas, context: gl1 });
       const isSoftwareGl = detectSoftwareGlFromContext(gl1);
       return { renderer, isSoftwareGl };

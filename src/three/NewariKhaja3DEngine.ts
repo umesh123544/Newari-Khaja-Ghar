@@ -40,19 +40,30 @@ import {
   type StrayCustomerSnapshot,
 } from './strayAnimals';
 import {
+  GTA_CHEAT_CODES,
   StreetSandbox,
+  type CheatCodeEntry,
+  type CheatCodeResult,
   type HeroWeaponId,
   type StreetHudSnapshot,
   type WeaponShopItemId,
 } from './streetSandbox';
-export type { HeroWeaponId, WeaponShopItemId } from './streetSandbox';
+export { GTA_CHEAT_CODES };
+export type { CheatCodeEntry, CheatCodeResult, HeroWeaponId, WeaponShopItemId } from './streetSandbox';
+import type {
+  LocalPlayerBroadcastState,
+  MultiplayerWeaponId,
+  RemotePlayerSnapshot,
+} from '../multiplayer/types';
 import { nepaliAudio } from '../audio/nepaliAudio';
 import {
   DEFAULT_GRAPHICS_SETTINGS,
+  isMobileOrCompactDevice,
   resolveEffectiveGraphics,
   type CrowdDensityLevel,
   type DrawDistanceLevel,
   type FpsLimit,
+  type GraphicsPreset,
   type GraphicsSettings,
 } from '../game/settings';
 import { createSafeWebGLRenderer } from './webglSafe';
@@ -102,7 +113,17 @@ export class NewariKhaja3DEngine {
   private onStreetHudUpdate?: (snap: StreetHudSnapshot) => void;
   private onStreetCashEarned?: (amount: number, reason: string) => void;
   private onLoadProgress?: (progress: number, label: string, ready: boolean) => void;
+  private onFatalError?: (message: string) => void;
+  private onRemotePlayerAttack?: (
+    targetId: string,
+    weapon: MultiplayerWeaponId,
+    damage: number,
+    headshot: boolean
+  ) => void;
+  private pendingRemotePlayers: RemotePlayerSnapshot[] | null = null;
   private streetSandbox: StreetSandbox | null = null;
+  private contextLostRecoveryTimer: number | null = null;
+  private fatalReported = false;
 
   // Scene build & shadow state
   private sceneBuilt = false;
@@ -167,6 +188,10 @@ export class NewariKhaja3DEngine {
   private cloudIntensity = 0;
 
   // Mobile performance & steering controls
+  private isCompactDevice = false;
+  private cssRotatedPortrait = false;
+  private nearCentralHomeNow = true;
+  private activeGraphicsTier: Exclude<GraphicsPreset, 'auto'> = 'medium';
   private targetFps: FpsLimit = 60;
   private resolutionScale = 1.0;
   private drawDistanceLevel: DrawDistanceLevel = 'far';
@@ -175,6 +200,7 @@ export class NewariKhaja3DEngine {
   private steeringSensitivity = 1.0;
   private lastLoopRenderAt = 0;
   private smoothedDt = 0;
+  private shadowFrameCounter = 0;
   private rainActiveCount = RAIN_DROP_COUNT;
   private splashActiveCount = RAIN_SPLASH_COUNT;
 
@@ -186,7 +212,8 @@ export class NewariKhaja3DEngine {
     onStreetCashEarned?: (amount: number, reason: string) => void,
     onLoadProgress?: (progress: number, label: string, ready: boolean) => void,
     initialGraphics?: GraphicsSettings,
-    initialSensitivity = 1.0
+    initialSensitivity = 1.0,
+    onFatalError?: (message: string) => void
   ) {
     this.container = container;
     this.onAction = onAction;
@@ -194,10 +221,12 @@ export class NewariKhaja3DEngine {
     this.onStreetHudUpdate = onStreetHudUpdate;
     this.onStreetCashEarned = onStreetCashEarned;
     this.onLoadProgress = onLoadProgress;
+    this.onFatalError = onFatalError;
 
     const initialResolved = resolveEffectiveGraphics(
       initialGraphics ?? DEFAULT_GRAPHICS_SETTINGS
     );
+    this.activeGraphicsTier = initialResolved.tier;
     this.resolutionScale = initialResolved.resolutionScale;
     this.targetFps = initialResolved.fpsLimit;
     this.shadowsWanted = initialResolved.shadowsEnabled;
@@ -217,21 +246,32 @@ export class NewariKhaja3DEngine {
           ? 72
           : RAIN_SPLASH_COUNT;
 
-    const { renderer, isSoftwareGl } = createSafeWebGLRenderer();
+    this.refreshViewportFlags();
+    const preferAntialias = !this.isCompactDevice && this.activeGraphicsTier !== 'low';
+    const { renderer, isSoftwareGl } = createSafeWebGLRenderer(preferAntialias);
     this.isSoftwareGl = isSoftwareGl;
     this.renderer = renderer;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.16;
     this.renderer.setPixelRatio(this.getEffectivePixelRatio());
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl && this.shadowsWanted;
+    const initialShadowsOn = !this.isLowResourceMode() && this.shadowsWanted;
+    this.renderer.shadowMap.enabled = initialShadowsOn;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = initialShadowsOn;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.style.touchAction = 'none';
     this.renderer.setSize(
       Math.max(1, container.clientWidth),
-      Math.max(1, container.clientHeight)
+      Math.max(1, container.clientHeight),
+      false
     );
-    this.renderer.domElement.style.touchAction = 'none';
-    this.maxAniso = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+    this.maxAniso = this.isLowResourceMode()
+      ? 1
+      : Math.min(2, this.renderer.capabilities.getMaxAnisotropy());
 
     container.appendChild(this.renderer.domElement);
 
@@ -241,10 +281,10 @@ export class NewariKhaja3DEngine {
 
     const initialFar =
       this.drawDistanceLevel === 'near'
-        ? 340
+        ? 260
         : this.drawDistanceLevel === 'medium'
-          ? 640
-          : 1020;
+          ? 480
+          : 840;
 
     // Panoramic Kathmandu Sky & Himalayan Horizon Dome (scaled inside camera.far)
     const skyTex = makeSkyDomeTexture();
@@ -255,19 +295,18 @@ export class NewariKhaja3DEngine {
       fog: false,
     });
     this.skyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(1, 32, 18),
+      new THREE.SphereGeometry(
+        1,
+        this.isCompactDevice ? 18 : 32,
+        this.isCompactDevice ? 12 : 18
+      ),
       this.skyDomeMat
     );
     this.skyDome.scale.setScalar(initialFar * 0.86);
     this.skyDome.rotation.y = Math.PI / 2;
     this.scene.add(this.skyDome);
 
-    const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
-    const roomEnv = new RoomEnvironment();
-    this.envRenderTarget = pmremGenerator.fromScene(roomEnv, 0.04);
-    this.scene.environment = this.envRenderTarget.texture;
-    roomEnv.dispose();
-    pmremGenerator.dispose();
+    this.ensureEnvironmentMap(!this.isSoftwareGl && this.activeGraphicsTier === 'high');
 
     this.camera = new THREE.PerspectiveCamera(
       56,
@@ -298,39 +337,59 @@ export class NewariKhaja3DEngine {
     });
   }
 
+  private isLowResourceMode(): boolean {
+    return this.isSoftwareGl || this.isCompactDevice || this.activeGraphicsTier === 'low';
+  }
+
+  private reportFatalError(msg: string) {
+    if (this.disposed || this.fatalReported) return;
+    this.fatalReported = true;
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+    this.onFatalError?.(msg);
+  }
+
   private async initSceneAsync() {
-    this.onLoadProgress?.(14, 'काठमाडौँ आकाश र प्रकाश तयार हुँदैछ...', false);
-    await this.yieldFrame();
-    if (this.disposed) return;
+    try {
+      const lowResource = this.isLowResourceMode();
+      this.onLoadProgress?.(14, 'काठमाडौँ आकाश र प्रकाश तयार हुँदैछ...', false);
+      await this.yieldFrame();
+      if (this.disposed || this.contextLost) return;
 
-    this.buildCityAndHome();
-    this.onLoadProgress?.(42, 'काठमाडौँ सिटी र हिरोको घर बन्दैछ...', false);
-    await this.yieldFrame();
-    if (this.disposed) return;
+      this.buildCityAndHome();
+      this.onLoadProgress?.(42, 'काठमाडौँ सिटी र हिरोको घर बन्दैछ...', false);
+      await this.yieldFrame();
+      if (this.disposed || this.contextLost) return;
 
-    this.distantLandscape = buildDistantNepalLandscape(this.maxAniso, this.isSoftwareGl);
-    this.scene.add(this.distantLandscape.group);
-    this.onLoadProgress?.(66, 'हिमाल, नदी र पहाडी बाटो बन्दैछ...', false);
-    await this.yieldFrame();
-    if (this.disposed) return;
+      this.distantLandscape = buildDistantNepalLandscape(this.maxAniso, lowResource);
+      this.scene.add(this.distantLandscape.group);
+      this.onLoadProgress?.(66, 'हिमाल, नदी र पहाडी बाटो बन्दैछ...', false);
+      await this.yieldFrame();
+      if (this.disposed || this.contextLost) return;
 
-    this.buildStreetTraffic();
-    this.buildWeatherSystem();
-    this.onLoadProgress?.(84, 'सडक, पुल, पुलिस र गाडीहरू लोड हुँदैछन्...', false);
-    await this.yieldFrame();
-    if (this.disposed) return;
+      this.buildStreetTraffic();
+      this.buildWeatherSystem();
+      this.onLoadProgress?.(84, 'सडक, पुल, पुलिस र गाडीहरू लोड हुँदैछन्...', false);
+      await this.yieldFrame();
+      if (this.disposed || this.contextLost) return;
 
-    this.sceneBuilt = true;
-    this.onLoadProgress?.(93, 'GPU शेडर र ग्राफिक्स स्मूथ हुँदैछ...', false);
-    await this.yieldFrame();
-    if (this.disposed) return;
+      this.sceneBuilt = true;
+      this.onLoadProgress?.(93, 'GPU शेडर र ग्राफिक्स स्मूथ हुँदैछ...', false);
+      await this.yieldFrame();
+      if (this.disposed || this.contextLost) return;
 
-    sanitizeSceneCanvasTextures(this.scene);
-    await this.warmUpGraphics();
-    if (this.disposed) return;
+      sanitizeSceneCanvasTextures(this.scene);
+      await this.warmUpGraphics();
+      if (this.disposed || this.contextLost) return;
 
-    this.onLoadProgress?.(100, 'तयार भयो!', true);
-    this.startLoop();
+      this.onLoadProgress?.(100, 'तयार भयो!', true);
+      this.startLoop();
+    } catch (err) {
+      console.warn('3D scene async init failed:', err);
+      this.reportFatalError(
+        'मोबाइल वा ब्राउजरमा 3D सहर लोड हुन सकेन। कृपया पुन: प्रयास गर्नुहोस्।'
+      );
+    }
   }
 
   private async warmUpGraphics() {
@@ -344,67 +403,85 @@ export class NewariKhaja3DEngine {
     }
     this.streetSandbox?.setWarmupVisibility(true);
 
-    const asyncCompiler = (
-      this.renderer as unknown as {
-        compileAsync?: (scene: THREE.Scene, camera: THREE.Camera) => Promise<unknown>;
+    try {
+      const asyncCompiler = (
+        this.renderer as unknown as {
+          compileAsync?: (scene: THREE.Scene, camera: THREE.Camera) => Promise<unknown>;
+        }
+      ).compileAsync;
+      if (this.disposed || this.contextLost) return;
+
+      if (!this.isSoftwareGl && !this.isCompactDevice && typeof asyncCompiler === 'function') {
+        await asyncCompiler.call(this.renderer, this.scene, this.camera).catch(() => {});
+      } else {
+        this.renderer.compile(this.scene, this.camera);
       }
-    ).compileAsync;
-    if (this.disposed || this.contextLost) return;
-    if (!this.isSoftwareGl && typeof asyncCompiler === 'function') {
-      await asyncCompiler.call(this.renderer, this.scene, this.camera).catch(() => {});
-    } else {
-      this.renderer.compile(this.scene, this.camera);
+      if (this.disposed || this.contextLost) return;
+
+      if (!this.isSoftwareGl) {
+        const savedPos = this.camera.position.clone();
+        const savedQuat = this.camera.quaternion.clone();
+
+        this.skyDome.position.set(this.camera.position.x, 0, this.camera.position.z);
+        this.renderer.render(this.scene, this.camera);
+        await this.yieldFrame();
+        if (this.disposed || this.contextLost) return;
+
+        // Skip multi-angle distant buffer uploads on compact/low mobile GPUs to prevent context loss spikes
+        if (!this.isCompactDevice && this.activeGraphicsTier !== 'low') {
+          this.camera.position.set(0, 7.2, -16);
+          this.camera.lookAt(0, 2.2, -72);
+          this.camera.updateMatrixWorld();
+          this.skyDome.position.set(this.camera.position.x, 0, this.camera.position.z);
+          this.renderer.render(this.scene, this.camera);
+          await this.yieldFrame();
+          if (this.disposed || this.contextLost) return;
+
+          this.camera.position.set(4, 6.8, 30);
+          this.camera.lookAt(0, 1.5, 82);
+          this.camera.updateMatrixWorld();
+          this.skyDome.position.set(this.camera.position.x, 0, this.camera.position.z);
+          this.renderer.render(this.scene, this.camera);
+          await this.yieldFrame();
+          if (this.disposed || this.contextLost) return;
+
+          this.camera.position.set(118, 9.5, 18);
+          this.camera.lookAt(143, 1.5, 18);
+          this.camera.updateMatrixWorld();
+          this.skyDome.position.set(this.camera.position.x, 0, this.camera.position.z);
+          this.renderer.render(this.scene, this.camera);
+          await this.yieldFrame();
+          if (this.disposed || this.contextLost) return;
+        }
+
+        this.camera.position.copy(savedPos);
+        this.camera.quaternion.copy(savedQuat);
+        this.skyDome.position.set(this.camera.position.x, 0, this.camera.position.z);
+      }
+    } finally {
+      this.rainMesh.visible = false;
+      this.rainMat.opacity = 0;
+      this.splashMesh.visible = false;
+      this.splashMat.opacity = 0;
+      if (this.farRainGroup && this.farRainMat) {
+        this.farRainGroup.visible = false;
+        this.farRainMat.opacity = 0;
+      }
+      this.streetSandbox?.setWarmupVisibility(false);
+      this.elapsed = 0;
     }
-    if (this.disposed || this.contextLost) return;
+  }
 
-    if (!this.isSoftwareGl) {
-      const savedPos = this.camera.position.clone();
-      const savedQuat = this.camera.quaternion.clone();
-
-      this.skyDome.position.set(this.camera.position.x, 0, this.camera.position.z);
-      this.renderer.render(this.scene, this.camera);
-
-      this.camera.position.set(0, 7.2, -16);
-      this.camera.lookAt(0, 2.2, -72);
-      this.camera.updateMatrixWorld();
-      this.skyDome.position.set(this.camera.position.x, 0, this.camera.position.z);
-      this.renderer.render(this.scene, this.camera);
-
-      this.camera.position.set(4, 6.8, 30);
-      this.camera.lookAt(0, 1.5, 82);
-      this.camera.updateMatrixWorld();
-      this.skyDome.position.set(this.camera.position.x, 0, this.camera.position.z);
-      this.renderer.render(this.scene, this.camera);
-
-      this.camera.position.set(118, 9.5, 18);
-      this.camera.lookAt(143, 1.5, 18);
-      this.camera.updateMatrixWorld();
-      this.skyDome.position.set(this.camera.position.x, 0, this.camera.position.z);
-      this.renderer.render(this.scene, this.camera);
-
-      this.camera.position.copy(savedPos);
-      this.camera.quaternion.copy(savedQuat);
-      this.skyDome.position.set(this.camera.position.x, 0, this.camera.position.z);
-      await this.yieldFrame();
-    }
-
-    this.rainMesh.visible = false;
-    this.rainMat.opacity = 0;
-    this.splashMesh.visible = false;
-    this.splashMat.opacity = 0;
-    if (this.farRainGroup && this.farRainMat) {
-      this.farRainGroup.visible = false;
-      this.farRainMat.opacity = 0;
-    }
-    this.streetSandbox?.setWarmupVisibility(false);
-    this.elapsed = 0;
+  private refreshViewportFlags() {
+    this.isCompactDevice = isMobileOrCompactDevice();
+    this.cssRotatedPortrait =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(max-width: 900px) and (orientation: portrait)').matches;
   }
 
   private isCssRotatedPortrait(): boolean {
-    return (
-      typeof window !== 'undefined' &&
-      window.matchMedia('(max-width: 900px) and (orientation: portrait)').matches
-    );
+    return this.cssRotatedPortrait;
   }
 
   private applyResponsiveCamera(width: number, height: number) {
@@ -471,6 +548,13 @@ export class NewariKhaja3DEngine {
     this.streetSandbox?.cycleWeapon(dir);
   }
 
+  public applyCheatCode(code: string): CheatCodeResult {
+    if (!this.streetSandbox) {
+      return { applied: false, code, message: 'City engine not ready.' };
+    }
+    return this.streetSandbox.applyCheatCode(code);
+  }
+
   public getStreetSnapshot(): StreetHudSnapshot | null {
     return this.streetSandbox ? this.streetSandbox.getSnapshot() : null;
   }
@@ -479,11 +563,51 @@ export class NewariKhaja3DEngine {
     this.streetSandbox?.resetForNewGame();
   }
 
+  public setRemotePlayerAttackHandler(
+    handler?: (
+      targetId: string,
+      weapon: MultiplayerWeaponId,
+      damage: number,
+      headshot: boolean
+    ) => void
+  ) {
+    this.onRemotePlayerAttack = handler;
+  }
+
+  public setRemotePlayers(players: RemotePlayerSnapshot[]) {
+    this.pendingRemotePlayers = players;
+    this.streetSandbox?.setRemotePlayers(players);
+  }
+
+  public getLocalBroadcastState(cash: number): LocalPlayerBroadcastState | null {
+    return this.streetSandbox ? this.streetSandbox.getLocalBroadcastState(cash) : null;
+  }
+
+  public applyRemotePlayerDamage(damage: number, attackerName: string, headshot: boolean) {
+    this.streetSandbox?.applyRemoteDamage(damage, attackerName, headshot);
+  }
+
+  private ensureEnvironmentMap(enable: boolean) {
+    if (!enable) {
+      this.scene.environment = null;
+      return;
+    }
+    if (!this.envRenderTarget) {
+      const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+      const roomEnv = new RoomEnvironment();
+      this.envRenderTarget = pmremGenerator.fromScene(roomEnv, 0.04);
+      roomEnv.dispose();
+      pmremGenerator.dispose();
+    }
+    this.scene.environment = this.envRenderTarget.texture;
+  }
+
   private getEffectivePixelRatio(): number {
     if (this.isSoftwareGl) {
-      return Math.max(0.6, Math.min(1, this.resolutionScale));
+      return Math.max(0.58, Math.min(0.95, this.resolutionScale));
     }
-    return Math.max(0.55, Math.min(window.devicePixelRatio || 1, 1.35) * this.resolutionScale);
+    const dprCap = this.isCompactDevice ? 0.92 : 1.15;
+    return Math.max(0.55, Math.min(window.devicePixelRatio || 1, dprCap) * this.resolutionScale);
   }
 
   public applyPerformanceSettings(
@@ -492,6 +616,7 @@ export class NewariKhaja3DEngine {
   ) {
     if (this.disposed) return;
     const resolved = resolveEffectiveGraphics(graphics);
+    this.activeGraphicsTier = resolved.tier;
     this.resolutionScale = resolved.resolutionScale;
     this.targetFps = resolved.fpsLimit;
     this.shadowsWanted = resolved.shadowsEnabled;
@@ -505,22 +630,28 @@ export class NewariKhaja3DEngine {
     this.renderer.setPixelRatio(this.getEffectivePixelRatio());
     this.renderer.setSize(w, h, false);
 
+    this.ensureEnvironmentMap(!this.isSoftwareGl && resolved.tier === 'high');
+
     const shadowsOn = !this.isSoftwareGl && this.shadowsWanted;
     this.renderer.shadowMap.enabled = shadowsOn;
-    this.renderer.shadowMap.autoUpdate = shadowsOn;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = shadowsOn;
     if (this.sunLight) {
       this.sunLight.castShadow = shadowsOn;
       if (shadowsOn) {
         this.sunLight.shadow.needsUpdate = true;
       }
     }
+    if (this.rimLight) {
+      this.rimLight.intensity = this.scene.environment ? 0.48 : 0.62;
+    }
 
     const farDist =
       this.drawDistanceLevel === 'near'
-        ? 340
+        ? 260
         : this.drawDistanceLevel === 'medium'
-          ? 640
-          : 1020;
+          ? 480
+          : 840;
     if (this.skyDome) {
       this.skyDome.scale.setScalar(farDist * 0.86);
     }
@@ -551,12 +682,17 @@ export class NewariKhaja3DEngine {
 
     this.streetSandbox?.applyPerformanceSettings(
       this.activeCrowdDensity,
-      this.steeringSensitivity
+      this.steeringSensitivity,
+      this.drawDistanceLevel
     );
   }
 
   private setupLighting() {
-    this.hemiLight = new THREE.HemisphereLight(0xfff1d6, 0x7d4c2d, 0.94);
+    this.hemiLight = new THREE.HemisphereLight(
+      0xfff1d6,
+      0x7d4c2d,
+      this.scene.environment ? 0.94 : 1.16
+    );
     this.scene.add(this.hemiLight);
 
     this.sunLight = new THREE.DirectionalLight(0xffdca8, 2.08);
@@ -565,17 +701,20 @@ export class NewariKhaja3DEngine {
     this.scene.add(this.sunLightTarget);
     this.sunLight.target = this.sunLightTarget;
     this.sunLight.castShadow = !this.isSoftwareGl && this.shadowsWanted;
-    this.sunLight.shadow.mapSize.set(1024, 1024);
-    this.sunLight.shadow.camera.left = -16;
-    this.sunLight.shadow.camera.right = 16;
-    this.sunLight.shadow.camera.top = 16;
-    this.sunLight.shadow.camera.bottom = -16;
-    this.sunLight.shadow.camera.far = 44;
+    this.sunLight.shadow.mapSize.set(768, 768);
+    this.sunLight.shadow.camera.left = -14;
+    this.sunLight.shadow.camera.right = 14;
+    this.sunLight.shadow.camera.top = 14;
+    this.sunLight.shadow.camera.bottom = -14;
+    this.sunLight.shadow.camera.far = 40;
     this.sunLight.shadow.bias = -0.0004;
     this.sunLight.shadow.normalBias = 0.018;
     this.scene.add(this.sunLight);
 
-    this.rimLight = new THREE.DirectionalLight(0xbcd3f5, 0.48);
+    this.rimLight = new THREE.DirectionalLight(
+      0xbcd3f5,
+      this.scene.environment ? 0.48 : 0.62
+    );
     this.rimLight.position.set(-6.5, 4.8, 5.5);
     this.scene.add(this.rimLight);
 
@@ -585,8 +724,8 @@ export class NewariKhaja3DEngine {
     this.scene.add(this.homeFillLight);
   }
 
-  private updateShadowFocus() {
-    if (!this.sunLight.castShadow || !this.streetSandbox) return;
+  private updateShadowFocus(): boolean {
+    if (!this.sunLight.castShadow || !this.streetSandbox) return false;
     const focus = this.streetSandbox.getFocusCoords();
     const tx = Math.round(focus.x / 2) * 2;
     const ty = Math.round(focus.y / 2) * 2;
@@ -596,16 +735,17 @@ export class NewariKhaja3DEngine {
       tz === this.lastShadowFocusZ &&
       Math.abs(ty - this.sunLightTarget.position.y) < 1.5
     ) {
-      return;
+      return false;
     }
     this.lastShadowFocusX = tx;
     this.lastShadowFocusZ = tz;
     this.sunLightTarget.position.set(tx, ty, tz);
     this.sunLight.position.set(tx + 9.5, ty + 8.8, tz - 5.2);
+    return true;
   }
 
   private enableShadows(obj: THREE.Object3D) {
-    if (this.isSoftwareGl) return;
+    if (this.isLowResourceMode()) return;
     obj.traverse((child) => {
       if (child instanceof THREE.Mesh && !child.userData?.noShadow) {
         const mat = child.material;
@@ -638,9 +778,10 @@ export class NewariKhaja3DEngine {
     this.scene.add(courtyardGround);
 
     // 2. Hero's Walkable 4-Room Home (Hall, Kitchen, Bedroom, Bathroom) + Side Heritage Shops
-    this.heroHouse = createHeroHomeHouse(this.maxAniso, this.isSoftwareGl);
+    const lowResource = this.isLowResourceMode();
+    this.heroHouse = createHeroHomeHouse(this.maxAniso, lowResource);
     this.scene.add(this.heroHouse.group);
-    this.sideShops = createSideHeritageShops(this.maxAniso, this.isSoftwareGl);
+    this.sideShops = createSideHeritageShops(this.maxAniso, lowResource);
     this.scene.add(this.sideShops.group);
 
     // 3. Kathmandu Stone-Paved Sidewalks & Wide Boulevard Road
@@ -666,7 +807,7 @@ export class NewariKhaja3DEngine {
       }
       const mesh = new THREE.Mesh(geo, this.pavementMat);
       mesh.position.set((xStart + xEnd) * 0.5, y, z);
-      mesh.receiveShadow = !this.isSoftwareGl;
+      mesh.receiveShadow = !lowResource;
       this.scene.add(mesh);
     };
 
@@ -691,7 +832,7 @@ export class NewariKhaja3DEngine {
     const road = new THREE.Mesh(new THREE.PlaneGeometry(107, 7.2), this.roadMat);
     road.rotation.x = -Math.PI / 2;
     road.position.set(0, -0.02, -5.1);
-    road.receiveShadow = !this.isSoftwareGl;
+    road.receiveShadow = !lowResource;
     this.scene.add(road);
 
     const curbMat = new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.88 });
@@ -988,7 +1129,7 @@ export class NewariKhaja3DEngine {
     this.registerClickable(this.dogRig.group, { type: 'dog' });
     this.scene.add(this.dogRig.group);
 
-    this.strayAnimals = createStrayAnimalsSystem(this.isSoftwareGl);
+    this.strayAnimals = createStrayAnimalsSystem(this.isLowResourceMode());
     this.registerClickable(this.strayAnimals.dogGroup, { type: 'stray_dog' });
     this.registerClickable(this.strayAnimals.catGroup, { type: 'stray_cat' });
     this.scene.add(this.strayAnimals.group);
@@ -1061,7 +1202,7 @@ export class NewariKhaja3DEngine {
       this.trafficPool,
       this.pedestrianPool,
       this.maxAniso,
-      this.isSoftwareGl,
+      this.isLowResourceMode(),
       {
         onCashEarned: (amount, reason) => {
           this.onStreetCashEarned?.(amount, reason);
@@ -1069,8 +1210,15 @@ export class NewariKhaja3DEngine {
         onHudUpdate: (snap) => {
           this.onStreetHudUpdate?.(snap);
         },
+        onRemotePlayerAttack: (targetId, weapon, damage, headshot) => {
+          this.onRemotePlayerAttack?.(targetId, weapon, damage, headshot);
+        },
       }
     );
+
+    if (this.pendingRemotePlayers) {
+      this.streetSandbox.setRemotePlayers(this.pendingRemotePlayers);
+    }
 
     for (const entry of this.streetSandbox.getVehicleClickEntries()) {
       this.registerClickable(entry.group, {
@@ -1080,7 +1228,8 @@ export class NewariKhaja3DEngine {
     }
     this.streetSandbox.applyPerformanceSettings(
       this.activeCrowdDensity,
-      this.steeringSensitivity
+      this.steeringSensitivity,
+      this.drawDistanceLevel
     );
   }
 
@@ -1156,11 +1305,14 @@ export class NewariKhaja3DEngine {
 
       if (this.streetSandbox && activePointers.has(e.pointerId)) {
         if (pointerCoords.size === 2 && prev) {
-          const otherEntry = Array.from(pointerCoords.entries()).find(
-            ([id]) => id !== e.pointerId
-          );
-          if (otherEntry) {
-            const [, other] = otherEntry;
+          let other: { x: number; y: number } | undefined;
+          for (const [id, coord] of pointerCoords) {
+            if (id !== e.pointerId) {
+              other = coord;
+              break;
+            }
+          }
+          if (other) {
             const prevDist = Math.hypot(prev.x - other.x, prev.y - other.y);
             const currDist = Math.hypot(e.clientX - other.x, e.clientY - other.y);
             if (prevDist > 2 && currDist > 2) {
@@ -1226,11 +1378,12 @@ export class NewariKhaja3DEngine {
 
     const handleResize = () => {
       if (this.disposed) return;
+      this.refreshViewportFlags();
       const w = Math.max(1, this.container.clientWidth);
       const h = Math.max(1, this.container.clientHeight);
       this.renderer.setPixelRatio(this.getEffectivePixelRatio());
       this.applyResponsiveCamera(w, h);
-      this.renderer.setSize(w, h, true);
+      this.renderer.setSize(w, h, false);
     };
 
     const settleTimers: number[] = [];
@@ -1253,12 +1406,33 @@ export class NewariKhaja3DEngine {
       this.contextLost = true;
       cancelAnimationFrame(this.frameId);
       clearTimeout(this.frameId);
+      if (this.contextLostRecoveryTimer !== null) {
+        window.clearTimeout(this.contextLostRecoveryTimer);
+      }
+      this.contextLostRecoveryTimer = window.setTimeout(() => {
+        this.contextLostRecoveryTimer = null;
+        if (!this.disposed && this.contextLost) {
+          this.reportFatalError(
+            'मोबाइल ग्राफिक्स (WebGL) अस्थायी रूपमा बन्द भयो। कृपया "Retry" थिचेर पुन: सुरु गर्नुहोस्।'
+          );
+        }
+      }, 1800);
     };
 
     const handleContextRestored = () => {
       this.contextLost = false;
-      if (this.sceneBuilt && !this.disposed) {
+      if (this.contextLostRecoveryTimer !== null) {
+        window.clearTimeout(this.contextLostRecoveryTimer);
+        this.contextLostRecoveryTimer = null;
+      }
+      if (this.disposed) return;
+      if (this.sceneBuilt) {
+        this.onLoadProgress?.(100, 'तयार भयो!', true);
         this.startLoop();
+      } else {
+        this.reportFatalError(
+          'मोबाइल ग्राफिक्स रिसेट भयो। कृपया "Retry" थिचेर पुन: सुरु गर्नुहोस्।'
+        );
       }
     };
 
@@ -1312,7 +1486,7 @@ export class NewariKhaja3DEngine {
         this.frameId = window.setTimeout(poll, 5);
       } else {
         if (sync) gl.deleteSync(sync);
-        this.frameId = window.setTimeout(cb, 80);
+        this.frameId = window.setTimeout(cb, 20);
       }
     };
     this.frameId = window.setTimeout(poll, 5);
@@ -1342,51 +1516,77 @@ export class NewariKhaja3DEngine {
       this.smoothedDt = dt;
       this.elapsed += dt;
 
-      if (this.streetSandbox) {
-        this.streetSandbox.update(dt, this.camera, this.orbitTarget);
-      }
+      try {
+        if (this.streetSandbox) {
+          this.streetSandbox.update(dt, this.camera, this.orbitTarget);
+        }
 
-      if (this.dogRig) {
-        this.updateDogBehavior(dt);
-      }
+        const heroCoords = this.streetSandbox?.getHeroCoords();
+        const focusCoords = this.streetSandbox?.getFocusCoords();
+        const fx = focusCoords?.x ?? heroCoords?.x ?? 0;
+        const fz = focusCoords?.z ?? heroCoords?.z ?? 0;
+        const nearCentralHome = Math.abs(fx) < 52 && Math.abs(fz - 4) < 52;
+        this.nearCentralHomeNow = nearCentralHome;
 
-      if (this.strayAnimals) {
-        this.strayAnimals.update(
-          this.elapsed,
-          dt,
-          this.rainIntensity,
-          false,
-          this.strayEmptySnapshots
+        if (nearCentralHome) {
+          if (this.dogRig) {
+            this.updateDogBehavior(dt);
+          }
+
+          if (this.strayAnimals) {
+            this.strayAnimals.update(
+              this.elapsed,
+              dt,
+              this.rainIntensity,
+              false,
+              this.strayEmptySnapshots
+            );
+          }
+
+          const heroInside = this.streetSandbox?.isHeroInsideHome() ?? false;
+          this.heroHouse?.update(
+            this.elapsed,
+            dt,
+            this.rainIntensity,
+            heroInside,
+            heroCoords?.x,
+            heroCoords?.z
+          );
+          this.sideShops?.update(this.elapsed, dt, this.rainIntensity);
+
+          const windBoost = 1 + this.rainIntensity * 0.9 + this.cloudIntensity * 0.35;
+          for (let i = 0; i < this.foliageSwayItems.length; i++) {
+            const item = this.foliageSwayItems[i];
+            item.obj.rotation.z =
+              Math.sin(this.elapsed * 1.45 + item.phase) * item.amp * windBoost;
+            item.obj.rotation.x =
+              Math.cos(this.elapsed * 1.15 + item.phase * 1.3) * item.amp * 0.65 * windBoost;
+          }
+        }
+
+        this.updateWeatherSystem(dt);
+        this.distantLandscape?.update(this.elapsed, dt, this.rainIntensity, fx, fz);
+
+        this.shadowFrameCounter = (this.shadowFrameCounter + 1) & 1023;
+        const shadowMoved = this.updateShadowFocus();
+        const shadowMask =
+          this.isCompactDevice || this.activeGraphicsTier === 'low' ? 3 : 1;
+        if (
+          this.renderer.shadowMap.enabled &&
+          (shadowMoved || (this.shadowFrameCounter & shadowMask) === 0)
+        ) {
+          this.renderer.shadowMap.needsUpdate = true;
+        }
+        this.skyDome.position.set(this.camera.position.x, 0, this.camera.position.z);
+        this.renderer.render(this.scene, this.camera);
+        this.onFrameUpdate(dt);
+      } catch (err) {
+        console.warn('3D render tick failed:', err);
+        this.reportFatalError(
+          'मोबाइल 3D ग्राफिक्स रेन्डर गर्दा समस्या आयो। कृपया पुन: प्रयास गर्नुहोस्।'
         );
+        return;
       }
-
-      this.updateWeatherSystem(dt);
-      const heroInside = this.streetSandbox?.isHeroInsideHome() ?? false;
-      const heroCoords = this.streetSandbox?.getHeroCoords();
-      this.heroHouse?.update(
-        this.elapsed,
-        dt,
-        this.rainIntensity,
-        heroInside,
-        heroCoords?.x,
-        heroCoords?.z
-      );
-      this.sideShops?.update(this.elapsed, dt, this.rainIntensity);
-      this.distantLandscape?.update(this.elapsed, dt, this.rainIntensity);
-
-      const windBoost = 1 + this.rainIntensity * 0.9 + this.cloudIntensity * 0.35;
-      for (let i = 0; i < this.foliageSwayItems.length; i++) {
-        const item = this.foliageSwayItems[i];
-        item.obj.rotation.z =
-          Math.sin(this.elapsed * 1.45 + item.phase) * item.amp * windBoost;
-        item.obj.rotation.x =
-          Math.cos(this.elapsed * 1.15 + item.phase * 1.3) * item.amp * 0.65 * windBoost;
-      }
-
-      this.updateShadowFocus();
-      this.skyDome.position.set(this.camera.position.x, 0, this.camera.position.z);
-      this.renderer.render(this.scene, this.camera);
-      this.onFrameUpdate(dt);
 
       if (this.isSoftwareGl) {
         this.afterDraw(tick);
@@ -1577,8 +1777,10 @@ export class NewariKhaja3DEngine {
 
     const targetSunIntensity =
       this.targetWeather === 'sunny' ? 2.08 : this.targetWeather === 'cloudy' ? 1.05 : 0.58;
+    const envBoost = this.scene.environment ? 0 : 0.22;
     const targetHemiIntensity =
-      this.targetWeather === 'sunny' ? 0.94 : this.targetWeather === 'cloudy' ? 0.78 : 0.62;
+      (this.targetWeather === 'sunny' ? 0.94 : this.targetWeather === 'cloudy' ? 0.78 : 0.62) +
+      envBoost;
     const targetHomeFillIntensity =
       this.targetWeather === 'sunny' ? 1.75 : this.targetWeather === 'cloudy' ? 2.2 : 2.85;
     const targetRoadRoughness = this.targetWeather === 'rainy' ? 0.24 : 0.9;
@@ -1611,7 +1813,8 @@ export class NewariKhaja3DEngine {
     this.hemiLight.color.lerp(_targetHemiSky, smooth);
     this.hemiLight.groundColor.lerp(_targetHemiGround, smooth);
     this.hemiLight.intensity += (targetHemiIntensity - this.hemiLight.intensity) * smooth;
-    this.homeFillLight.intensity += (targetHomeFillIntensity - this.homeFillLight.intensity) * smooth;
+    const desiredHomeFill = this.nearCentralHomeNow ? targetHomeFillIntensity : 0;
+    this.homeFillLight.intensity += (desiredHomeFill - this.homeFillLight.intensity) * smooth;
 
     this.roadMat.roughness += (targetRoadRoughness - this.roadMat.roughness) * smooth;
     this.pavementMat.roughness += (targetPavementRoughness - this.pavementMat.roughness) * smooth;
@@ -1812,6 +2015,10 @@ export class NewariKhaja3DEngine {
 
   public dispose() {
     this.disposed = true;
+    if (this.contextLostRecoveryTimer !== null) {
+      window.clearTimeout(this.contextLostRecoveryTimer);
+      this.contextLostRecoveryTimer = null;
+    }
     nepaliAudio.setRainAmbiance(false);
     nepaliAudio.setOutdoorSkyBirds(false);
     nepaliAudio.updateRiverAmbience(999, false);

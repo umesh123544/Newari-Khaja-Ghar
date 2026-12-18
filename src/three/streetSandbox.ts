@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { nepaliAudio, type FootstepSurface } from '../audio/nepaliAudio';
 import type { CustomerArchetypeId } from '../game/data';
-import type { CrowdDensityLevel } from '../game/settings';
+import type { CrowdDensityLevel, DrawDistanceLevel } from '../game/settings';
 import {
   createCustomerMesh,
   createHeroCharacterMesh,
@@ -21,6 +21,12 @@ import {
   type PickupWeaponId,
 } from './models';
 export type { HeroWeaponId, PickupWeaponId } from './models';
+import type {
+  LocalPlayerBroadcastState,
+  MultiplayerVehicleKind,
+  MultiplayerWeaponId,
+  RemotePlayerSnapshot,
+} from '../multiplayer/types';
 import { getValleyTerrainHeight } from './distantLandscape';
 import {
   HERO_HOME_BOUNDS,
@@ -109,14 +115,147 @@ export interface StreetRadarData {
   heroRotY: number;
   vehicles: { x: number; z: number; kind: VehicleKind; isPlayer: boolean }[];
   npcs: { x: number; z: number; angry: boolean; isPolice?: boolean }[];
+  remotePlayers?: { id: string; name: string; color: string; x: number; z: number }[];
   policeChopper?: { x: number; z: number } | null;
 }
 
 export type VehicleDamageStage = 'healthy' | 'smoking' | 'burning' | 'wrecked';
 
+export interface CheatCodeEntry {
+  code: string;
+  label: string;
+  nepaliLabel: string;
+  icon: string;
+  category: 'combat' | 'wanted' | 'vehicles' | 'world';
+}
+
+export interface CheatCodeResult {
+  applied: boolean;
+  code: string;
+  message: string;
+  weatherChange?: 'sunny' | 'rainy' | 'cloudy';
+}
+
+export const GTA_CHEAT_CODES: CheatCodeEntry[] = [
+  {
+    code: 'ASPIRINE',
+    label: 'Full Health & Vehicle Repair',
+    nepaliLabel: 'पूरा ज्यान (100 HP) र गाडी मर्मत',
+    icon: '❤️',
+    category: 'combat',
+  },
+  {
+    code: 'PRECIOUSPROTECTION',
+    label: 'Full Body Armor (100)',
+    nepaliLabel: 'पूरा बडी आर्मर (100 Armor)',
+    icon: '🛡️',
+    category: 'combat',
+  },
+  {
+    code: 'THUGSTOOLS',
+    label: 'Street Arsenal (+40 Ammo)',
+    nepaliLabel: 'हतियार प्याक १ (Tools + Khukuri + Pistol)',
+    icon: '🔧',
+    category: 'combat',
+  },
+  {
+    code: 'PROFESSIONALTOOLS',
+    label: 'Pro Arsenal (+90 Ammo)',
+    nepaliLabel: 'हतियार प्याक २ (+90 गोली)',
+    icon: '🗡️',
+    category: 'combat',
+  },
+  {
+    code: 'NUTTERTOOLS',
+    label: 'Heavy Arsenal (+180 Ammo)',
+    nepaliLabel: 'हतियार प्याक ३ (+180 गोली)',
+    icon: '🔫',
+    category: 'combat',
+  },
+  {
+    code: 'HESOYAM',
+    label: 'HP + Armor + रु 25,000',
+    nepaliLabel: 'HP + आर्मर + रु २५,००० नगद',
+    icon: '💰',
+    category: 'combat',
+  },
+  {
+    code: 'LEAVEMEALONE',
+    label: 'Clear Wanted Stars',
+    nepaliLabel: 'पुलिस केस शून्य (0★)',
+    icon: '⭐',
+    category: 'wanted',
+  },
+  {
+    code: 'YOUWONTTAKEMEALIVE',
+    label: 'Raise Wanted Level (+2★)',
+    nepaliLabel: 'पुलिस अलर्ट बढाउने (+2★)',
+    icon: '🚨',
+    category: 'wanted',
+  },
+  {
+    code: 'PANZER',
+    label: 'Spawn Police Cruiser',
+    nepaliLabel: 'पुलिस गाडी तुरुन्तै मगाउने',
+    icon: '🚓',
+    category: 'vehicles',
+  },
+  {
+    code: 'TRAVELINSTYLE',
+    label: 'Spawn Fast Street Car',
+    nepaliLabel: 'स्पोर्ट्स कार तुरुन्तै मगाउने',
+    icon: '🏎️',
+    category: 'vehicles',
+  },
+  {
+    code: 'CHOPPER',
+    label: 'Spawn Helicopter Nearby',
+    nepaliLabel: 'हेलिकप्टर तुरुन्तै मगाउने',
+    icon: '🚁',
+    category: 'vehicles',
+  },
+  {
+    code: 'BIGBANG',
+    label: 'Explode Nearby Vehicles',
+    nepaliLabel: 'नजिकका गाडीहरू विस्फोट गर्ने',
+    icon: '💥',
+    category: 'vehicles',
+  },
+  {
+    code: 'FIGHTFIGHTFIGHT',
+    label: 'Toggle Street Riot Mode',
+    nepaliLabel: 'सडक झगडा मोड अन/अफ',
+    icon: '🥊',
+    category: 'world',
+  },
+  {
+    code: 'ALOVELYDAY',
+    label: 'Sunny Himalayan Sky',
+    nepaliLabel: 'सफा घाम लाग्ने मौसम',
+    icon: '☀️',
+    category: 'world',
+  },
+  {
+    code: 'CATSANDDOGS',
+    label: 'Heavy Monsoon Rain',
+    nepaliLabel: 'मुसलधारे पानी पर्ने मौसम',
+    icon: '🌧️',
+    category: 'world',
+  },
+  {
+    code: 'APLEASANTDAY',
+    label: 'Cloudy Breeze',
+    nepaliLabel: 'शीतल बादल लाग्ने मौसम',
+    icon: '☁️',
+    category: 'world',
+  },
+];
+
 export interface StreetHudSnapshot {
   hp: number;
   maxHp: number;
+  armor: number;
+  maxArmor: number;
   wantedStars: number;
   isDriving: boolean;
   drivingVehicle: VehicleKind | null;
@@ -139,6 +278,9 @@ export interface StreetHudSnapshot {
   equippedWeapon: HeroWeaponId;
   unlockedWeapons: HeroWeaponId[];
   gunAmmo: number;
+  bulletCamActive: boolean;
+  headshotTargetReady: boolean;
+  riotMode: boolean;
   radar: StreetRadarData;
 }
 
@@ -238,6 +380,7 @@ interface ManagedVehicle {
   policeWhiteMat?: THREE.MeshStandardMaterial;
   dismountCooldown?: number;
   sirenActive?: boolean;
+  poseDirty?: boolean;
 }
 
 interface ManagedNpc {
@@ -281,11 +424,18 @@ interface ManagedNpc {
   homeRotY?: number;
   visible: boolean;
   densityCulled?: boolean;
+  atPost?: boolean;
 }
 
 interface StreetSandboxCallbacks {
   onCashEarned: (amount: number, reason: string) => void;
   onHudUpdate: (snapshot: StreetHudSnapshot) => void;
+  onRemotePlayerAttack?: (
+    targetId: string,
+    weapon: MultiplayerWeaponId,
+    damage: number,
+    headshot: boolean
+  ) => void;
 }
 
 const PERSON_RADIUS = 0.34;
@@ -321,6 +471,13 @@ const NPC_SPEAKER_LABEL: Record<CustomerArchetypeId, string> = {
 // Pre-allocated scratch vectors & quaternions (zero per-frame allocations)
 const _camGoal = new THREE.Vector3();
 const _camTargetGoal = new THREE.Vector3();
+const _bulletPos = new THREE.Vector3();
+const _bulletEnd = new THREE.Vector3();
+const _bulletDir = new THREE.Vector3();
+const _bulletSide = new THREE.Vector3();
+const _bulletCamGoal = new THREE.Vector3();
+const _bulletTargetGoal = new THREE.Vector3();
+const _headWorldPos = new THREE.Vector3();
 const _fwd = new THREE.Vector3();
 const _seatLocalVec = new THREE.Vector3();
 const _seatRotQ = new THREE.Quaternion();
@@ -502,12 +659,15 @@ function isDescendantOf(node: THREE.Object3D, ancestor: THREE.Object3D): boolean
  * AND raised off-road Dandakanda / Nagarjun / Gokarna / Phulchoki hills so vehicles & NPCs never sink.
  */
 function getSurfaceHeight(x: number, z: number): number {
+  if (x >= 111.0 && x <= 156.0 && z >= -9.0 && z <= 45.5) {
+    return 0;
+  }
   const roadY = getDrivableSurfaceHeight(x, z);
   if (isPointInsideBridge(x, z)) {
     return roadY;
   }
   const terrainY = getValleyTerrainHeight(x, z);
-  if (isPointOnAsphaltRoad(x, z)) {
+  if (roadY > -0.019 && isPointOnAsphaltRoad(x, z)) {
     const hillMask = THREE.MathUtils.clamp((roadY + 0.02) / 0.08, 0, 1);
     return Math.max(roadY + 0.022 * hillMask, terrainY);
   }
@@ -755,6 +915,11 @@ export class StreetSandbox {
 
   private hp = 100;
   private readonly maxHp = 100;
+  private armor = 0;
+  private readonly maxArmor = 100;
+  private lastPoliceBulletHitAt = -99;
+  private riotMode = false;
+  private cheatSpawnSeq = 0;
   private isGameOver = false;
   private heroHurtAt = 0;
   private wantedStars = 0;
@@ -797,8 +962,83 @@ export class StreetSandbox {
   }[] = [];
   private bulletTracerCursor = 0;
 
+  // Real 3D Cinematic Slow-Motion Bullet Cam (Headshots only)
+  private cinematicBulletGroup: THREE.Group | null = null;
+  private cinematicBulletSpinGroup: THREE.Group | null = null;
+  private cinematicBulletLight: THREE.PointLight | null = null;
+  private bulletWakePool: {
+    active: boolean;
+    age: number;
+    maxAge: number;
+    mesh: THREE.Mesh;
+    mat: THREE.MeshBasicMaterial;
+  }[] = [];
+  private bulletWakeCursor = 0;
+  private aimReticleGroup: THREE.Group | null = null;
+  private aimReticleRingMat: THREE.MeshBasicMaterial | null = null;
+  private headshotTargetReady = false;
+  private bulletCam: {
+    phase: 'flight' | 'impact' | 'recover';
+    elapsed: number;
+    flightDuration: number;
+    impactDuration: number;
+    recoverDuration: number;
+    startX: number;
+    startY: number;
+    startZ: number;
+    endX: number;
+    endY: number;
+    endZ: number;
+    ux: number;
+    uz: number;
+    sideSign: number;
+    targetNpc: ManagedNpc;
+    impactApplied: boolean;
+    wakeSpawnAccum: number;
+    baseFov: number;
+  } | null = null;
+  private currentCameraFov = 55;
+
   private drivingVehicle: ManagedVehicle | null = null;
   private nearbyVehicle: ManagedVehicle | null = null;
+
+  // Real-time Online Multiplayer Remote Players
+  private remotePlayers = new Map<
+    string,
+    {
+      id: string;
+      name: string;
+      avatarColor: string;
+      group: THREE.Group;
+      rig: HeroRig;
+      haloMat: THREE.MeshBasicMaterial;
+      labelSprite: THREE.Sprite;
+      labelCanvas: HTMLCanvasElement;
+      labelCtx: CanvasRenderingContext2D | null;
+      labelTex: THREE.CanvasTexture;
+      lastLabelKey: string;
+      vehicleGroup: THREE.Group | null;
+      vehicleKind: MultiplayerVehicleKind | null;
+      x: number;
+      y: number;
+      z: number;
+      rotY: number;
+      targetX: number;
+      targetY: number;
+      targetZ: number;
+      targetRotY: number;
+      speed: number;
+      isDriving: boolean;
+      weapon: MultiplayerWeaponId;
+      hp: number;
+      armor: number;
+      wantedStars: number;
+      isDead: boolean;
+      punching: boolean;
+      stridePhase: number;
+      punchAnimTimer: number;
+    }
+  >();
 
   // Street Input
   private inputX = 0;
@@ -823,11 +1063,22 @@ export class StreetSandbox {
   private lastPoliceSpeakAt = 0;
   private steeringSensitivity = 1.0;
   private activeDensity: CrowdDensityLevel = 'high';
+  private drawDistanceLevel: DrawDistanceLevel = 'medium';
   private cullUpdateAccum = 0;
   private lastCullX = -9999;
   private lastCullZ = -9999;
+  private lastHudCheckAt = 0;
   private readonly cullScoreVehicles: { idx: number; distSq: number }[] = [];
   private readonly cullScoreNpcs: { idx: number; distSq: number }[] = [];
+  private readonly activeVehiclesScratch: ManagedVehicle[] = [];
+  private lastPlayerVehicle: ManagedVehicle | null = null;
+  private regionChunks: {
+    group: THREE.Group;
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+  }[] = [];
   private policeOfficeBeacons: {
     red: THREE.MeshStandardMaterial;
     blue: THREE.MeshStandardMaterial;
@@ -1238,6 +1489,162 @@ export class StreetSandbox {
         mat,
       });
     }
+
+    // Real 3D Composite 9mm Copper-Jacketed Bullet for Slow-Motion Headshot Cinema
+    const bulletGroup = new THREE.Group();
+    bulletGroup.visible = false;
+    const bulletSpinGroup = new THREE.Group();
+    bulletGroup.add(bulletSpinGroup);
+
+    const ogiveProfile = [
+      new THREE.Vector2(0.0, 0.046),
+      new THREE.Vector2(0.0085, 0.036),
+      new THREE.Vector2(0.0155, 0.02),
+      new THREE.Vector2(0.018, 0.0),
+      new THREE.Vector2(0.0, 0.0),
+    ];
+    const copperMat = new THREE.MeshStandardMaterial({
+      color: 0xd97706,
+      metalness: 0.92,
+      roughness: 0.16,
+      emissive: 0x7c2d12,
+      emissiveIntensity: 0.25,
+    });
+    const nose = new THREE.Mesh(new THREE.LatheGeometry(ogiveProfile, 16), copperMat);
+    nose.rotation.x = Math.PI / 2;
+    nose.position.z = 0.014;
+    bulletSpinGroup.add(nose);
+
+    const brassMat = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      metalness: 0.94,
+      roughness: 0.14,
+      emissive: 0x92400e,
+      emissiveIntensity: 0.22,
+    });
+    const jacketBody = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.018, 0.018, 0.034, 16),
+      brassMat
+    );
+    jacketBody.rotation.x = Math.PI / 2;
+    jacketBody.position.z = -0.003;
+    bulletSpinGroup.add(jacketBody);
+
+    const cannelureMat = new THREE.MeshStandardMaterial({
+      color: 0x78350f,
+      metalness: 0.85,
+      roughness: 0.35,
+    });
+    const cannelure = new THREE.Mesh(
+      new THREE.TorusGeometry(0.0176, 0.0022, 6, 16),
+      cannelureMat
+    );
+    cannelure.position.z = -0.012;
+    bulletSpinGroup.add(cannelure);
+
+    const tracerCoreMat = new THREE.MeshStandardMaterial({
+      color: 0xfef08a,
+      emissive: 0xf97316,
+      emissiveIntensity: 3.4,
+      roughness: 0.2,
+    });
+    const tracerCore = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.013, 0.011, 0.014, 12),
+      tracerCoreMat
+    );
+    tracerCore.rotation.x = Math.PI / 2;
+    tracerCore.position.z = -0.024;
+    bulletSpinGroup.add(tracerCore);
+
+    const shockConeMat = new THREE.MeshBasicMaterial({
+      color: 0xfffbeb,
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const shockCone = new THREE.Mesh(
+      new THREE.ConeGeometry(0.044, 0.115, 16, 1, true),
+      shockConeMat
+    );
+    shockCone.rotation.x = Math.PI / 2;
+    shockCone.position.z = 0.004;
+    bulletGroup.add(shockCone);
+
+    bulletGroup.scale.setScalar(1.85);
+    bulletGroup.traverse((ch) => {
+      if (ch instanceof THREE.Mesh) {
+        ch.userData.noShadow = true;
+        ch.frustumCulled = false;
+      }
+    });
+    if (!this.isSoftwareGl) {
+      const bLight = new THREE.PointLight(0xffa94d, 2.2, 4.2);
+      bulletGroup.add(bLight);
+      this.cinematicBulletLight = bLight;
+    }
+    this.scene.add(bulletGroup);
+    this.bonusObjects.push(bulletGroup);
+    this.cinematicBulletGroup = bulletGroup;
+    this.cinematicBulletSpinGroup = bulletSpinGroup;
+
+    // Pre-allocated Mach Shockwave Ring Wake Pool behind the slow-motion bullet
+    const wakeGeo = new THREE.TorusGeometry(0.052, 0.009, 6, 16);
+    wakeGeo.userData.shared = true;
+    for (let i = 0; i < 16; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: i % 2 === 0 ? 0xfef08a : 0xfdba74,
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(wakeGeo, mat);
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      mesh.userData.noShadow = true;
+      this.scene.add(mesh);
+      this.bonusObjects.push(mesh);
+      this.bulletWakePool.push({
+        active: false,
+        age: 0,
+        maxAge: 0.48,
+        mesh,
+        mat,
+      });
+    }
+
+    // Subtle 3D Tactical Target Reticle Ring around aimed target head
+    const reticleGroup = new THREE.Group();
+    reticleGroup.visible = false;
+    const reticleRingMat = new THREE.MeshBasicMaterial({
+      color: 0xef4444,
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const reticleRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.16, 0.2, 24),
+      reticleRingMat
+    );
+    reticleRing.userData.noShadow = true;
+    reticleGroup.add(reticleRing);
+    for (let t = 0; t < 4; t++) {
+      const tick = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.032, 0.075),
+        reticleRingMat
+      );
+      const ang = (t * Math.PI) / 2;
+      tick.position.set(Math.cos(ang) * 0.22, Math.sin(ang) * 0.22, 0);
+      tick.rotation.z = ang + Math.PI / 2;
+      tick.userData.noShadow = true;
+      reticleGroup.add(tick);
+    }
+    reticleGroup.frustumCulled = false;
+    this.scene.add(reticleGroup);
+    this.bonusObjects.push(reticleGroup);
+    this.aimReticleGroup = reticleGroup;
+    this.aimReticleRingMat = reticleRingMat;
   }
 
   private initVehicleFireAndBlastPools() {
@@ -1712,6 +2119,7 @@ export class StreetSandbox {
       policeRedMat: mesh.userData.policeRedMat as THREE.MeshStandardMaterial | undefined,
       policeBlueMat: mesh.userData.policeBlueMat as THREE.MeshStandardMaterial | undefined,
       policeWhiteMat: mesh.userData.policeWhiteMat as THREE.MeshStandardMaterial | undefined,
+      poseDirty: true,
       ...stats,
     });
   }
@@ -1860,6 +2268,28 @@ export class StreetSandbox {
     const areaGroup = new THREE.Group();
     this.scene.add(areaGroup);
     this.bonusObjects.push(areaGroup);
+
+    const pokharaChunk = new THREE.Group();
+    const bhaktapurChunk = new THREE.Group();
+    const chitwanChunk = new THREE.Group();
+    const nagarkotChunk = new THREE.Group();
+    const airportChunk = new THREE.Group();
+    areaGroup.add(pokharaChunk, bhaktapurChunk, chitwanChunk, nagarkotChunk, airportChunk);
+    this.regionChunks.push(
+      { group: pokharaChunk, minX: -340, maxX: -185, minZ: -50, maxZ: 90 },
+      { group: bhaktapurChunk, minX: 230, maxX: 365, minZ: -20, maxZ: 125 },
+      { group: chitwanChunk, minX: -80, maxX: 105, minZ: 145, maxZ: 245 },
+      { group: nagarkotChunk, minX: 70, maxX: 205, minZ: -215, maxZ: -135 },
+      { group: airportChunk, minX: 95, maxX: 162, minZ: -15, maxZ: 52 }
+    );
+    const getChunkForCoord = (wx: number, wz: number): THREE.Group => {
+      if (wx <= -175) return pokharaChunk;
+      if (wx >= 220) return bhaktapurChunk;
+      if (wz >= 135) return chitwanChunk;
+      if (wz <= -135) return nagarkotChunk;
+      if (wx >= 92 && wz >= -20 && wz <= 56) return airportChunk;
+      return areaGroup;
+    };
 
     const cityRoadTex = makeRoadTexture(this.maxAniso);
     cityRoadTex.repeat.set(1, 1);
@@ -2333,7 +2763,7 @@ export class StreetSandbox {
         stationMesh.position.set(b.x, groundY, b.z);
         stationMesh.rotation.y = b.rotY;
         this.enableShadows(stationMesh);
-        areaGroup.add(stationMesh);
+        getChunkForCoord(b.x, b.z).add(stationMesh);
         const redMat = stationMesh.userData.policeRedMat as THREE.MeshStandardMaterial | undefined;
         const blueMat = stationMesh.userData.policeBlueMat as THREE.MeshStandardMaterial | undefined;
         if (redMat && blueMat) {
@@ -2475,7 +2905,7 @@ export class StreetSandbox {
       sign.position.set(0, 2.26, frontZ + 0.05);
       bGroup.add(sign);
 
-      areaGroup.add(bGroup);
+      getChunkForCoord(b.x, b.z).add(bGroup);
 
       // Register building solid AABB obstacle
       const absSin = Math.abs(Math.sin(b.rotY));
@@ -2664,7 +3094,7 @@ export class StreetSandbox {
       const ty = getSurfaceHeight(tx, tz);
       t.position.set(tx, ty, tz);
       t.scale.setScalar(withPlanter ? 1.0 : 1.18);
-      areaGroup.add(t);
+      getChunkForCoord(tx, tz).add(t);
       if (!withPlanter) {
         this.buildingObstacles.push({ minX: tx - 0.55, maxX: tx + 0.55, minZ: tz - 0.55, maxZ: tz + 0.55 });
       }
@@ -2782,7 +3212,8 @@ export class StreetSandbox {
       const mid = new THREE.Vector3().addVectors(sPt, ePt).multiplyScalar(0.5);
       mid.y -= 0.72;
       const curve = new THREE.QuadraticBezierCurve3(sPt, mid, ePt);
-      areaGroup.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 16, 0.012, 4, false), regionalRopeMat));
+      const swagChunk = getChunkForCoord((x1 + x2) * 0.5, (z1 + z2) * 0.5);
+      swagChunk.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 16, 0.012, 4, false), regionalRopeMat));
       for (let f = 1; f <= count; f++) {
         const pt = curve.getPoint(f / (count + 1));
         const flag = new THREE.Mesh(
@@ -2790,7 +3221,7 @@ export class StreetSandbox {
           regionalFlagMats[(f + sIdx) % regionalFlagMats.length]
         );
         flag.position.set(pt.x, pt.y - 0.19, pt.z);
-        areaGroup.add(flag);
+        swagChunk.add(flag);
       }
     });
 
@@ -3047,20 +3478,21 @@ export class StreetSandbox {
     airportGroup.add(windsockPivot);
     this.airportWindsock = windsockPivot;
 
-    areaGroup.add(airportGroup);
+    airportChunk.add(airportGroup);
 
     // 6c. Regional City Airstrips & Helipads (Pokhara, Bhaktapur, Chitwan Bharatpur, Nagarkot)
     const addRegionalHelipad = (hx: number, hz: number) => {
       const hy = getSurfaceHeight(hx, hz);
+      const padChunk = getChunkForCoord(hx, hz);
       const padBase = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 4.4, 0.08, 24), apronMat);
       padBase.position.set(hx, hy - 0.02, hz);
       padBase.receiveShadow = !this.isSoftwareGl;
-      areaGroup.add(padBase);
+      padChunk.add(padBase);
 
       const hRing = new THREE.Mesh(new THREE.RingGeometry(2.7, 3.05, 24), markingYellowMat);
       hRing.rotation.x = -Math.PI / 2;
       hRing.position.set(hx, hy + 0.025, hz);
-      areaGroup.add(hRing);
+      padChunk.add(hRing);
 
       for (const [bx, bz, bw, bd] of [
         [-0.85, 0, 0.34, 2.2],
@@ -3070,7 +3502,7 @@ export class StreetSandbox {
         const bar = new THREE.Mesh(new THREE.PlaneGeometry(bw, bd), markingWhiteMat);
         bar.rotation.x = -Math.PI / 2;
         bar.position.set(hx + bx, hy + 0.03, hz + bz);
-        areaGroup.add(bar);
+        padChunk.add(bar);
       }
     };
 
@@ -3078,17 +3510,17 @@ export class StreetSandbox {
     const pkrApron = new THREE.Mesh(new THREE.BoxGeometry(24.0, 0.06, 28.0), apronMat);
     pkrApron.position.set(-226.0, -0.025, 36.0);
     pkrApron.receiveShadow = !this.isSoftwareGl;
-    areaGroup.add(pkrApron);
+    pokharaChunk.add(pkrApron);
 
     const pkrRunway = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.08, 26.0), runwayMat);
     pkrRunway.position.set(-220.0, -0.015, 36.0);
     pkrRunway.receiveShadow = !this.isSoftwareGl;
-    areaGroup.add(pkrRunway);
+    pokharaChunk.add(pkrRunway);
     for (let d = 0; d < 5; d++) {
       const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 2.2), markingWhiteMat);
       dash.rotation.x = -Math.PI / 2;
       dash.position.set(-220.0, 0.03, 27.0 + d * 4.5);
-      areaGroup.add(dash);
+      pokharaChunk.add(dash);
     }
     addRegionalHelipad(-232.0, 36.0);
 
@@ -3099,17 +3531,17 @@ export class StreetSandbox {
     const ctwApron = new THREE.Mesh(new THREE.BoxGeometry(32.0, 0.06, 14.0), apronMat);
     ctwApron.position.set(68.0, -0.025, 205.0);
     ctwApron.receiveShadow = !this.isSoftwareGl;
-    areaGroup.add(ctwApron);
+    chitwanChunk.add(ctwApron);
 
     const ctwRunway = new THREE.Mesh(new THREE.BoxGeometry(28.0, 0.08, 10.0), runwayMat);
     ctwRunway.position.set(68.0, -0.015, 205.0);
     ctwRunway.receiveShadow = !this.isSoftwareGl;
-    areaGroup.add(ctwRunway);
+    chitwanChunk.add(ctwRunway);
     for (let d = 0; d < 5; d++) {
       const dash = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 0.34), markingWhiteMat);
       dash.rotation.x = -Math.PI / 2;
       dash.position.set(57.0 + d * 5.5, 0.03, 205.0);
-      areaGroup.add(dash);
+      chitwanChunk.add(dash);
     }
     addRegionalHelipad(56.0, 180.0);
 
@@ -3332,15 +3764,25 @@ export class StreetSandbox {
     });
   }
 
-  public applyPerformanceSettings(density: CrowdDensityLevel, steeringSensitivity: number) {
+  public applyPerformanceSettings(
+    density: CrowdDensityLevel,
+    steeringSensitivity: number,
+    drawDistance?: DrawDistanceLevel
+  ) {
     this.steeringSensitivity = THREE.MathUtils.clamp(steeringSensitivity, 0.5, 1.8);
-    if (this.activeDensity === density) return;
+    const nextDraw = drawDistance ?? this.drawDistanceLevel;
+    const densityChanged = this.activeDensity !== density;
+    const drawChanged = this.drawDistanceLevel !== nextDraw;
+    if (!densityChanged && !drawChanged) return;
     this.activeDensity = density;
+    this.drawDistanceLevel = nextDraw;
     this.updateProximityCulling(true);
 
-    const maxBirds = density === 'low' ? 4 : density === 'normal' ? 8 : this.skyBirds.length;
-    for (let i = 0; i < this.skyBirds.length; i++) {
-      this.skyBirds[i].group.visible = i < maxBirds;
+    if (densityChanged) {
+      const maxBirds = density === 'low' ? 4 : density === 'normal' ? 8 : this.skyBirds.length;
+      for (let i = 0; i < this.skyBirds.length; i++) {
+        this.skyBirds[i].group.visible = i < maxBirds;
+      }
     }
   }
 
@@ -3353,7 +3795,56 @@ export class StreetSandbox {
     this.lastCullX = focusX;
     this.lastCullZ = focusZ;
 
-    // 1. Proximity-stream traffic vehicles around the active hero location
+    const airborne =
+      this.drivingVehicle !== null &&
+      (this.drivingVehicle.kind === 'plane' || this.drivingVehicle.kind === 'helicopter') &&
+      this.drivingVehicle.altitude > 1.5;
+    const airBoost = airborne ? 95 : 0;
+
+    const chunkRadius =
+      (this.drawDistanceLevel === 'near'
+        ? 135
+        : this.drawDistanceLevel === 'medium'
+          ? 175
+          : 225) + airBoost;
+    const chunkRadiusSq = chunkRadius * chunkRadius;
+
+    for (let i = 0; i < this.regionChunks.length; i++) {
+      const ch = this.regionChunks[i];
+      const dx = Math.max(0, ch.minX - focusX, focusX - ch.maxX);
+      const dz = Math.max(0, ch.minZ - focusZ, focusZ - ch.maxZ);
+      ch.group.visible = dx * dx + dz * dz <= chunkRadiusSq;
+    }
+
+    const shopCullRadius =
+      (this.drawDistanceLevel === 'near'
+        ? 110
+        : this.drawDistanceLevel === 'medium'
+          ? 145
+          : 195) + airBoost;
+    const shopCullSq = shopCullRadius * shopCullRadius;
+    for (let i = 0; i < this.bankInstances.length; i++) {
+      const b = this.bankInstances[i];
+      const dx = b.spec.centerX - focusX;
+      const dz = b.spec.centerZ - focusZ;
+      b.group.visible = dx * dx + dz * dz <= shopCullSq || b.alarmTimer > 0;
+    }
+    for (let i = 0; i < this.weaponShopInstances.length; i++) {
+      const s = this.weaponShopInstances[i];
+      const dx = s.spec.centerX - focusX;
+      const dz = s.spec.centerZ - focusZ;
+      s.group.visible = dx * dx + dz * dz <= shopCullSq;
+    }
+
+    const parkedRadius =
+      (this.drawDistanceLevel === 'near'
+        ? 85
+        : this.drawDistanceLevel === 'medium'
+          ? 120
+          : 170) + airBoost;
+    const parkedRadiusSq = parkedRadius * parkedRadius;
+
+    // 1. Proximity-stream traffic & parked vehicles around the active hero location
     const maxTraffic =
       this.activeDensity === 'low' ? 12 : this.activeDensity === 'normal' ? 20 : 30;
     let vCount = 0;
@@ -3371,7 +3862,28 @@ export class StreetSandbox {
           this.cullScoreVehicles[vCount].distSq = distSq;
         }
         vCount += 1;
+      } else if (
+        (v.state === 'parked' || v.state === 'wrecked') &&
+        v !== this.drivingVehicle &&
+        v !== this.lastPlayerVehicle &&
+        v.damageStage !== 'burning' &&
+        v.damageStage !== 'smoking' &&
+        Math.abs(v.speed) < 0.05 &&
+        Math.abs(v.knockVx) < 0.05 &&
+        Math.abs(v.knockVz) < 0.05
+      ) {
+        const dx = v.x - focusX;
+        const dz = v.z - focusZ;
+        const show = dx * dx + dz * dz <= parkedRadiusSq;
+        if (show && v.densityCulled) {
+          v.poseDirty = true;
+        }
+        v.densityCulled = !show;
+        v.group.visible = show;
       } else {
+        if (v.densityCulled) {
+          v.poseDirty = true;
+        }
         v.densityCulled = false;
         v.group.visible = true;
       }
@@ -3389,12 +3901,21 @@ export class StreetSandbox {
       }
     }
 
-    // 2. Proximity-stream civilian pedestrians around the active hero location
+    // 2. Proximity-stream civilian pedestrians & distant station guards around the active hero location
     const maxPeds =
       this.activeDensity === 'low' ? 12 : this.activeDensity === 'normal' ? 22 : 32;
     let pCount = 0;
     for (let i = 0; i < this.npcs.length; i++) {
       const npc = this.npcs[i];
+      if (npc.stationGuard) {
+        const dx = npc.x - focusX;
+        const dz = npc.z - focusZ;
+        const show = dx * dx + dz * dz <= shopCullSq || npc.angryTimer > 0;
+        npc.densityCulled = !show;
+        npc.visible = show && !npc.isDead;
+        npc.rig.group.visible = show && (!npc.isDead || npc.koTimer > 0);
+        continue;
+      }
       if (npc.isPolice || npc.isEjectedTemp) continue;
       if (npc.angryTimer > 0 || npc.koTimer > 0 || npc.isDead) {
         npc.densityCulled = false;
@@ -3505,6 +4026,9 @@ export class StreetSandbox {
   public resetForNewGame() {
     this.isGameOver = false;
     this.hp = this.maxHp;
+    this.armor = 0;
+    this.lastPoliceBulletHitAt = -99;
+    this.riotMode = false;
     this.heroHurtAt = 0;
     this.wantedStars = 0;
     this.policeKillAlerted = false;
@@ -3521,6 +4045,7 @@ export class StreetSandbox {
     this.muzzleFlashTimer = 0;
     this.heroRig.muzzleFlash.visible = false;
     this.syncHeroWeaponVisibility();
+    this.cancelBulletCam();
 
     for (const drop of this.weaponDrops) {
       drop.active = false;
@@ -3639,6 +4164,7 @@ export class StreetSandbox {
 
   public teleportHome() {
     if (this.isGameOver) return;
+    this.cancelBulletCam();
     if (this.drivingVehicle) {
       nepaliAudio.updateVehicleEngine(null, 0, false, false);
       nepaliAudio.updatePoliceCarSiren(false, 999);
@@ -3885,6 +4411,7 @@ export class StreetSandbox {
 
   public triggerPunch() {
     if (this.isGameOver || this.drivingVehicle || this.respawnLockTimer > 0) return;
+    if (this.bulletCam && this.bulletCam.phase !== 'recover') return;
     if (this.punchCooldown > 0) return;
 
     if (this.equippedWeapon === 'gun') {
@@ -3943,7 +4470,7 @@ export class StreetSandbox {
   }
 
   public hijackVehicleById(vehicleId: string) {
-    if (this.isGameOver || this.respawnLockTimer > 0) return;
+    if (this.isGameOver || this.respawnLockTimer > 0 || this.bulletCam) return;
 
     if (this.drivingVehicle) {
       if (this.drivingVehicle.id === vehicleId) {
@@ -3970,7 +4497,7 @@ export class StreetSandbox {
   }
 
   public triggerVehicleAction(explicitTarget?: ManagedVehicle) {
-    if (this.isGameOver || this.respawnLockTimer > 0) return;
+    if (this.isGameOver || this.respawnLockTimer > 0 || this.bulletCam) return;
 
     if (this.drivingVehicle) {
       const v = this.drivingVehicle;
@@ -4053,6 +4580,8 @@ export class StreetSandbox {
 
     const wasPursuitPolice = target.kind === 'police_car' && target.state === 'police_chase';
     this.drivingVehicle = target;
+    this.lastPlayerVehicle = target;
+    target.poseDirty = true;
     this.syncHeroWeaponVisibility();
     target.state = 'player';
     target.speed = 0;
@@ -4690,15 +5219,32 @@ export class StreetSandbox {
 
       ch.fireCooldown -= dt;
       if (ch.fireCooldown <= 0 && horizDist < 17.5) {
-        ch.fireCooldown = this.wantedStars >= 5 ? 2.4 : 3.4;
-        const hitX = targetX + (Math.random() - 0.5) * 1.1;
-        const hitZ = targetZ + (Math.random() - 0.5) * 1.1;
-        this.spawnImpactBurst(hitX, spotY + 0.65, hitZ);
-        if (this.drivingVehicle) {
-          this.applyVehicleDamage(this.drivingVehicle, 9, false, 'collision', hitX, hitZ);
-          this.damageHero(5, ch.x, ch.z);
-        } else {
-          this.damageHero(8, ch.x, ch.z);
+        ch.fireCooldown = this.wantedStars >= 5 ? 3.1 : 4.1;
+        const shelteredIndoors =
+          !this.drivingVehicle &&
+          (this.isHeroInsideHome() ||
+            this.isHeroInsideAnyBank() ||
+            this.isHeroInsideAnyWeaponShop());
+        const hitX = targetX + (Math.random() - 0.5) * (shelteredIndoors ? 3.2 : 1.6);
+        const hitZ = targetZ + (Math.random() - 0.5) * (shelteredIndoors ? 3.2 : 1.6);
+        this.spawnImpactBurst(hitX, spotY + (shelteredIndoors ? 2.4 : 0.65), hitZ);
+        if (!shelteredIndoors) {
+          const heroSpd = this.drivingVehicle
+            ? Math.abs(this.drivingVehicle.speed)
+            : Math.hypot(this.heroVx, this.heroVz);
+          const chopperHitChance = heroSpd > 3.2 ? 0.36 : 0.55;
+          if (
+            this.simTime - this.lastPoliceBulletHitAt >= 0.42 &&
+            Math.random() < chopperHitChance
+          ) {
+            this.lastPoliceBulletHitAt = this.simTime;
+            if (this.drivingVehicle) {
+              this.applyVehicleDamage(this.drivingVehicle, 6, false, 'collision', hitX, hitZ);
+              this.damageHero(4, ch.x, ch.z);
+            } else {
+              this.damageHero(5, ch.x, ch.z);
+            }
+          }
         }
       }
     } else {
@@ -4753,8 +5299,14 @@ export class StreetSandbox {
       }
     }
 
-    const anchorX = Number.isFinite(incidentX) ? this.heroX : this.heroX;
-    const anchorZ = Number.isFinite(incidentZ) ? this.heroZ : this.heroZ;
+    const anchorX =
+      Number.isFinite(incidentX) && Math.abs(incidentX - this.heroX) < 26
+        ? incidentX
+        : this.heroX;
+    const anchorZ =
+      Number.isFinite(incidentZ) && Math.abs(incidentZ - this.heroZ) < 26
+        ? incidentZ
+        : this.heroZ;
     let spawnedAny = false;
 
     for (let idx = 0; idx < this.npcs.length && activeCount < desiredCount; idx++) {
@@ -5523,15 +6075,105 @@ export class StreetSandbox {
     }
   }
 
+  private cancelBulletCam() {
+    this.bulletCam = null;
+    if (this.cinematicBulletGroup) {
+      this.cinematicBulletGroup.visible = false;
+    }
+    for (let i = 0; i < this.bulletWakePool.length; i++) {
+      this.bulletWakePool[i].active = false;
+      this.bulletWakePool[i].mesh.visible = false;
+    }
+  }
+
+  private spawnBulletWakeRing(x: number, y: number, z: number, tx: number, ty: number, tz: number) {
+    const slot = this.bulletWakePool[this.bulletWakeCursor];
+    if (!slot) return;
+    this.bulletWakeCursor = (this.bulletWakeCursor + 1) % this.bulletWakePool.length;
+    slot.active = true;
+    slot.age = 0;
+    slot.maxAge = 0.48;
+    slot.mesh.position.set(x, y, z);
+    slot.mesh.lookAt(tx, ty, tz);
+    slot.mesh.scale.setScalar(0.75);
+    slot.mat.opacity = 0.78;
+    slot.mesh.visible = true;
+  }
+
+  private updateBulletWakePool(rawDt: number) {
+    for (let i = 0; i < this.bulletWakePool.length; i++) {
+      const w = this.bulletWakePool[i];
+      if (!w.active) continue;
+      w.age += rawDt;
+      if (w.age >= w.maxAge) {
+        w.active = false;
+        w.mesh.visible = false;
+        continue;
+      }
+      const p = w.age / w.maxAge;
+      w.mesh.scale.setScalar(0.75 + p * 2.5);
+      w.mat.opacity = 0.78 * (1 - p);
+    }
+  }
+
+  private updateAimReticle(camera: THREE.PerspectiveCamera) {
+    if (!this.aimReticleGroup || !this.aimReticleRingMat) return;
+    if (
+      this.isGameOver ||
+      this.drivingVehicle ||
+      this.equippedWeapon !== 'gun' ||
+      this.gunAmmo <= 0 ||
+      this.bulletCam !== null
+    ) {
+      this.aimReticleGroup.visible = false;
+      this.headshotTargetReady = false;
+      return;
+    }
+
+    const aim = this.findPistolNpcTarget();
+    if (!aim) {
+      this.aimReticleGroup.visible = false;
+      this.headshotTargetReady = false;
+      return;
+    }
+
+    this.headshotTargetReady = aim.isHeadshot;
+    aim.npc.rig.head.getWorldPosition(_headWorldPos);
+    const targetY = aim.isHeadshot ? _headWorldPos.y : aim.npc.y + 1.08;
+    this.aimReticleGroup.position.set(_headWorldPos.x, targetY, _headWorldPos.z);
+    this.aimReticleGroup.quaternion.copy(camera.quaternion);
+    const pulse = aim.isHeadshot ? 1.0 + Math.sin(this.simTime * 11) * 0.12 : 0.82;
+    this.aimReticleGroup.scale.setScalar(pulse);
+    this.aimReticleRingMat.color.setHex(aim.isHeadshot ? 0xef4444 : 0xfbbf24);
+    this.aimReticleRingMat.opacity = aim.isHeadshot ? 0.92 : 0.45;
+    this.aimReticleGroup.visible = true;
+  }
+
   public update(
-    dt: number,
+    rawDt: number,
     camera: THREE.PerspectiveCamera,
     orbitTarget: THREE.Vector3
   ) {
+    if (!this.bulletCam) {
+      this.currentCameraFov = camera.fov;
+    }
+
+    let timeScale = 1.0;
+    if (this.bulletCam) {
+      if (this.bulletCam.phase === 'flight') {
+        timeScale = 0.09;
+      } else if (this.bulletCam.phase === 'impact') {
+        timeScale = 0.16;
+      } else {
+        const recT = Math.min(1, this.bulletCam.elapsed / Math.max(0.05, this.bulletCam.recoverDuration));
+        timeScale = THREE.MathUtils.lerp(0.24, 1.0, recT);
+      }
+    }
+    const dt = rawDt * timeScale;
     this.simTime += dt;
 
     if (this.eventClearTimer > 0) {
-      this.eventClearTimer -= dt;
+      this.eventClearTimer -= rawDt;
       if (this.eventClearTimer <= 0) {
         this.eventText = null;
       }
@@ -5553,6 +6195,7 @@ export class StreetSandbox {
     this.updateBloodFx(dt);
     this.updateFireAndExplosionFx(dt);
     this.updateWeaponDropsAndTracers(dt);
+    this.updateBulletWakePool(rawDt);
 
     if (this.respawnLockTimer > 0) {
       this.respawnLockTimer = Math.max(0, this.respawnLockTimer - dt);
@@ -5634,14 +6277,35 @@ export class StreetSandbox {
       }
     }
 
-    // 1b. Update Bank & Weapon Shop Doors, Cutaway Roofs, Vault Alarm Lights & Restock Cooldowns
+    // 1b. Update Visible Bank & Weapon Shop Doors, Cutaway Roofs, Vault Alarm Lights & Restock Cooldowns
     const bankFocusX = this.drivingVehicle ? -9999 : this.heroX;
     const bankFocusZ = this.drivingVehicle ? -9999 : this.heroZ;
     for (let i = 0; i < this.bankInstances.length; i++) {
-      this.bankInstances[i].update(this.simTime, dt, bankFocusX, bankFocusZ);
+      const bank = this.bankInstances[i];
+      if (bank.group.visible) {
+        bank.update(this.simTime, dt, bankFocusX, bankFocusZ);
+      } else {
+        if (bank.alarmTimer > 0) {
+          bank.alarmTimer = Math.max(0, bank.alarmTimer - dt);
+        }
+        for (let zi = 0; zi < bank.zones.length; zi++) {
+          const z = bank.zones[zi];
+          if (z.cooldownTimer > 0) {
+            z.cooldownTimer = Math.max(0, z.cooldownTimer - dt);
+            if (z.cooldownTimer <= 0) {
+              z.visualScale = 1;
+              z.lootGroup.visible = true;
+              z.lootGroup.scale.setScalar(1);
+            }
+          }
+        }
+      }
     }
     for (let i = 0; i < this.weaponShopInstances.length; i++) {
-      this.weaponShopInstances[i].update(this.simTime, dt, bankFocusX, bankFocusZ);
+      const shop = this.weaponShopInstances[i];
+      if (shop.group.visible) {
+        shop.update(this.simTime, dt, bankFocusX, bankFocusZ);
+      }
     }
 
     // 2. Update Hero Locomotion / Driving Pose / Brawl Attacks / Death Collapse
@@ -5795,27 +6459,182 @@ export class StreetSandbox {
     const camZ = focusZ - Math.cos(this.cameraYaw) * horizDist;
     const camY = focusY + Math.sin(camPitch) * dist + (this.isGameOver ? 1.1 : 0.35);
 
-    const camSmoothTarget = 1 - Math.exp(-12.5 * dt);
-    const camSmoothPos = 1 - Math.exp(-10.5 * dt);
+    const camSmoothTarget = 1 - Math.exp(-12.5 * rawDt);
+    const camSmoothPos = 1 - Math.exp(-10.5 * rawDt);
     _camTargetGoal.set(focusX, focusY, focusZ);
     _camGoal.set(camX, Math.max(0.85, camY), camZ);
-    orbitTarget.lerp(_camTargetGoal, camSmoothTarget);
-    camera.position.lerp(_camGoal, camSmoothPos);
-    if (this.camShakeTimer > 0) {
-      this.camShakeTimer = Math.max(0, this.camShakeTimer - dt);
-      const fade = Math.min(1, this.camShakeTimer / 0.48);
-      const amp = this.camShakeIntensity * fade;
-      camera.position.x += Math.sin(this.simTime * 54) * amp;
-      camera.position.y += Math.cos(this.simTime * 67) * amp * 0.72;
-      camera.position.z += Math.sin(this.simTime * 43 + 1.3) * amp;
-    }
-    camera.lookAt(orbitTarget);
 
-    // 3. Update Street NPCs
+    if (this.bulletCam) {
+      const bc = this.bulletCam;
+      bc.elapsed += rawDt;
+
+      // Track target's live head world position so slow-motion impact lands dead-on skull
+      bc.targetNpc.rig.head.getWorldPosition(_headWorldPos);
+      if (bc.phase === 'flight' && bc.targetNpc.visible && !bc.targetNpc.isDead) {
+        bc.endX = _headWorldPos.x;
+        bc.endY = _headWorldPos.y;
+        bc.endZ = _headWorldPos.z;
+      }
+
+      if (bc.phase === 'flight') {
+        const t = Math.min(1, bc.elapsed / bc.flightDuration);
+        // Smooth ballistic glide (slight initial muzzle burst then steady slow-mo glide)
+        const ease = t * 0.9 + Math.pow(t, 0.78) * 0.1;
+        _bulletPos.set(
+          THREE.MathUtils.lerp(bc.startX, bc.endX, ease),
+          THREE.MathUtils.lerp(bc.startY, bc.endY, ease),
+          THREE.MathUtils.lerp(bc.startZ, bc.endZ, ease)
+        );
+        _bulletEnd.set(bc.endX, bc.endY, bc.endZ);
+
+        if (this.cinematicBulletGroup) {
+          this.cinematicBulletGroup.visible = true;
+          this.cinematicBulletGroup.position.copy(_bulletPos);
+          this.cinematicBulletGroup.lookAt(_bulletEnd);
+          if (this.cinematicBulletSpinGroup) {
+            this.cinematicBulletSpinGroup.rotation.z += rawDt * 28;
+          }
+        }
+
+        bc.wakeSpawnAccum += rawDt;
+        if (bc.wakeSpawnAccum >= 0.055) {
+          bc.wakeSpawnAccum = 0;
+          this.spawnBulletWakeRing(
+            _bulletPos.x,
+            _bulletPos.y,
+            _bulletPos.z,
+            bc.endX,
+            bc.endY,
+            bc.endZ
+          );
+        }
+
+        // Compute flight axis & clean perpendicular camera flank
+        _bulletDir.set(bc.endX - bc.startX, bc.endY - bc.startY, bc.endZ - bc.startZ);
+        if (_bulletDir.lengthSq() < 0.0001) _bulletDir.set(bc.ux, 0, bc.uz);
+        _bulletDir.normalize();
+        _bulletSide.set(-_bulletDir.z * bc.sideSign, 0, _bulletDir.x * bc.sideSign);
+        if (_bulletSide.lengthSq() < 0.0001) _bulletSide.set(bc.sideSign, 0, 0);
+        _bulletSide.normalize();
+
+        // Choreographed camera arc: starts alongside tail looking forward, sweeps to 3/4 front-side close-up
+        const sweepT = THREE.MathUtils.smoothstep(t, 0.12, 0.95);
+        const backDist = THREE.MathUtils.lerp(0.68, -0.24, sweepT);
+        const sideDist = THREE.MathUtils.lerp(0.42, 0.64, sweepT);
+        const upDist = THREE.MathUtils.lerp(0.08, 0.14, sweepT);
+
+        const rawCamX = _bulletPos.x - _bulletDir.x * backDist + _bulletSide.x * sideDist;
+        const rawCamZ = _bulletPos.z - _bulletDir.z * backDist + _bulletSide.z * sideDist;
+        const groundY = this.getHeroSurfaceHeight(rawCamX, rawCamZ);
+        _bulletCamGoal.set(
+          rawCamX,
+          Math.max(groundY + 0.35, _bulletPos.y + upDist),
+          rawCamZ
+        );
+
+        // Aim camera slightly ahead of bullet toward victim's skull as it closes in
+        _bulletTargetGoal.lerpVectors(_bulletPos, _bulletEnd, 0.32 + sweepT * 0.56);
+
+        const chaseLerp = 1 - Math.exp(-16.0 * rawDt);
+        camera.position.lerp(_bulletCamGoal, chaseLerp);
+        orbitTarget.lerp(_bulletTargetGoal, chaseLerp);
+
+        const targetFov = THREE.MathUtils.lerp(bc.baseFov, Math.max(36, bc.baseFov - 17), sweepT);
+        if (Math.abs(camera.fov - targetFov) > 0.05) {
+          camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 10, rawDt);
+          camera.updateProjectionMatrix();
+        }
+
+        if (t >= 1) {
+          bc.phase = 'impact';
+          bc.elapsed = 0;
+          if (this.cinematicBulletGroup) {
+            this.cinematicBulletGroup.visible = false;
+          }
+          if (!bc.impactApplied) {
+            bc.impactApplied = true;
+            this.applyHeadshotImpact(bc.targetNpc, bc.endX, bc.endY, bc.endZ, bc.ux, bc.uz);
+          }
+        }
+      } else if (bc.phase === 'impact') {
+        const it = Math.min(1, bc.elapsed / bc.impactDuration);
+        bc.targetNpc.rig.head.getWorldPosition(_headWorldPos);
+        _bulletTargetGoal.set(_headWorldPos.x, _headWorldPos.y, _headWorldPos.z);
+
+        _bulletSide.set(-bc.uz * bc.sideSign, 0, bc.ux * bc.sideSign).normalize();
+        const pullBack = 0.85 + it * 0.55;
+        const rawCamX =
+          _bulletTargetGoal.x + bc.ux * (0.25 + it * 0.2) + _bulletSide.x * pullBack;
+        const rawCamZ =
+          _bulletTargetGoal.z + bc.uz * (0.25 + it * 0.2) + _bulletSide.z * pullBack;
+        const groundY = this.getHeroSurfaceHeight(rawCamX, rawCamZ);
+        _bulletCamGoal.set(
+          rawCamX,
+          Math.max(groundY + 0.4, _bulletTargetGoal.y + 0.16 + it * 0.18),
+          rawCamZ
+        );
+
+        const impactLerp = 1 - Math.exp(-10.0 * rawDt);
+        camera.position.lerp(_bulletCamGoal, impactLerp);
+        orbitTarget.lerp(_bulletTargetGoal, impactLerp);
+
+        const impactFov = THREE.MathUtils.lerp(Math.max(36, bc.baseFov - 17), bc.baseFov - 8, it);
+        if (Math.abs(camera.fov - impactFov) > 0.05) {
+          camera.fov = THREE.MathUtils.damp(camera.fov, impactFov, 8, rawDt);
+          camera.updateProjectionMatrix();
+        }
+
+        if (it >= 1) {
+          bc.phase = 'recover';
+          bc.elapsed = 0;
+        }
+      } else {
+        const rt = Math.min(1, bc.elapsed / bc.recoverDuration);
+        const recLerp = 1 - Math.exp(-(8 + rt * 14) * rawDt);
+        orbitTarget.lerp(_camTargetGoal, recLerp);
+        camera.position.lerp(_camGoal, recLerp);
+        if (Math.abs(camera.fov - bc.baseFov) > 0.05) {
+          camera.fov = THREE.MathUtils.damp(camera.fov, bc.baseFov, 11, rawDt);
+          camera.updateProjectionMatrix();
+        }
+        if (rt >= 1) {
+          camera.fov = bc.baseFov;
+          camera.updateProjectionMatrix();
+          this.bulletCam = null;
+          this.emitHud(true);
+        }
+      }
+
+      if (this.camShakeTimer > 0) {
+        this.camShakeTimer = Math.max(0, this.camShakeTimer - rawDt);
+        const fade = Math.min(1, this.camShakeTimer / 0.48);
+        const amp = this.camShakeIntensity * fade;
+        camera.position.x += Math.sin(this.simTime * 54) * amp;
+        camera.position.y += Math.cos(this.simTime * 67) * amp * 0.72;
+        camera.position.z += Math.sin(this.simTime * 43 + 1.3) * amp;
+      }
+      camera.lookAt(orbitTarget);
+    } else {
+      orbitTarget.lerp(_camTargetGoal, camSmoothTarget);
+      camera.position.lerp(_camGoal, camSmoothPos);
+      if (this.camShakeTimer > 0) {
+        this.camShakeTimer = Math.max(0, this.camShakeTimer - rawDt);
+        const fade = Math.min(1, this.camShakeTimer / 0.48);
+        const amp = this.camShakeIntensity * fade;
+        camera.position.x += Math.sin(this.simTime * 54) * amp;
+        camera.position.y += Math.cos(this.simTime * 67) * amp * 0.72;
+        camera.position.z += Math.sin(this.simTime * 43 + 1.3) * amp;
+      }
+      camera.lookAt(orbitTarget);
+    }
+
+    // 3. Update Street NPCs, Remote Players & Aim Reticle
     this.updateNpcs(dt);
+    this.updateRemotePlayers(dt);
+    this.updateAimReticle(camera);
 
     // 4. Throttled HUD sync (10 Hz; instant on event/state change)
-    this.hudEmitAccum += dt;
+    this.hudEmitAccum += rawDt;
     if (this.hudEmitAccum >= 0.1) {
       this.hudEmitAccum = 0;
       this.emitHud(false);
@@ -5857,6 +6676,9 @@ export class StreetSandbox {
         this.policeChopper.beamMesh.visible = true;
         this.policeChopper.spotDisc.visible = true;
       }
+      if (this.cinematicBulletGroup) this.cinematicBulletGroup.visible = true;
+      if (this.bulletWakePool[0]) this.bulletWakePool[0].mesh.visible = true;
+      if (this.aimReticleGroup) this.aimReticleGroup.visible = true;
       this.impactGroup.visible = true;
     } else {
       this.heroRig.group.visible = true;
@@ -5874,6 +6696,15 @@ export class StreetSandbox {
         this.policeChopper.group.visible = false;
         this.policeChopper.beamMesh.visible = false;
         this.policeChopper.spotDisc.visible = false;
+      }
+      if (this.cinematicBulletGroup && !this.bulletCam) {
+        this.cinematicBulletGroup.visible = false;
+      }
+      if (this.bulletWakePool[0] && !this.bulletWakePool[0].active) {
+        this.bulletWakePool[0].mesh.visible = false;
+      }
+      if (this.aimReticleGroup) {
+        this.aimReticleGroup.visible = false;
       }
       if (this.impactTimer <= 0) {
         this.impactGroup.visible = false;
@@ -6275,6 +7106,104 @@ export class StreetSandbox {
     }
   }
 
+  private findPistolNpcTarget(): {
+    npc: ManagedNpc;
+    dist: number;
+    dot: number;
+    isHeadshot: boolean;
+    usedCameraAim: boolean;
+  } | null {
+    const maxRange = 28;
+    const baseFwdX = Math.sin(this.heroRotY);
+    const baseFwdZ = Math.cos(this.heroRotY);
+
+    let bestNpc: ManagedNpc | null = null;
+    let bestNpcDist = maxRange;
+    let bestDot = 0;
+    let usedCameraAim = false;
+
+    for (const npc of this.npcs) {
+      if (!npc.visible || npc.koTimer > 0 || npc.isDead) continue;
+      const dx = npc.x - this.heroX;
+      const dz = npc.z - this.heroZ;
+      const dist = Math.hypot(dx, dz);
+      if (dist > maxRange || dist < 0.25) continue;
+      const dot = (dx * baseFwdX + dz * baseFwdZ) / dist;
+      if (dot > 0.68 && dist < bestNpcDist) {
+        bestNpcDist = dist;
+        bestNpc = npc;
+        bestDot = dot;
+      }
+    }
+
+    // If standing still and no NPC in front of hero body, also check camera facing
+    if (!bestNpc && Math.hypot(this.heroVx, this.heroVz) < 0.25) {
+      const camFwdX = Math.sin(this.cameraYaw);
+      const camFwdZ = Math.cos(this.cameraYaw);
+      for (const npc of this.npcs) {
+        if (!npc.visible || npc.koTimer > 0 || npc.isDead) continue;
+        const dx = npc.x - this.heroX;
+        const dz = npc.z - this.heroZ;
+        const dist = Math.hypot(dx, dz);
+        if (dist > maxRange || dist < 0.25) continue;
+        const dot = (dx * camFwdX + dz * camFwdZ) / dist;
+        if (dot > 0.88 && dist < bestNpcDist) {
+          bestNpcDist = dist;
+          bestNpc = npc;
+          bestDot = dot;
+          usedCameraAim = true;
+        }
+      }
+    }
+
+    if (!bestNpc) return null;
+    const lateralErr = bestNpcDist * Math.sqrt(Math.max(0, 1 - bestDot * bestDot));
+    const isHeadshot = bestDot >= 0.935 || lateralErr <= 0.45;
+    return { npc: bestNpc, dist: bestNpcDist, dot: bestDot, isHeadshot, usedCameraAim };
+  }
+
+  private applyHeadshotImpact(
+    npc: ManagedNpc,
+    hitX: number,
+    hitY: number,
+    hitZ: number,
+    ux: number,
+    uz: number
+  ) {
+    nepaliAudio.playHeadshotImpact();
+    this.camShakeTimer = Math.max(this.camShakeTimer, 0.24);
+    this.camShakeIntensity = Math.max(this.camShakeIntensity, 0.1);
+
+    // Skull snap backward & intense slow-motion blood mist + impact spark flash
+    npc.rig.head.rotation.x = -0.62;
+    this.spawnImpactBurst(hitX, hitY, hitZ);
+    this.spawnPlume('spark', hitX, hitY, hitZ, -ux * 1.4, 1.5, -uz * 1.4, 0.16, 0.04, 0.25, 0xfef08a, 0.95);
+    this.spawnBloodSpray(hitX, hitY, hitZ, ux, uz, 26, 1.65);
+    this.spawnBloodPool(npc.x, npc.z, 1.38);
+
+    npc.hp = 0;
+    npc.isDead = true;
+    npc.koTimer = 14.0;
+    npc.angryTimer = 0;
+    npc.fallTimer = 0.56;
+    npc.stunTimer = 0;
+    npc.vx = ux * 5.0;
+    npc.vz = uz * 5.0;
+    this.comboHits += 1;
+    this.comboResetTimer = 3.2;
+
+    this.trySpawnPoliceWeaponDrop(npc);
+    if (!npc.payoutAwarded) {
+      npc.payoutAwarded = true;
+      const bonus = 110;
+      this.callbacks.onCashEarned(bonus, npc.isPolice ? 'Headshot · Officer Down' : 'Cinematic Headshot');
+      this.pushEvent(`🎯 HEADSHOT! +Rs ${bonus}`);
+      nepaliAudio.playCoinEarned(bonus);
+      this.registerPersonKilled(npc.x, npc.z, Boolean(npc.isPolice));
+    }
+    this.emitHud(true);
+  }
+
   private fireHeroPistol() {
     this.gunAmmo = Math.max(0, this.gunAmmo - 1);
     this.muzzleFlashTimer = 0.068;
@@ -6287,20 +7216,7 @@ export class StreetSandbox {
     const baseFwdX = Math.sin(this.heroRotY);
     const baseFwdZ = Math.cos(this.heroRotY);
 
-    let bestNpc: ManagedNpc | null = null;
-    let bestNpcDist = maxRange;
-    for (const npc of this.npcs) {
-      if (!npc.visible || npc.koTimer > 0 || npc.isDead) continue;
-      const dx = npc.x - this.heroX;
-      const dz = npc.z - this.heroZ;
-      const dist = Math.hypot(dx, dz);
-      if (dist > maxRange || dist < 0.25) continue;
-      const dot = (dx * baseFwdX + dz * baseFwdZ) / dist;
-      if (dot > 0.68 && dist < bestNpcDist) {
-        bestNpcDist = dist;
-        bestNpc = npc;
-      }
-    }
+    const npcTarget = this.findPistolNpcTarget();
 
     let bestVeh: ManagedVehicle | null = null;
     let bestVehDist = maxRange;
@@ -6319,10 +7235,6 @@ export class StreetSandbox {
       }
     }
 
-    const startX = this.heroX + baseFwdX * 0.55;
-    const startY = this.heroY + 1.24;
-    const startZ = this.heroZ + baseFwdZ * 0.55;
-
     // Trigger bank alarm & staff hands-up if Hero shoots inside/at any bank!
     for (const bank of this.bankInstances) {
       const bDist = Math.hypot(this.heroX - bank.spec.centerX, this.heroZ - bank.spec.centerZ);
@@ -6336,7 +7248,91 @@ export class StreetSandbox {
       }
     }
 
-    if (bestNpc && (!bestVeh || bestNpcDist <= bestVehDist)) {
+    let bestRemoteDist = maxRange;
+    let bestRemoteId: string | null = null;
+    let bestRemoteHeadshot = false;
+    let bestRemoteDot = 0;
+    for (const rp of this.remotePlayers.values()) {
+      if (rp.isDead) continue;
+      const dx = rp.x - this.heroX;
+      const dz = rp.z - this.heroZ;
+      const dist = Math.hypot(dx, dz);
+      if (dist > maxRange || dist < 0.35) continue;
+      const dot = (dx * baseFwdX + dz * baseFwdZ) / dist;
+      if (dot > 0.68 && dist < bestRemoteDist) {
+        bestRemoteDist = dist;
+        bestRemoteId = rp.id;
+        bestRemoteDot = dot;
+        const lateralErr = dist * Math.sqrt(Math.max(0, 1 - dot * dot));
+        bestRemoteHeadshot = dot >= 0.935 || lateralErr <= 0.45;
+      }
+    }
+    if (!bestRemoteId && !npcTarget && Math.hypot(this.heroVx, this.heroVz) < 0.25) {
+      const camFwdX = Math.sin(this.cameraYaw);
+      const camFwdZ = Math.cos(this.cameraYaw);
+      for (const rp of this.remotePlayers.values()) {
+        if (rp.isDead) continue;
+        const dx = rp.x - this.heroX;
+        const dz = rp.z - this.heroZ;
+        const dist = Math.hypot(dx, dz);
+        if (dist > maxRange || dist < 0.35) continue;
+        const dot = (dx * camFwdX + dz * camFwdZ) / dist;
+        if (dot > 0.88 && dist < bestRemoteDist) {
+          bestRemoteDist = dist;
+          bestRemoteId = rp.id;
+          bestRemoteDot = dot;
+          const lateralErr = dist * Math.sqrt(Math.max(0, 1 - dot * dot));
+          bestRemoteHeadshot = dot >= 0.935 || lateralErr <= 0.45;
+        }
+      }
+    }
+
+    if (
+      bestRemoteId &&
+      (!npcTarget || bestRemoteDist <= npcTarget.dist) &&
+      (!bestVeh || bestRemoteDist <= bestVehDist)
+    ) {
+      const rp = this.remotePlayers.get(bestRemoteId);
+      if (rp) {
+        const dx = rp.x - this.heroX;
+        const dz = rp.z - this.heroZ;
+        const dist = Math.max(0.2, Math.hypot(dx, dz));
+        const ux = dx / dist;
+        const uz = dz / dist;
+        this.heroRotY = Math.atan2(ux, uz);
+        const startX = this.heroX + ux * 0.56;
+        const startY = this.heroY + 1.28;
+        const startZ = this.heroZ + uz * 0.56;
+        const hitY = rp.y + (bestRemoteHeadshot && !rp.isDriving ? 1.56 : 1.04);
+        this.spawnBulletTracer(startX, startY, startZ, rp.x, hitY, rp.z);
+        this.spawnImpactBurst(rp.x, hitY, rp.z);
+        this.spawnBloodSpray(
+          rp.x,
+          hitY,
+          rp.z,
+          ux,
+          uz,
+          bestRemoteHeadshot ? 20 : 12,
+          bestRemoteHeadshot ? 1.45 : 1.05
+        );
+        if (bestRemoteHeadshot) {
+          nepaliAudio.playHeadshotImpact();
+        }
+        const dmg = bestRemoteHeadshot && !rp.isDriving && bestRemoteDot > 0 ? 100 : 28;
+        this.callbacks.onRemotePlayerAttack?.(
+          rp.id,
+          'gun',
+          dmg,
+          bestRemoteHeadshot && !rp.isDriving
+        );
+        this.pushEvent(
+          bestRemoteHeadshot && !rp.isDriving
+            ? `🎯 HEADSHOT -> ${rp.name}!`
+            : `🔫 Hit ${rp.name}!`
+        );
+      }
+    } else if (npcTarget && (!bestVeh || npcTarget.dist <= bestVehDist)) {
+      const bestNpc = npcTarget.npc;
       const dx = bestNpc.x - this.heroX;
       const dz = bestNpc.z - this.heroZ;
       const dist = Math.max(0.2, Math.hypot(dx, dz));
@@ -6344,51 +7340,108 @@ export class StreetSandbox {
       const uz = dz / dist;
       this.heroRotY = Math.atan2(ux, uz);
 
-      this.spawnBulletTracer(startX, startY, startZ, bestNpc.x, bestNpc.y + 1.12, bestNpc.z);
-      this.spawnImpactBurst(bestNpc.x, bestNpc.y + 1.15, bestNpc.z);
-      this.spawnBloodSpray(bestNpc.x, bestNpc.y + 1.12, bestNpc.z, ux, uz, 18, 1.3);
+      const startX = this.heroX + ux * 0.56;
+      const startY = this.heroY + 1.28;
+      const startZ = this.heroZ + uz * 0.56;
 
-      bestNpc.hp = Math.max(0, bestNpc.hp - 58);
-      bestNpc.vx = ux * 4.2;
-      bestNpc.vz = uz * 4.2;
-      bestNpc.stunTimer = 0.65;
-      bestNpc.neuCooldown = 0;
-      bestNpc.angryTimer = bestNpc.hp > 0 ? 12.0 : 0;
-      this.comboHits += 1;
-      this.comboResetTimer = 3.2;
+      if (npcTarget.isHeadshot && dist >= 1.15) {
+        // Trigger REAL slow-motion 3D cinematic bullet camera ONLY on headshots!
+        bestNpc.rig.head.getWorldPosition(_headWorldPos);
+        const endX = _headWorldPos.x;
+        const endY = _headWorldPos.y;
+        const endZ = _headWorldPos.z;
 
-      if (bestNpc.hp <= 28) {
-        this.spawnBloodPool(bestNpc.x, bestNpc.z, bestNpc.hp <= 0 ? 1.32 : 0.78);
-      }
+        // Pick open flank side so camera never clips into a wall
+        const midX = (startX + endX) * 0.5;
+        const midZ = (startZ + endZ) * 0.5;
+        const rightClear =
+          Math.hypot(
+            this.resolveHeroCollision(midX - uz * 0.9, midZ + ux * 0.9).x - (midX - uz * 0.9),
+            this.resolveHeroCollision(midX - uz * 0.9, midZ + ux * 0.9).z - (midZ + ux * 0.9)
+          ) < 0.15;
+        const sideSign = rightClear ? 1 : -1;
 
-      if (bestNpc.hp <= 0) {
-        bestNpc.isDead = true;
-        bestNpc.koTimer = 14.0;
-        bestNpc.angryTimer = 0;
-        bestNpc.fallTimer = 0;
-        bestNpc.stunTimer = 0;
-        this.trySpawnPoliceWeaponDrop(bestNpc);
-        if (!bestNpc.payoutAwarded) {
-          bestNpc.payoutAwarded = true;
-          const bonus = 85;
-          this.callbacks.onCashEarned(bonus, bestNpc.isPolice ? 'Officer Down' : 'Street Shootout');
-          this.pushEvent(`🔫 Headshot KO! +Rs ${bonus}`);
-          nepaliAudio.playCoinEarned(bonus);
-          this.registerPersonKilled(bestNpc.x, bestNpc.z, Boolean(bestNpc.isPolice));
+        this.bulletCam = {
+          phase: 'flight',
+          elapsed: 0,
+          flightDuration: THREE.MathUtils.clamp(0.76 + dist * 0.032, 0.78, 1.25),
+          impactDuration: 0.58,
+          recoverDuration: 0.36,
+          startX,
+          startY,
+          startZ,
+          endX,
+          endY,
+          endZ,
+          ux,
+          uz,
+          sideSign,
+          targetNpc: bestNpc,
+          impactApplied: false,
+          wakeSpawnAccum: 0.04,
+          baseFov: this.currentCameraFov || 55,
+        };
+        if (this.aimReticleGroup) {
+          this.aimReticleGroup.visible = false;
         }
+        nepaliAudio.playCinematicBulletWhoosh();
+        this.pushEvent('🎯 HEADSHOT · SLOW-MOTION!');
+      } else if (npcTarget.isHeadshot) {
+        // Point-blank headshot (< 1.15m): immediate lethal skull impact
+        bestNpc.rig.head.getWorldPosition(_headWorldPos);
+        this.spawnBulletTracer(startX, startY, startZ, _headWorldPos.x, _headWorldPos.y, _headWorldPos.z);
+        this.applyHeadshotImpact(bestNpc, _headWorldPos.x, _headWorldPos.y, _headWorldPos.z, ux, uz);
       } else {
-        if (!bestNpc.isPolice) {
-          this.speakConfrontationLine(bestNpc);
+        // Non-headshot body hit: normal fast bullet speed, no slow-motion camera
+        this.spawnBulletTracer(startX, startY, startZ, bestNpc.x, bestNpc.y + 1.04, bestNpc.z);
+        this.spawnImpactBurst(bestNpc.x, bestNpc.y + 1.06, bestNpc.z);
+        this.spawnBloodSpray(bestNpc.x, bestNpc.y + 1.04, bestNpc.z, ux, uz, 14, 1.15);
+
+        bestNpc.hp = Math.max(0, bestNpc.hp - 52);
+        bestNpc.vx = ux * 3.8;
+        bestNpc.vz = uz * 3.8;
+        bestNpc.stunTimer = 0.65;
+        bestNpc.neuCooldown = 0;
+        bestNpc.angryTimer = bestNpc.hp > 0 ? 12.0 : 0;
+        this.comboHits += 1;
+        this.comboResetTimer = 3.2;
+
+        if (bestNpc.hp <= 28) {
+          this.spawnBloodPool(bestNpc.x, bestNpc.z, bestNpc.hp <= 0 ? 1.2 : 0.72);
+        }
+
+        if (bestNpc.hp <= 0) {
+          bestNpc.isDead = true;
+          bestNpc.koTimer = 14.0;
+          bestNpc.angryTimer = 0;
+          bestNpc.fallTimer = 0;
+          bestNpc.stunTimer = 0;
+          this.trySpawnPoliceWeaponDrop(bestNpc);
+          if (!bestNpc.payoutAwarded) {
+            bestNpc.payoutAwarded = true;
+            const bonus = 65;
+            this.callbacks.onCashEarned(bonus, bestNpc.isPolice ? 'Officer Down' : 'Street Shootout');
+            this.pushEvent(`🔫 Body Shot KO! +Rs ${bonus}`);
+            nepaliAudio.playCoinEarned(bonus);
+            this.registerPersonKilled(bestNpc.x, bestNpc.z, Boolean(bestNpc.isPolice));
+          }
         } else {
-          this.policeKillAlerted = true;
-          if (this.wantedStars < 1) {
-            this.wantedStars = 1;
-            this.wantedDecayTimer = Math.max(this.wantedDecayTimer, 22.0);
-            this.dispatchPoliceChase(bestNpc.x, bestNpc.z);
+          if (!bestNpc.isPolice) {
+            this.speakConfrontationLine(bestNpc);
+          } else {
+            this.policeKillAlerted = true;
+            if (this.wantedStars < 1) {
+              this.wantedStars = 1;
+              this.wantedDecayTimer = Math.max(this.wantedDecayTimer, 22.0);
+              this.dispatchPoliceChase(bestNpc.x, bestNpc.z);
+            }
           }
         }
       }
     } else if (bestVeh) {
+      const startX = this.heroX + baseFwdX * 0.55;
+      const startY = this.heroY + 1.24;
+      const startZ = this.heroZ + baseFwdZ * 0.55;
       const dx = bestVeh.x - this.heroX;
       const dz = bestVeh.z - this.heroZ;
       const dist = Math.max(0.4, Math.hypot(dx, dz));
@@ -6406,6 +7459,9 @@ export class StreetSandbox {
         this.bumpWanted(1);
       }
     } else {
+      const startX = this.heroX + baseFwdX * 0.55;
+      const startY = this.heroY + 1.24;
+      const startZ = this.heroZ + baseFwdZ * 0.55;
       const endX = startX + baseFwdX * 22;
       const endZ = startZ + baseFwdZ * 22;
       this.spawnBulletTracer(startX, startY, startZ, endX, startY - 0.1, endZ);
@@ -6515,6 +7571,45 @@ export class StreetSandbox {
         );
       }
       break;
+    }
+
+    if (!hitAny) {
+      for (const rp of this.remotePlayers.values()) {
+        if (rp.isDead || rp.isDriving) continue;
+        const dx = rp.x - this.heroX;
+        const dz = rp.z - this.heroZ;
+        const dist = Math.hypot(dx, dz);
+        if (dist > reach) continue;
+        const dot = dist > 0.05 ? (dx * _fwd.x + dz * _fwd.z) / dist : 1;
+        if (dot < 0.04 && dist > 0.72) continue;
+
+        hitAny = true;
+        const pushDirX = dist > 0.05 ? dx / dist : _fwd.x;
+        const pushDirZ = dist > 0.05 ? dz / dist : _fwd.z;
+        this.spawnImpactBurst(rp.x, rp.y + 1.15, rp.z);
+        this.spawnBloodSpray(
+          rp.x,
+          rp.y + 1.12,
+          rp.z,
+          pushDirX,
+          pushDirZ,
+          weapon === 'khukuri' ? 18 : 12,
+          weapon === 'khukuri' ? 1.3 : 1.0
+        );
+        if (weapon === 'khukuri') {
+          nepaliAudio.playKhukuriSlash(true);
+        } else if (weapon === 'tools') {
+          nepaliAudio.playToolSwingHit(true);
+        } else {
+          nepaliAudio.playPunchHit(isHeavy);
+        }
+        const pvpDmg = weapon === 'khukuri' ? 42 : weapon === 'tools' ? 34 : 20;
+        const mpWeapon: MultiplayerWeaponId =
+          weapon === 'khukuri' || weapon === 'tools' ? weapon : 'fists';
+        this.callbacks.onRemotePlayerAttack?.(rp.id, mpWeapon, pvpDmg, false);
+        this.pushEvent(`🥊 Hit ${rp.name}!`);
+        break;
+      }
     }
 
     if (!hitAny && (weapon === 'tools' || weapon === 'khukuri')) {
@@ -6778,6 +7873,7 @@ export class StreetSandbox {
     }
     const pose = sampleVehicleTerrainPose(v.x, v.z, v.rotY, v.halfLen, v.halfWid);
     v.terrainRoll = pose.roll;
+    v.poseDirty = false;
     v.group.rotation.order = 'YXZ';
     v.group.position.set(v.x, pose.groundY, v.z);
     v.group.rotation.set(pose.roll, v.rotY, pose.pitch);
@@ -7088,6 +8184,7 @@ export class StreetSandbox {
       if (v.stunTimer > 0) v.stunTimer = Math.max(0, v.stunTimer - dt);
       if (v.crashCooldown > 0) v.crashCooldown = Math.max(0, v.crashCooldown - dt);
 
+      let movedThisFrame = false;
       // Apply residual radial blast/collision knockback velocity across all grounded vehicles
       if ((Math.abs(v.knockVx) > 0.06 || Math.abs(v.knockVz) > 0.06) && v.altitude <= 1.2) {
         const resKnock = this.resolveVehicleCollision(
@@ -7097,6 +8194,8 @@ export class StreetSandbox {
         );
         v.x = resKnock.x;
         v.z = resKnock.z;
+        movedThisFrame = true;
+        v.poseDirty = true;
         if (resKnock.hitWall) {
           v.knockVx *= -0.3;
           v.knockVz *= -0.3;
@@ -7110,12 +8209,15 @@ export class StreetSandbox {
       }
 
       if (v.state === 'wrecked') {
-        const wPose = sampleVehicleTerrainPose(v.x, v.z, v.rotY, v.halfLen, v.halfWid);
-        v.pitch = wPose.pitch;
-        v.roll = wPose.roll;
-        v.group.rotation.order = 'YXZ';
-        v.group.position.set(v.x, wPose.groundY, v.z);
-        v.group.rotation.set(v.roll, v.rotY, v.pitch);
+        if (v.poseDirty || movedThisFrame) {
+          const wPose = sampleVehicleTerrainPose(v.x, v.z, v.rotY, v.halfLen, v.halfWid);
+          v.pitch = wPose.pitch;
+          v.roll = wPose.roll;
+          v.group.rotation.order = 'YXZ';
+          v.group.position.set(v.x, wPose.groundY, v.z);
+          v.group.rotation.set(v.roll, v.rotY, v.pitch);
+          v.poseDirty = false;
+        }
 
         v.smokeAccum += dt;
         const wreckSmokeInterval = this.activeDensity === 'low' ? 0.42 : 0.24;
@@ -7649,6 +8751,7 @@ export class StreetSandbox {
         v.group.rotation.set(v.roll, v.rotY, v.pitch);
       } else {
         // Parked vehicles smoothly bleed residual knockback speed & hug slope height + roll
+        let parkedMoved = movedThisFrame;
         if (Math.abs(v.speed) > 0.05) {
           v.speed *= Math.max(0, 1 - dt * 5.0);
           const resolved = this.resolveVehicleCollision(
@@ -7658,26 +8761,36 @@ export class StreetSandbox {
           );
           v.x = resolved.x;
           v.z = resolved.z;
+          parkedMoved = true;
+          v.poseDirty = true;
         } else {
           v.speed = 0;
         }
         if (v.kind === 'boat') {
-          const waterBob = Math.sin(this.simTime * 1.85 + v.homeX * 0.35 + v.homeZ * 0.25) * 0.032;
-          const waveRoll = Math.sin(this.simTime * 1.4 + v.homeZ * 0.4) * 0.034;
-          const wavePitch = Math.cos(this.simTime * 1.25 + v.homeX * 0.3) * 0.024;
-          v.pitch = wavePitch;
-          v.roll = waveRoll;
-          v.group.rotation.order = 'YXZ';
-          v.group.position.set(v.x, -0.24 + waterBob, v.z);
-          v.group.rotation.set(v.roll, v.rotY, v.pitch);
-          if (v.wakeGroup) v.wakeGroup.visible = false;
-        } else {
+          const focusX = this.drivingVehicle ? this.drivingVehicle.x : this.heroX;
+          const focusZ = this.drivingVehicle ? this.drivingVehicle.z : this.heroZ;
+          const bdx = v.x - focusX;
+          const bdz = v.z - focusZ;
+          if (bdx * bdx + bdz * bdz < 4900 || v.poseDirty) {
+            const waterBob = Math.sin(this.simTime * 1.85 + v.homeX * 0.35 + v.homeZ * 0.25) * 0.032;
+            const waveRoll = Math.sin(this.simTime * 1.4 + v.homeZ * 0.4) * 0.034;
+            const wavePitch = Math.cos(this.simTime * 1.25 + v.homeX * 0.3) * 0.024;
+            v.pitch = wavePitch;
+            v.roll = waveRoll;
+            v.group.rotation.order = 'YXZ';
+            v.group.position.set(v.x, -0.24 + waterBob, v.z);
+            v.group.rotation.set(v.roll, v.rotY, v.pitch);
+            if (v.wakeGroup) v.wakeGroup.visible = false;
+            v.poseDirty = false;
+          }
+        } else if (v.poseDirty || parkedMoved) {
           const pPose = sampleVehicleTerrainPose(v.x, v.z, v.rotY, v.halfLen, v.halfWid);
           v.pitch = pPose.pitch;
           v.roll = pPose.roll;
           v.group.rotation.order = 'YXZ';
           v.group.position.set(v.x, pPose.groundY, v.z);
           v.group.rotation.set(v.roll, v.rotY, v.pitch);
+          v.poseDirty = false;
         }
       }
 
@@ -7792,18 +8905,52 @@ export class StreetSandbox {
     }
 
     // 2. Solid 3-Pass Exact 2D SAT Oriented Bounding Box (OBB) Vehicle-to-Vehicle Resolution
+    this.activeVehiclesScratch.length = 0;
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const v = this.vehicles[i];
+      if (!v.densityCulled && v.group.visible) {
+        this.activeVehiclesScratch.push(v);
+      }
+    }
+    const activeVehicles = this.activeVehiclesScratch;
+    const activeCount = activeVehicles.length;
+
     for (let pass = 0; pass < 3; pass++) {
-      for (let i = 0; i < this.vehicles.length; i++) {
-        const a = this.vehicles[i];
-        if (a.densityCulled) continue;
-        for (let j = i + 1; j < this.vehicles.length; j++) {
-          const b = this.vehicles[j];
-          if (b.densityCulled) continue;
+      let hadCollisionThisPass = false;
+      for (let i = 0; i < activeCount; i++) {
+        const a = activeVehicles[i];
+        const aMoving =
+          a.state === 'player' ||
+          a.state === 'traffic' ||
+          a.state === 'police_chase' ||
+          Math.abs(a.speed) > 0.02 ||
+          Math.abs(a.knockVx) > 0.02 ||
+          Math.abs(a.knockVz) > 0.02;
+        for (let j = i + 1; j < activeCount; j++) {
+          const b = activeVehicles[j];
+          if (!aMoving &&
+              b.state !== 'player' &&
+              b.state !== 'traffic' &&
+              b.state !== 'police_chase' &&
+              Math.abs(b.speed) <= 0.02 &&
+              Math.abs(b.knockVx) <= 0.02 &&
+              Math.abs(b.knockVz) <= 0.02 &&
+              !a.poseDirty &&
+              !b.poseDirty) {
+            continue;
+          }
           // Airborne vehicles only collide if overlapping vertically
           if (Math.abs(a.altitude - b.altitude) > 2.1) continue;
 
+          // Broadphase squared-distance reject before trig OBB projection
+          const reach = a.halfLen + b.halfLen + a.halfWid + b.halfWid + 0.85;
+          const bdx = a.x - b.x;
+          const bdz = a.z - b.z;
+          if (bdx * bdx + bdz * bdz > reach * reach) continue;
+
           const hit = this.computeVehicleOBBCollision(a, b);
           if (!hit) continue;
+          hadCollisionThisPass = true;
 
           const pushDist = hit.overlap + 0.015;
           const mA = getVehicleMass(a.kind);
@@ -7838,6 +8985,8 @@ export class StreetSandbox {
           a.z = resA.z;
           b.x = resB.x;
           b.z = resB.z;
+          a.poseDirty = true;
+          b.poseDirty = true;
 
           if (movedA + movedB < pushDist * 0.85) {
             if (resB.hitWall && !resA.hitWall) {
@@ -7916,6 +9065,7 @@ export class StreetSandbox {
           }
         }
       }
+      if (!hadCollisionThisPass) break;
     }
   }
 
@@ -7960,6 +9110,7 @@ export class StreetSandbox {
             npc.hp = npc.maxHp;
             npc.payoutAwarded = false;
             npc.rig.group.rotation.set(0, npc.rotY, 0);
+            npc.rig.head.rotation.x = 0;
             npc.rig.leftArm.rotation.x = 0;
             npc.rig.rightArm.rotation.x = 0;
             npc.rig.leftLeg.rotation.x = 0;
@@ -7976,6 +9127,7 @@ export class StreetSandbox {
             npc.payoutAwarded = false;
             npc.rig.group.position.set(npc.x, npc.y, npc.z);
             npc.rig.group.rotation.set(0, npc.rotY, 0);
+            npc.rig.head.rotation.x = 0;
             npc.rig.leftArm.rotation.x = 0;
             npc.rig.rightArm.rotation.x = 0;
             npc.rig.leftLeg.rotation.x = 0;
@@ -8004,6 +9156,7 @@ export class StreetSandbox {
             npc.neuCooldown = 5.0;
             npc.payoutAwarded = false;
             npc.rig.group.rotation.set(0, npc.rotY, 0);
+            npc.rig.head.rotation.x = 0;
             npc.rig.leftArm.rotation.x = 0;
             npc.rig.rightArm.rotation.x = 0;
             npc.rig.leftLeg.rotation.x = 0;
@@ -8014,6 +9167,7 @@ export class StreetSandbox {
             npc.neuCooldown = 6.0;
             npc.payoutAwarded = false;
             npc.rig.group.rotation.set(0, npc.rotY, 0);
+            npc.rig.head.rotation.x = 0;
           }
         }
         continue;
@@ -8111,25 +9265,90 @@ export class StreetSandbox {
                     (this.drivingVehicle.altitude < 1.0 && Math.abs(this.drivingVehicle.speed) < 3.5))))
             ) {
               if (isGunPolice) {
-                npc.attackCooldown = 1.65;
+                npc.attackCooldown = 2.1 + Math.random() * 0.65;
                 npc.swingTimer = 0.24;
                 const ux = dx / Math.max(0.2, dist);
                 const uz = dz / Math.max(0.2, dist);
-                this.spawnBulletTracer(
-                  npc.x + ux * 0.5,
-                  npc.y + 1.24,
-                  npc.z + uz * 0.5,
-                  targetX,
-                  (this.drivingVehicle ? this.drivingVehicle.group.position.y : this.heroY) + 1.15,
-                  targetZ,
-                  0xfca5a5
-                );
+                const muzzleX = npc.x + ux * 0.5;
+                const muzzleY = npc.y + 1.24;
+                const muzzleZ = npc.z + uz * 0.5;
+                const targetY =
+                  (this.drivingVehicle ? this.drivingVehicle.group.position.y : this.heroY) + 1.15;
+
+                // Respect solid walls, houses, banks, weapon shops & parked cars as cover!
+                const cover = this.traceBulletObstacle(muzzleX, muzzleZ, targetX, targetZ);
                 nepaliAudio.playGunshot(Math.min(1, dist / 45));
-                this.damageHero(this.drivingVehicle ? 8 : 12, npc.x, npc.z);
+
+                if (cover.blocked) {
+                  const wallY = this.getHeroSurfaceHeight(cover.hitX, cover.hitZ) + 1.18;
+                  this.spawnBulletTracer(
+                    muzzleX,
+                    muzzleY,
+                    muzzleZ,
+                    cover.hitX,
+                    wallY,
+                    cover.hitZ,
+                    0xfca5a5
+                  );
+                  this.spawnPlume(
+                    'spark',
+                    cover.hitX,
+                    wallY,
+                    cover.hitZ,
+                    -ux * 2.2,
+                    1.6,
+                    -uz * 2.2,
+                    0.22,
+                    0.06,
+                    0.34,
+                    0xfef08a,
+                    0.9
+                  );
+                } else {
+                  const heroSpeed = this.drivingVehicle
+                    ? Math.abs(this.drivingVehicle.speed)
+                    : Math.hypot(this.heroVx, this.heroVz);
+                  let hitChance = 0.58 - Math.max(0, dist - 3.5) * 0.026;
+                  if (this.drivingVehicle) {
+                    hitChance *= 0.42;
+                  } else if (heroSpeed > 1.8) {
+                    hitChance *= heroSpeed > 3.6 ? 0.44 : 0.65;
+                  }
+                  hitChance = THREE.MathUtils.clamp(hitChance, 0.12, 0.60);
+
+                  const graceReady = this.simTime - this.lastPoliceBulletHitAt >= 0.42;
+                  if (graceReady && Math.random() < hitChance) {
+                    this.lastPoliceBulletHitAt = this.simTime;
+                    this.spawnBulletTracer(
+                      muzzleX,
+                      muzzleY,
+                      muzzleZ,
+                      targetX,
+                      targetY,
+                      targetZ,
+                      0xfca5a5
+                    );
+                    this.damageHero(this.drivingVehicle ? 4 : 7, npc.x, npc.z);
+                  } else {
+                    const side = Math.random() < 0.5 ? -1 : 1;
+                    const missOff = 0.85 + Math.random() * 1.15;
+                    const missX = targetX - uz * side * missOff + ux * 2.4;
+                    const missZ = targetZ + ux * side * missOff + uz * 2.4;
+                    this.spawnBulletTracer(
+                      muzzleX,
+                      muzzleY,
+                      muzzleZ,
+                      missX,
+                      targetY + (Math.random() - 0.35) * 0.45,
+                      missZ,
+                      0xfef08a
+                    );
+                  }
+                }
               } else {
-                npc.attackCooldown = 1.05;
+                npc.attackCooldown = 1.25;
                 npc.swingTimer = 0.26;
-                this.damageHero(this.drivingVehicle ? 10 : 15, npc.x, npc.z);
+                this.damageHero(this.drivingVehicle ? 7 : 10, npc.x, npc.z);
               }
             }
 
@@ -8160,8 +9379,10 @@ export class StreetSandbox {
         if (npc.stationGuard && npc.homeX !== undefined && npc.homeZ !== undefined) {
           const gdx = npc.homeX - npc.x;
           const gdz = npc.homeZ - npc.z;
-          const gDist = Math.hypot(gdx, gdz);
-          if (gDist > 0.25) {
+          const gDistSq = gdx * gdx + gdz * gdz;
+          if (gDistSq > 0.0625) {
+            npc.atPost = false;
+            const gDist = Math.sqrt(gDistSq);
             const walkSpd = 1.65;
             const step = this.clampPersonToDistrict(
               npc.x + (gdx / gDist) * walkSpd * dt,
@@ -8176,19 +9397,25 @@ export class StreetSandbox {
             npc.rig.rightLeg.rotation.x = -gSwing;
             npc.rig.leftArm.rotation.x = -gSwing * 0.65;
             npc.rig.rightArm.rotation.x = gSwing * 0.65;
+            npc.y = this.getHeroSurfaceHeight(npc.x, npc.z);
+            npc.rig.group.position.set(npc.x, npc.y, npc.z);
+            npc.rig.group.rotation.y = npc.rotY;
           } else {
-            npc.x = npc.homeX;
-            npc.z = npc.homeZ;
-            npc.rotY = npc.homeRotY ?? 0;
-            npc.rig.leftLeg.rotation.x = 0;
-            npc.rig.rightLeg.rotation.x = 0;
-            npc.rig.leftArm.rotation.x = 0;
-            npc.rig.rightArm.rotation.x = 0;
+            if (!npc.atPost) {
+              npc.x = npc.homeX;
+              npc.z = npc.homeZ;
+              npc.rotY = npc.homeRotY ?? 0;
+              npc.rig.leftLeg.rotation.x = 0;
+              npc.rig.rightLeg.rotation.x = 0;
+              npc.rig.leftArm.rotation.x = 0;
+              npc.rig.rightArm.rotation.x = 0;
+              npc.y = this.getHeroSurfaceHeight(npc.x, npc.z);
+              npc.rig.group.position.set(npc.x, npc.y, npc.z);
+              npc.rig.group.rotation.y = npc.rotY;
+              npc.atPost = true;
+            }
             npc.rig.head.rotation.y = Math.sin(this.simTime * 0.7 + i * 2.1) * 0.16;
           }
-          npc.y = this.getHeroSurfaceHeight(npc.x, npc.z);
-          npc.rig.group.position.set(npc.x, npc.y, npc.z);
-          npc.rig.group.rotation.y = npc.rotY;
           continue;
         }
         const distToHero = Math.hypot(npc.x - this.heroX, npc.z - this.heroZ);
@@ -8197,6 +9424,19 @@ export class StreetSandbox {
           npc.rig.group.visible = false;
           continue;
         }
+      }
+
+      if (
+        this.riotMode &&
+        !npc.isPolice &&
+        !npc.bankId &&
+        !this.drivingVehicle &&
+        !this.isGameOver &&
+        npc.angryTimer <= 0 &&
+        Math.hypot(npc.x - this.heroX, npc.z - this.heroZ) < 16
+      ) {
+        npc.angryTimer = 9.0;
+        npc.neuCooldown = 0;
       }
 
       if (npc.angryTimer > 0 && !this.drivingVehicle && !this.isGameOver) {
@@ -8398,10 +9638,92 @@ export class StreetSandbox {
     }
   }
 
+  private traceBulletObstacle(
+    sx: number,
+    sz: number,
+    tx: number,
+    tz: number
+  ): { blocked: boolean; hitX: number; hitZ: number } {
+    const dx = tx - sx;
+    const dz = tz - sz;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 0.35) return { blocked: false, hitX: tx, hitZ: tz };
+
+    const steps = Math.min(20, Math.max(5, Math.ceil(dist / 1.05)));
+    for (let s = 1; s < steps; s++) {
+      const t = s / steps;
+      const px = sx + dx * t;
+      const pz = sz + dz * t;
+
+      if (this.pushOutOfBuildingObstacles(px, pz, 0.04, 0.04).hit) {
+        return { blocked: true, hitX: px, hitZ: pz };
+      }
+
+      if (
+        px > HERO_HOME_BOUNDS.minX - 0.12 &&
+        px < HERO_HOME_BOUNDS.maxX + 0.12 &&
+        pz > HERO_HOME_BOUNDS.minZ - 0.12 &&
+        pz < HERO_HOME_BOUNDS.maxZ + 0.12
+      ) {
+        for (let c = 0; c < HERO_HOME_COLLIDERS.length; c++) {
+          const r = HERO_HOME_COLLIDERS[c];
+          if (px > r.minX && px < r.maxX && pz > r.minZ && pz < r.maxZ) {
+            return { blocked: true, hitX: px, hitZ: pz };
+          }
+        }
+      }
+
+      for (let b = 0; b < this.bankInstances.length; b++) {
+        if (resolveBankPersonCollision(this.bankInstances[b].spec, px, pz, 0.02).hit) {
+          return { blocked: true, hitX: px, hitZ: pz };
+        }
+      }
+
+      for (let w = 0; w < this.weaponShopInstances.length; w++) {
+        if (resolveWeaponShopPersonCollision(this.weaponShopInstances[w].spec, px, pz, 0.02).hit) {
+          return { blocked: true, hitX: px, hitZ: pz };
+        }
+      }
+
+      for (let vIdx = 0; vIdx < this.vehicles.length; vIdx++) {
+        const v = this.vehicles[vIdx];
+        if (
+          v === this.drivingVehicle ||
+          v.densityCulled ||
+          v.altitude > 1.2 ||
+          v.kind === 'scooter' ||
+          v.kind === 'motorbike'
+        ) {
+          continue;
+        }
+        const vdx = px - v.x;
+        const vdz = pz - v.z;
+        if (Math.hypot(vdx, vdz) > v.halfLen + 0.4) continue;
+        const cos = Math.cos(v.rotY);
+        const sin = Math.sin(v.rotY);
+        const localFwd = vdx * cos - vdz * sin - v.centerOffset;
+        const localSide = vdx * sin + vdz * cos;
+        if (Math.abs(localFwd) < v.halfLen * 0.92 && Math.abs(localSide) < v.halfWid * 0.95) {
+          return { blocked: true, hitX: px, hitZ: pz };
+        }
+      }
+    }
+
+    return { blocked: false, hitX: tx, hitZ: tz };
+  }
+
   private damageHero(amount: number, attackerX?: number, attackerZ?: number) {
     if (this.isGameOver || this.respawnLockTimer > 0) return;
-    this.hp = Math.max(0, this.hp - amount);
-    this.heroHurtFlash = 0.3;
+
+    let remainingDmg = amount;
+    if (this.armor > 0) {
+      const absorbed = Math.min(this.armor, remainingDmg);
+      this.armor = Math.max(0, Math.round(this.armor - absorbed));
+      remainingDmg = Math.max(0, remainingDmg - absorbed);
+    }
+
+    this.hp = Math.max(0, this.hp - remainingDmg);
+    this.heroHurtFlash = remainingDmg > 0 ? 0.3 : 0.12;
     this.heroHurtAt = performance.now();
 
     let dirX = -Math.sin(this.heroRotY);
@@ -8412,23 +9734,42 @@ export class StreetSandbox {
       const dist = Math.max(0.1, Math.hypot(dx, dz));
       dirX = dx / dist;
       dirZ = dz / dist;
-      this.heroVx = dirX * 3.1;
-      this.heroVz = dirZ * 3.1;
+      if (remainingDmg > 0) {
+        this.heroVx = dirX * 2.8;
+        this.heroVz = dirZ * 2.8;
+      }
     }
 
     nepaliAudio.playPunchHit(this.hp <= 0);
     this.spawnImpactBurst(this.heroX, this.heroY + 1.2, this.heroZ);
-    this.spawnBloodSpray(
-      this.heroX,
-      this.heroY + 1.15,
-      this.heroZ,
-      dirX,
-      dirZ,
-      this.hp <= 0 ? 18 : 11,
-      this.hp <= 0 ? 1.35 : 0.95
-    );
-    if (this.hp <= 36) {
-      this.spawnBloodPool(this.heroX, this.heroZ, this.hp <= 0 ? 1.45 : 0.72);
+    if (remainingDmg > 0) {
+      this.spawnBloodSpray(
+        this.heroX,
+        this.heroY + 1.15,
+        this.heroZ,
+        dirX,
+        dirZ,
+        this.hp <= 0 ? 18 : 9,
+        this.hp <= 0 ? 1.35 : 0.9
+      );
+      if (this.hp <= 36) {
+        this.spawnBloodPool(this.heroX, this.heroZ, this.hp <= 0 ? 1.45 : 0.72);
+      }
+    } else {
+      this.spawnPlume(
+        'spark',
+        this.heroX,
+        this.heroY + 1.15,
+        this.heroZ,
+        dirX * 2.2,
+        1.4,
+        dirZ * 2.2,
+        0.22,
+        0.05,
+        0.32,
+        0x38bdf8,
+        0.95
+      );
     }
 
     if (this.hp <= 0) {
@@ -8449,6 +9790,339 @@ export class StreetSandbox {
       this.emitHud(true);
     } else {
       this.emitHud(true);
+    }
+  }
+
+  private spawnCheatVehicleNearby(kind: 'car' | 'police_car' | 'helicopter'): boolean {
+    const baseX = this.drivingVehicle ? this.drivingVehicle.x : this.heroX;
+    const baseZ = this.drivingVehicle ? this.drivingVehicle.z : this.heroZ;
+    const baseYaw = this.drivingVehicle ? this.drivingVehicle.rotY : this.heroRotY;
+
+    let spawnX = NaN;
+    let spawnZ = NaN;
+    const radii = kind === 'helicopter' ? [6.2, 8.2, 10.5] : [4.6, 6.2, 8.0];
+    for (let rIdx = 0; rIdx < radii.length && !Number.isFinite(spawnX); rIdx++) {
+      const rad = radii[rIdx];
+      for (let aIdx = 0; aIdx < 12; aIdx++) {
+        const ang = baseYaw + (aIdx * Math.PI * 2) / 12;
+        const cx = THREE.MathUtils.clamp(
+          baseX + Math.sin(ang) * rad,
+          STREET_WORLD_BOUNDS.minX + 4,
+          STREET_WORLD_BOUNDS.maxX - 4
+        );
+        const cz = THREE.MathUtils.clamp(
+          baseZ + Math.cos(ang) * rad,
+          STREET_WORLD_BOUNDS.minZ + 4,
+          STREET_WORLD_BOUNDS.maxZ - 4
+        );
+        if (isWaterHazard(cx, cz)) continue;
+        if (getSurfaceHeight(cx, cz) > 8.0) continue;
+        if (this.pushOutOfBuildingObstacles(cx, cz, 2.2, 2.2).hit) continue;
+        if (isPointInsideHeroHome(cx, cz, 1.4)) continue;
+        let blocked = false;
+        for (const bank of this.bankInstances) {
+          if (isPointInsideBank(bank.spec, cx, cz, -1.2)) {
+            blocked = true;
+            break;
+          }
+        }
+        if (blocked) continue;
+        for (const shop of this.weaponShopInstances) {
+          if (isPointInsideWeaponShop(shop.spec, cx, cz, -1.2)) {
+            blocked = true;
+            break;
+          }
+        }
+        if (blocked) continue;
+        spawnX = cx;
+        spawnZ = cz;
+        break;
+      }
+    }
+
+    if (!Number.isFinite(spawnX)) {
+      spawnX = THREE.MathUtils.clamp(
+        baseX + Math.sin(baseYaw) * 5.2,
+        STREET_WORLD_BOUNDS.minX + 4,
+        STREET_WORLD_BOUNDS.maxX - 4
+      );
+      spawnZ = THREE.MathUtils.clamp(
+        baseZ + Math.cos(baseYaw) * 5.2,
+        STREET_WORLD_BOUNDS.minZ + 4,
+        STREET_WORLD_BOUNDS.maxZ - 4
+      );
+    }
+
+    const rotY = clampAngle(baseYaw + Math.PI * 0.5);
+    this.spawnStaticVehicle(
+      `cheat_${kind}_${++this.cheatSpawnSeq}`,
+      kind,
+      spawnX,
+      spawnZ,
+      rotY
+    );
+    const v = this.vehicles[this.vehicles.length - 1];
+    if (v) {
+      v.densityCulled = false;
+      v.group.visible = true;
+      const sy = getSurfaceHeight(spawnX, spawnZ) + 0.8;
+      for (let i = 0; i < 8; i++) {
+        const ang = (i * Math.PI * 2) / 8;
+        this.spawnPlume(
+          'spark',
+          spawnX + Math.cos(ang) * 0.8,
+          sy,
+          spawnZ + Math.sin(ang) * 0.8,
+          Math.cos(ang) * 2.2,
+          1.8,
+          Math.sin(ang) * 2.2,
+          0.3,
+          0.08,
+          0.42,
+          0x22d3ee,
+          0.95
+        );
+      }
+    }
+    return true;
+  }
+
+  public applyCheatCode(rawCode: string): CheatCodeResult {
+    const code = rawCode.trim().toUpperCase();
+    if (!code || this.isGameOver) {
+      return { applied: false, code, message: 'Cheat unavailable while Wasted.' };
+    }
+
+    switch (code) {
+      case 'ASPIRINE': {
+        this.hp = this.maxHp;
+        if (this.drivingVehicle) {
+          for (const snap of this.drivingVehicle.bodyMats) {
+            snap.mat.color.setHex(snap.colorHex);
+            snap.mat.emissive.setHex(snap.emissiveHex);
+            snap.mat.emissiveIntensity = snap.emissiveIntensity;
+            snap.mat.roughness = snap.roughness;
+            snap.mat.metalness = snap.metalness;
+          }
+          this.drivingVehicle.hp = this.drivingVehicle.maxHp;
+          this.drivingVehicle.damageStage = 'healthy';
+          this.drivingVehicle.burnTimer = 0;
+        }
+        nepaliAudio.playCoinEarned(150);
+        this.pushEvent('❤️ CHEAT: ASPIRINE — Full Health & Vehicle Repaired!');
+        this.emitHud(true);
+        return { applied: true, code, message: '❤️ ASPIRINE: 100 HP & Vehicle Repaired!' };
+      }
+
+      case 'PRECIOUSPROTECTION': {
+        this.armor = this.maxArmor;
+        nepaliAudio.playWeaponPickup();
+        this.pushEvent('🛡️ CHEAT: PRECIOUSPROTECTION — Full Body Armor!');
+        this.emitHud(true);
+        return { applied: true, code, message: '🛡️ PRECIOUSPROTECTION: 100 Body Armor!' };
+      }
+
+      case 'THUGSTOOLS': {
+        this.unlockedWeapons.add('tools');
+        this.unlockedWeapons.add('khukuri');
+        this.unlockedWeapons.add('gun');
+        this.gunAmmo += 40;
+        this.equippedWeapon = 'khukuri';
+        this.syncHeroWeaponVisibility();
+        nepaliAudio.playWeaponPickup();
+        this.pushEvent('🔧 CHEAT: THUGSTOOLS — Street Weapons + 40 Ammo!');
+        this.emitHud(true);
+        return { applied: true, code, message: '🔧 THUGSTOOLS: Weapons + 40 Pistol Ammo!' };
+      }
+
+      case 'PROFESSIONALTOOLS': {
+        this.unlockedWeapons.add('tools');
+        this.unlockedWeapons.add('khukuri');
+        this.unlockedWeapons.add('gun');
+        this.gunAmmo += 90;
+        this.equippedWeapon = 'gun';
+        this.syncHeroWeaponVisibility();
+        nepaliAudio.playWeaponPickup();
+        this.pushEvent('🗡️ CHEAT: PROFESSIONALTOOLS — Pro Arsenal + 90 Ammo!');
+        this.emitHud(true);
+        return { applied: true, code, message: '🗡️ PROFESSIONALTOOLS: Pro Arsenal + 90 Ammo!' };
+      }
+
+      case 'NUTTERTOOLS': {
+        this.unlockedWeapons.add('tools');
+        this.unlockedWeapons.add('khukuri');
+        this.unlockedWeapons.add('gun');
+        this.gunAmmo += 180;
+        this.equippedWeapon = 'gun';
+        this.syncHeroWeaponVisibility();
+        nepaliAudio.playWeaponPickup();
+        this.pushEvent('🔫 CHEAT: NUTTERTOOLS — Heavy Arsenal + 180 Ammo!');
+        this.emitHud(true);
+        return { applied: true, code, message: '🔫 NUTTERTOOLS: Heavy Arsenal + 180 Ammo!' };
+      }
+
+      case 'HESOYAM': {
+        this.hp = this.maxHp;
+        this.armor = this.maxArmor;
+        if (this.drivingVehicle) {
+          this.drivingVehicle.hp = this.drivingVehicle.maxHp;
+          this.drivingVehicle.damageStage = 'healthy';
+          this.drivingVehicle.burnTimer = 0;
+        }
+        this.callbacks.onCashEarned(25000, 'Cheat: HESOYAM');
+        nepaliAudio.playCoinEarned(25000);
+        this.pushEvent('💰 CHEAT: HESOYAM — +रु 25,000, Full HP & Armor!');
+        this.emitHud(true);
+        return { applied: true, code, message: '💰 HESOYAM: +रु 25,000, 100 HP & 100 Armor!' };
+      }
+
+      case 'LEAVEMEALONE': {
+        this.wantedStars = 0;
+        this.policeKillAlerted = false;
+        this.wantedDecayTimer = 0;
+        for (const npc of this.npcs) {
+          if (npc.isPolice && !npc.bankId) {
+            npc.angryTimer = 0;
+          }
+        }
+        nepaliAudio.playCoinEarned(80);
+        this.pushEvent('⭐ CHEAT: LEAVEMEALONE — Wanted Level Cleared (0★)!');
+        this.emitHud(true);
+        return { applied: true, code, message: '⭐ LEAVEMEALONE: Police Called Off (0★)!' };
+      }
+
+      case 'YOUWONTTAKEMEALIVE': {
+        this.policeKillAlerted = true;
+        this.wantedStars = Math.min(5, this.wantedStars + 2);
+        this.wantedDecayTimer = 30.0;
+        this.dispatchPoliceChase(this.heroX, this.heroZ);
+        this.ensurePoliceEscalation();
+        this.pushEvent(`🚨 CHEAT: Wanted Level ${this.wantedStars}★!`);
+        this.emitHud(true);
+        return {
+          applied: true,
+          code,
+          message: `🚨 YOUWONTTAKEMEALIVE: Wanted Level ${this.wantedStars}★!`,
+        };
+      }
+
+      case 'PANZER': {
+        this.spawnCheatVehicleNearby('police_car');
+        nepaliAudio.playPoliceSiren();
+        this.pushEvent('🚓 CHEAT: PANZER — Police Cruiser Spawned!');
+        this.emitHud(true);
+        return { applied: true, code, message: '🚓 PANZER: Armored Police Cruiser Delivered!' };
+      }
+
+      case 'TRAVELINSTYLE': {
+        this.spawnCheatVehicleNearby('car');
+        nepaliAudio.playCoinEarned(150);
+        this.pushEvent('🏎️ CHEAT: TRAVELINSTYLE — Street Car Spawned!');
+        this.emitHud(true);
+        return { applied: true, code, message: '🏎️ TRAVELINSTYLE: Fast Street Car Delivered!' };
+      }
+
+      case 'CHOPPER': {
+        this.spawnCheatVehicleNearby('helicopter');
+        nepaliAudio.playCoinEarned(200);
+        this.pushEvent('🚁 CHEAT: CHOPPER — Helicopter Ready Nearby!');
+        this.emitHud(true);
+        return { applied: true, code, message: '🚁 CHOPPER: Helicopter Spawned Nearby!' };
+      }
+
+      case 'BIGBANG': {
+        let count = 0;
+        for (let i = 0; i < this.vehicles.length; i++) {
+          const v = this.vehicles[i];
+          if (
+            v === this.drivingVehicle ||
+            v.densityCulled ||
+            v.damageStage === 'wrecked' ||
+            v.state === 'wrecked'
+          ) {
+            continue;
+          }
+          if (Math.hypot(v.x - this.heroX, v.z - this.heroZ) <= 42) {
+            this.triggerVehicleExplosion(v);
+            count += 1;
+          }
+        }
+        this.pushEvent(
+          count > 0
+            ? `💥 CHEAT: BIGBANG — ${count} Vehicles Exploded!`
+            : '💥 CHEAT: BIGBANG — No nearby vehicles in range!'
+        );
+        this.emitHud(true);
+        return {
+          applied: true,
+          code,
+          message:
+            count > 0
+              ? `💥 BIGBANG: ${count} Nearby Vehicles Detonated!`
+              : '💥 BIGBANG Activated (no nearby vehicles)!',
+        };
+      }
+
+      case 'FIGHTFIGHTFIGHT': {
+        this.riotMode = !this.riotMode;
+        if (!this.riotMode) {
+          for (const npc of this.npcs) {
+            if (!npc.isPolice) {
+              npc.angryTimer = 0;
+            }
+          }
+        }
+        nepaliAudio.playPunchHit(this.riotMode);
+        this.pushEvent(
+          this.riotMode
+            ? '🥊 CHEAT: FIGHTFIGHTFIGHT — Street Riot Mode ON!'
+            : '🕊️ CHEAT: Street Riot Mode OFF'
+        );
+        this.emitHud(true);
+        return {
+          applied: true,
+          code,
+          message: this.riotMode
+            ? '🥊 FIGHTFIGHTFIGHT: Street Riot Mode ON!'
+            : '🕊️ Street Riot Mode OFF',
+        };
+      }
+
+      case 'ALOVELYDAY': {
+        nepaliAudio.playCoinEarned(60);
+        this.pushEvent('☀️ CHEAT: ALOVELYDAY — Clear Sunny Sky!');
+        return {
+          applied: true,
+          code,
+          message: '☀️ ALOVELYDAY: Sunny Himalayan Sky!',
+          weatherChange: 'sunny',
+        };
+      }
+
+      case 'CATSANDDOGS': {
+        nepaliAudio.playCoinEarned(60);
+        this.pushEvent('🌧️ CHEAT: CATSANDDOGS — Heavy Monsoon Rain!');
+        return {
+          applied: true,
+          code,
+          message: '🌧️ CATSANDDOGS: Heavy Monsoon Rain!',
+          weatherChange: 'rainy',
+        };
+      }
+
+      case 'APLEASANTDAY': {
+        nepaliAudio.playCoinEarned(60);
+        this.pushEvent('☁️ CHEAT: APLEASANTDAY — Cloudy Breeze!');
+        return {
+          applied: true,
+          code,
+          message: '☁️ APLEASANTDAY: Cloudy Kathmandu Breeze!',
+          weatherChange: 'cloudy',
+        };
+      }
+
+      default:
+        return { applied: false, code, message: `Unknown cheat: ${code}` };
     }
   }
 
@@ -8484,9 +10158,19 @@ export class StreetSandbox {
         ? null
         : getNearestWeaponShopInteract(this.weaponShopInstances, this.heroX, this.heroZ);
 
+    const remotePlayersRadar = Array.from(this.remotePlayers.values()).map((rp) => ({
+      id: rp.id,
+      name: rp.name,
+      color: rp.avatarColor,
+      x: Math.round(rp.x * 10) / 10,
+      z: Math.round(rp.z * 10) / 10,
+    }));
+
     return {
       hp: this.hp,
       maxHp: this.maxHp,
+      armor: this.armor,
+      maxArmor: this.maxArmor,
       wantedStars: this.wantedStars,
       isDriving: Boolean(this.drivingVehicle),
       drivingVehicle: this.drivingVehicle?.kind ?? null,
@@ -8513,12 +10197,16 @@ export class StreetSandbox {
       equippedWeapon: this.equippedWeapon,
       unlockedWeapons: Array.from(this.unlockedWeapons),
       gunAmmo: this.gunAmmo,
+      bulletCamActive: Boolean(this.bulletCam),
+      headshotTargetReady: this.headshotTargetReady,
+      riotMode: this.riotMode,
       radar: {
         heroX: Math.round(this.heroX * 10) / 10,
         heroZ: Math.round(this.heroZ * 10) / 10,
         heroRotY: Math.round(this.heroRotY * 20) / 20,
         vehicles: vehiclesRadar,
         npcs: npcsRadar,
+        remotePlayers: remotePlayersRadar,
         policeChopper:
           this.policeChopper && this.policeChopper.active
             ? {
@@ -8530,9 +10218,311 @@ export class StreetSandbox {
     };
   }
 
+  public getLocalBroadcastState(cash: number): LocalPlayerBroadcastState {
+    const dv = this.drivingVehicle;
+    const weapon: MultiplayerWeaponId =
+      this.equippedWeapon === 'tools' ||
+      this.equippedWeapon === 'khukuri' ||
+      this.equippedWeapon === 'gun'
+        ? this.equippedWeapon
+        : 'fists';
+    return {
+      x: dv ? dv.x : this.heroX,
+      y: dv ? dv.group.position.y : this.heroY,
+      z: dv ? dv.z : this.heroZ,
+      rotY: dv ? dv.rotY : this.heroRotY,
+      speed: dv ? dv.speed : Math.hypot(this.heroVx, this.heroVz),
+      isDriving: Boolean(dv),
+      vehicleKind: (dv?.kind as MultiplayerVehicleKind) ?? null,
+      weapon,
+      hp: this.hp,
+      armor: this.armor,
+      wantedStars: this.wantedStars,
+      cash,
+      isDead: this.isGameOver,
+      punching: this.punchTimer > 0,
+    };
+  }
+
+  public applyRemoteDamage(damage: number, attackerName: string, headshot: boolean) {
+    if (this.isGameOver) return;
+    this.damageHero(damage);
+    this.pushEvent(
+      headshot
+        ? `🎯 ${attackerName} ले HEADSHOT हान्नुभयो! (-${damage})`
+        : `💥 ${attackerName} को प्रहार! (-${damage})`
+    );
+  }
+
+  private drawRemotePlayerLabel(
+    rp: {
+      name: string;
+      avatarColor: string;
+      hp: number;
+      wantedStars: number;
+      isDead: boolean;
+      labelCanvas: HTMLCanvasElement;
+      labelCtx: CanvasRenderingContext2D | null;
+      labelTex: THREE.CanvasTexture;
+      lastLabelKey: string;
+    }
+  ) {
+    const key = `${rp.name}|${rp.avatarColor}|${Math.round(rp.hp)}|${rp.wantedStars}|${rp.isDead}`;
+    if (key === rp.lastLabelKey || !rp.labelCtx) return;
+    rp.lastLabelKey = key;
+
+    const ctx = rp.labelCtx;
+    const w = rp.labelCanvas.width;
+    const h = rp.labelCanvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    ctx.fillStyle = 'rgba(9, 13, 22, 0.82)';
+    ctx.strokeStyle = rp.avatarColor;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(6, 4, w - 12, h - 8, 12);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = rp.avatarColor;
+    ctx.beginPath();
+    ctx.arc(24, 24, 7, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.font = 'bold 20px sans-serif';
+    ctx.fillStyle = '#f8fafc';
+    ctx.textBaseline = 'middle';
+    const stars = rp.wantedStars > 0 ? ` ${'★'.repeat(Math.min(5, rp.wantedStars))}` : '';
+    const labelText = (rp.isDead ? `💀 ${rp.name}` : `${rp.name}${stars}`).slice(0, 20);
+    ctx.fillText(labelText, 38, 25);
+
+    const barX = 18;
+    const barY = 44;
+    const barW = w - 36;
+    const barH = 10;
+    ctx.fillStyle = 'rgba(30, 41, 59, 0.95)';
+    ctx.fillRect(barX, barY, barW, barH);
+    const ratio = Math.max(0, Math.min(1, rp.hp / 100));
+    ctx.fillStyle = rp.isDead ? '#ef4444' : ratio > 0.4 ? '#10b981' : '#f59e0b';
+    ctx.fillRect(barX, barY, Math.round(barW * ratio), barH);
+
+    rp.labelTex.needsUpdate = true;
+  }
+
+  private disposeThreeObject(obj: THREE.Object3D) {
+    obj.traverse((ch) => {
+      if (ch instanceof THREE.Mesh || ch instanceof THREE.Sprite) {
+        if (ch.geometry && !ch.geometry.userData?.shared) {
+          ch.geometry.dispose();
+        }
+        if (Array.isArray(ch.material)) {
+          ch.material.forEach((m) => {
+            if (!m?.userData?.shared) m.dispose();
+          });
+        } else if (ch.material && !ch.material.userData?.shared) {
+          ch.material.dispose();
+        }
+      }
+    });
+  }
+
+  public setRemotePlayers(snapshots: RemotePlayerSnapshot[]) {
+    const keepIds = new Set<string>();
+    for (const s of snapshots) {
+      keepIds.add(s.id);
+      let rp = this.remotePlayers.get(s.id);
+      if (!rp) {
+        const group = new THREE.Group();
+        const rig = createHeroCharacterMesh(this.maxAniso);
+        group.add(rig.group);
+
+        const haloGeo = new THREE.RingGeometry(0.42, 0.56, 20);
+        haloGeo.rotateX(-Math.PI / 2);
+        const haloMat = new THREE.MeshBasicMaterial({
+          color: new THREE.Color(s.avatarColor || '#38bdf8'),
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.78,
+        });
+        const halo = new THREE.Mesh(haloGeo, haloMat);
+        halo.position.y = 0.04;
+        halo.userData.noShadow = true;
+        group.add(halo);
+
+        const labelCanvas = document.createElement('canvas');
+        labelCanvas.width = 256;
+        labelCanvas.height = 68;
+        const labelCtx = labelCanvas.getContext('2d');
+        const labelTex = new THREE.CanvasTexture(labelCanvas);
+        labelTex.colorSpace = THREE.SRGBColorSpace;
+        const labelMat = new THREE.SpriteMaterial({
+          map: labelTex,
+          transparent: true,
+          depthTest: false,
+        });
+        const labelSprite = new THREE.Sprite(labelMat);
+        labelSprite.position.set(0, 2.28, 0);
+        labelSprite.scale.set(2.3, 0.62, 1);
+        labelSprite.renderOrder = 20;
+        group.add(labelSprite);
+
+        group.position.set(s.x, s.y, s.z);
+        this.scene.add(group);
+
+        rp = {
+          id: s.id,
+          name: s.name,
+          avatarColor: s.avatarColor || '#38bdf8',
+          group,
+          rig,
+          haloMat,
+          labelSprite,
+          labelCanvas,
+          labelCtx,
+          labelTex,
+          lastLabelKey: '',
+          vehicleGroup: null,
+          vehicleKind: null,
+          x: s.x,
+          y: s.y,
+          z: s.z,
+          rotY: s.rotY,
+          targetX: s.x,
+          targetY: s.y,
+          targetZ: s.z,
+          targetRotY: s.rotY,
+          speed: s.speed,
+          isDriving: s.isDriving,
+          weapon: s.weapon,
+          hp: s.hp,
+          armor: s.armor,
+          wantedStars: s.wantedStars,
+          isDead: s.isDead,
+          punching: s.punching,
+          stridePhase: 0,
+          punchAnimTimer: 0,
+        };
+        this.remotePlayers.set(s.id, rp);
+      }
+
+      const teleport = Math.hypot(s.x - rp.x, s.z - rp.z) > 18;
+      if (teleport) {
+        rp.x = s.x;
+        rp.y = s.y;
+        rp.z = s.z;
+        rp.rotY = s.rotY;
+      }
+      rp.name = s.name;
+      rp.avatarColor = s.avatarColor || '#38bdf8';
+      rp.targetX = s.x;
+      rp.targetY = s.y;
+      rp.targetZ = s.z;
+      rp.targetRotY = s.rotY;
+      rp.speed = s.speed;
+      rp.isDriving = s.isDriving;
+      rp.weapon = s.weapon;
+      rp.hp = s.hp;
+      rp.armor = s.armor;
+      rp.wantedStars = s.wantedStars;
+      rp.isDead = s.isDead;
+      if (s.punching && !rp.punching) {
+        rp.punchAnimTimer = 0.28;
+      }
+      rp.punching = s.punching;
+
+      if (s.isDriving && s.vehicleKind) {
+        if (rp.vehicleKind !== s.vehicleKind) {
+          if (rp.vehicleGroup) {
+            rp.group.remove(rp.vehicleGroup);
+            this.disposeThreeObject(rp.vehicleGroup);
+            rp.vehicleGroup = null;
+          }
+          const vg = createVehicleMesh(s.vehicleKind, this.maxAniso);
+          rp.vehicleGroup = vg;
+          rp.vehicleKind = s.vehicleKind;
+          rp.group.add(vg);
+        }
+      } else if (rp.vehicleGroup) {
+        rp.vehicleGroup.visible = false;
+      }
+
+      this.drawRemotePlayerLabel(rp);
+    }
+
+    for (const [id, rp] of this.remotePlayers.entries()) {
+      if (!keepIds.has(id)) {
+        this.scene.remove(rp.group);
+        rp.labelTex.dispose();
+        this.disposeThreeObject(rp.group);
+        this.remotePlayers.delete(id);
+      }
+    }
+  }
+
+  private updateRemotePlayers(dt: number) {
+    if (this.remotePlayers.size === 0) return;
+    const smooth = 1 - Math.exp(-12 * dt);
+    for (const rp of this.remotePlayers.values()) {
+      rp.x += (rp.targetX - rp.x) * smooth;
+      rp.y += (rp.targetY - rp.y) * smooth;
+      rp.z += (rp.targetZ - rp.z) * smooth;
+      const rotDiff = clampAngle(rp.targetRotY - rp.rotY);
+      rp.rotY = clampAngle(rp.rotY + rotDiff * smooth);
+      rp.group.position.set(rp.x, rp.y, rp.z);
+
+      rp.labelSprite.position.set(0, rp.isDriving ? 2.75 : 2.28, 0);
+      rp.haloMat.opacity = rp.isDriving ? 0 : 0.78;
+
+      if (rp.isDriving && rp.vehicleGroup) {
+        rp.vehicleGroup.visible = true;
+        rp.vehicleGroup.rotation.set(0, rp.rotY, 0);
+        rp.rig.group.visible = false;
+      } else {
+        if (rp.vehicleGroup) rp.vehicleGroup.visible = false;
+        rp.rig.group.visible = true;
+
+        rp.rig.weaponMeshes.tools.visible = rp.weapon === 'tools';
+        rp.rig.weaponMeshes.khukuri.visible = rp.weapon === 'khukuri';
+        rp.rig.weaponMeshes.gun.visible = rp.weapon === 'gun';
+
+        if (rp.isDead) {
+          rp.rig.group.position.set(0, 0.14, 0);
+          rp.rig.group.rotation.set(-Math.PI / 2, rp.rotY, 0);
+        } else {
+          rp.rig.group.position.set(0, 0, 0);
+          rp.rig.group.rotation.set(0, rp.rotY, 0);
+          if (rp.punchAnimTimer > 0) {
+            rp.punchAnimTimer = Math.max(0, rp.punchAnimTimer - dt);
+            const swing = Math.sin((1 - rp.punchAnimTimer / 0.28) * Math.PI);
+            rp.rig.rightArm.rotation.set(-1.55 * swing, 0, -0.08);
+            rp.rig.leftArm.rotation.set(-0.35 * swing, 0, 0.1);
+          } else if (Math.abs(rp.speed) > 0.25) {
+            rp.stridePhase += Math.abs(rp.speed) * dt * 4.2;
+            const s = Math.sin(rp.stridePhase);
+            rp.rig.leftLeg.rotation.set(s * 0.58, 0, 0);
+            rp.rig.rightLeg.rotation.set(-s * 0.58, 0, 0);
+            rp.rig.leftArm.rotation.set(-s * 0.45, 0, 0.1);
+            rp.rig.rightArm.rotation.set(rp.weapon === 'gun' ? -0.35 : s * 0.45, 0, -0.1);
+          } else {
+            rp.rig.leftLeg.rotation.set(0, 0, 0);
+            rp.rig.rightLeg.rotation.set(0, 0, 0);
+            rp.rig.leftArm.rotation.set(0.08, 0, 0.1);
+            rp.rig.rightArm.rotation.set(rp.weapon === 'gun' ? -0.24 : 0.08, 0, -0.1);
+          }
+        }
+      }
+    }
+  }
+
   private emitHud(force: boolean) {
-    const unlockedStr = Array.from(this.unlockedWeapons).join(',');
     if (!force) {
+      const now = performance.now();
+      if (now - this.lastHudCheckAt < 90) {
+        return;
+      }
+      this.lastHudCheckAt = now;
+      const unlockedStr = Array.from(this.unlockedWeapons).join(',');
+      const bulletActive = Boolean(this.bulletCam);
       const heroR = Math.round(this.heroRotY * 14) / 14;
       const hx = Math.round(this.heroX * 2);
       const hz = Math.round(this.heroZ * 2);
@@ -8561,12 +10551,11 @@ export class StreetSandbox {
         this.policeChopper && this.policeChopper.active
           ? `${Math.round(this.policeChopper.x)}_${Math.round(this.policeChopper.z)}`
           : '';
-      const discreteKey = `${this.hp}|${this.isGameOver}|${this.heroHurtAt}|${this.wantedStars}|${dv?.kind ?? null}|${dv ? Math.round(dv.hp) : 100}|${dv?.damageStage ?? null}|${this.nearbyVehicle?.kind ?? null}|${insideRoom}|${homeInteractKind}|${bankKey}|${shopKey}|${this.comboHits}|${speedKmh}|${altM}|${this.eventSeq}|${this.equippedWeapon}|${unlockedStr}|${this.gunAmmo}|${getStreetNameAt(this.heroX, this.heroZ)}`;
+      const discreteKey = `${this.hp}|${this.armor}|${this.riotMode}|${this.isGameOver}|${this.heroHurtAt}|${this.wantedStars}|${dv?.kind ?? null}|${dv ? Math.round(dv.hp) : 100}|${dv?.damageStage ?? null}|${this.nearbyVehicle?.kind ?? null}|${insideRoom}|${homeInteractKind}|${bankKey}|${shopKey}|${this.comboHits}|${speedKmh}|${altM}|${this.eventSeq}|${this.equippedWeapon}|${unlockedStr}|${this.gunAmmo}|${bulletActive}|${this.headshotTargetReady}|${getStreetNameAt(this.heroX, this.heroZ)}`;
       const fullKey = `${discreteKey}|${hx}|${hz}|${Math.round(heroR * 6)}|${chopperKey}`;
       if (fullKey === this.lastHudKey) return;
 
       const discreteChanged = discreteKey !== this.lastHudDiscreteKey;
-      const now = performance.now();
       if (!discreteChanged && now - this.lastRadarHudAt < 250) {
         return;
       }
@@ -8574,13 +10563,14 @@ export class StreetSandbox {
       this.lastHudKey = fullKey;
       this.lastRadarHudAt = now;
     }
+    const unlockedStr = Array.from(this.unlockedWeapons).join(',');
     const snap = this.getSnapshot();
     if (force) {
       const bankKey = snap.bankInteract
         ? `${snap.bankInteract.bankId}_${snap.bankInteract.zone}_${snap.bankInteract.ready ? 'R' : snap.bankInteract.cooldownSec}`
         : '';
       const shopKey = snap.weaponShopInteract ? snap.weaponShopInteract.shopId : '';
-      const discreteKey = `${snap.hp}|${snap.isGameOver}|${snap.heroHurtAt}|${snap.wantedStars}|${snap.drivingVehicle}|${snap.drivingVehicleHp}|${snap.drivingVehicleStage}|${snap.nearbyVehicle}|${snap.insideRoom ?? ''}|${snap.homeInteractKind ?? ''}|${bankKey}|${shopKey}|${snap.comboHits}|${snap.speedKmh}|${snap.altitudeM}|${snap.eventId}|${snap.equippedWeapon}|${unlockedStr}|${snap.gunAmmo}|${snap.streetName}`;
+      const discreteKey = `${snap.hp}|${snap.armor}|${snap.riotMode}|${snap.isGameOver}|${snap.heroHurtAt}|${snap.wantedStars}|${snap.drivingVehicle}|${snap.drivingVehicleHp}|${snap.drivingVehicleStage}|${snap.nearbyVehicle}|${snap.insideRoom ?? ''}|${snap.homeInteractKind ?? ''}|${bankKey}|${shopKey}|${snap.comboHits}|${snap.speedKmh}|${snap.altitudeM}|${snap.eventId}|${snap.equippedWeapon}|${unlockedStr}|${snap.gunAmmo}|${snap.bulletCamActive}|${snap.headshotTargetReady}|${snap.streetName}`;
       const posKey = `|${Math.round(snap.radar.heroX * 2)}|${Math.round(snap.radar.heroZ * 2)}|${Math.round(snap.radar.heroRotY * 14 * 6 / 14)}|${snap.radar.policeChopper ? `${Math.round(snap.radar.policeChopper.x)}_${Math.round(snap.radar.policeChopper.z)}` : ''}`;
       this.lastHudDiscreteKey = discreteKey;
       this.lastHudKey = `${discreteKey}${posKey}`;
@@ -8617,6 +10607,13 @@ export class StreetSandbox {
         }
       });
     }
+    for (const rp of this.remotePlayers.values()) {
+      this.scene.remove(rp.group);
+      rp.labelTex.dispose();
+      this.disposeThreeObject(rp.group);
+    }
+    this.remotePlayers.clear();
+
     this.scene.remove(this.heroRig.group);
     this.heroRig.group.traverse((ch) => {
       if (ch instanceof THREE.Mesh) {

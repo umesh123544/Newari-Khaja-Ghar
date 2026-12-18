@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { Compass, Map as MapIcon, Maximize2, X } from 'lucide-react';
 import {
   AREA_BANKS,
@@ -76,6 +76,447 @@ function buildRaptiRiverSvgPath(): string {
 const BAGMATI_RIVER_PATH = buildBagmatiSvgPath();
 const GODAWARI_STREAM_PATH = buildGodawariStreamSvgPath();
 const RAPTI_RIVER_PATH = buildRaptiRiverSvgPath();
+
+const MINIMAP_ORIGIN_X = STREET_WORLD_BOUNDS.minX - 80;
+const MINIMAP_ORIGIN_Z = STREET_WORLD_BOUNDS.minZ - 80;
+const MINIMAP_WORLD_W = STREET_WORLD_BOUNDS.maxX - STREET_WORLD_BOUNDS.minX + 160;
+const MINIMAP_WORLD_H = STREET_WORLD_BOUNDS.maxZ - STREET_WORLD_BOUNDS.minZ + 160;
+const MINIMAP_CACHE_SCALE = 2;
+
+let cachedStaticMinimapCanvas: HTMLCanvasElement | null = null;
+
+function getStaticMinimapCanvas(): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  if (cachedStaticMinimapCanvas) return cachedStaticMinimapCanvas;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(MINIMAP_WORLD_W * MINIMAP_CACHE_SCALE);
+  canvas.height = Math.round(MINIMAP_WORLD_H * MINIMAP_CACHE_SCALE);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.save();
+  ctx.fillStyle = '#0b111c';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.scale(MINIMAP_CACHE_SCALE, MINIMAP_CACHE_SCALE);
+  ctx.translate(-MINIMAP_ORIGIN_X, -MINIMAP_ORIGIN_Z);
+
+  const worldW = STREET_WORLD_BOUNDS.maxX - STREET_WORLD_BOUNDS.minX;
+  const worldH = STREET_WORLD_BOUNDS.maxZ - STREET_WORLD_BOUNDS.minZ;
+
+  // World surface
+  ctx.fillStyle = '#16212a';
+  ctx.fillRect(STREET_WORLD_BOUNDS.minX, STREET_WORLD_BOUNDS.minZ, worldW, worldH);
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 0.6;
+  ctx.strokeRect(STREET_WORLD_BOUNDS.minX, STREET_WORLD_BOUNDS.minZ, worldW, worldH);
+
+  // Himalayan band
+  ctx.fillStyle = 'rgba(30, 41, 59, 0.72)';
+  ctx.fillRect(STREET_WORLD_BOUNDS.minX, STREET_WORLD_BOUNDS.minZ, worldW, 42);
+
+  // City basins
+  for (const city of AREA_CITIES) {
+    ctx.fillStyle = city.id === 'nagarkot' ? '#1f1d33' : '#1e2736';
+    ctx.fillRect(city.minX, city.minZ, city.maxX - city.minX, city.maxZ - city.minZ);
+    ctx.save();
+    ctx.globalAlpha = 0.35;
+    ctx.strokeStyle = city.accentColor;
+    ctx.lineWidth = 0.55;
+    ctx.strokeRect(city.minX, city.minZ, city.maxX - city.minX, city.maxZ - city.minZ);
+    ctx.restore();
+  }
+
+  // Dandakanda Hills & Jungle belts
+  ctx.fillStyle = '#18232c';
+  ctx.fillRect(-90, -52, 182, 31);
+  ctx.fillStyle = 'rgba(18, 39, 30, 0.88)';
+  ctx.fillRect(-90, -52, 35, 120);
+  ctx.fillRect(55, -52, 37, 120);
+  ctx.fillRect(-90, 44, 252, 24);
+
+  // Pokhara Phewa Lake & Island & Piers
+  ctx.fillStyle = '#0c4a6e';
+  ctx.fillRect(-351, -46, 53, 120);
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 0.45;
+  ctx.strokeRect(-351, -46, 53, 120);
+
+  ctx.fillStyle = '#9a3412';
+  ctx.beginPath();
+  ctx.arc(PHEWA_BARAHI_ISLAND.x, PHEWA_BARAHI_ISLAND.z, PHEWA_BARAHI_ISLAND.radius, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#fde68a';
+  ctx.lineWidth = 0.35;
+  ctx.stroke();
+
+  ctx.fillStyle = '#92400e';
+  ctx.fillRect(-302.9, 16.6, 12.2, 2.8);
+  ctx.fillRect(-318.0, 16.75, 5.2, 2.5);
+
+  // Tribhuvan International Airport
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(92, -11.5, 70, 59.5);
+  ctx.fillStyle = '#475569';
+  ctx.fillRect(112, -9.5, 26, 55);
+  ctx.fillRect(135, -7.1, 7.5, 6.2);
+  ctx.fillRect(135, 36.9, 7.5, 6.2);
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(139, -10, 12, 56);
+  ctx.fillStyle = '#0284c7';
+  ctx.fillRect(102.9, 3.2, 8.2, 21.6);
+  ctx.fillStyle = '#64748b';
+  ctx.fillRect(108, 31.2, 11, 10.6);
+  ctx.fillStyle = '#10b981';
+  ctx.beginPath();
+  ctx.arc(109, -3.8, 2.1, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#facc15';
+  ctx.lineWidth = 0.45;
+  ctx.beginPath();
+  ctx.arc(123.5, 31, 2.8, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Regional Airstrips & Helipads
+  ctx.fillStyle = '#475569';
+  ctx.fillRect(-238, 22, 24, 28);
+  ctx.fillRect(52, 198, 32, 14);
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(-224, 23, 8, 26);
+  ctx.fillRect(54, 200, 28, 10);
+  for (const [hx, hz] of [
+    [-232, 36],
+    [334, 26],
+    [173, -178],
+    [56, 180],
+  ]) {
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 0.55;
+    ctx.beginPath();
+    ctx.arc(hx, hz, 3.4, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Flowing Rivers
+  const drawPolyRiver = (
+    points: [number, number][],
+    strokeWidth: number
+  ) => {
+    if (points.length < 3) return;
+    ctx.fillStyle = '#0c4a6e';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = strokeWidth;
+    ctx.beginPath();
+    ctx.moveTo(points[0][0], points[0][1]);
+    for (let i = 1; i < points.length; i++) {
+      ctx.lineTo(points[i][0], points[i][1]);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  };
+
+  const bagTop: [number, number][] = [];
+  const bagBot: [number, number][] = [];
+  for (let x = -196; x <= 218; x += 6) {
+    const cz = getRiverCenterZ(x);
+    const hw = getRiverHalfWidth(x);
+    bagTop.push([x, cz - hw]);
+    bagBot.unshift([x, cz + hw]);
+  }
+  drawPolyRiver([...bagTop, ...bagBot], 0.35);
+
+  const godL: [number, number][] = [];
+  const godR: [number, number][] = [];
+  for (let z = 45; z <= 92; z += 3) {
+    const cx = getGodawariStreamCenterX(z);
+    const hw = getGodawariStreamHalfWidth(z);
+    godL.push([cx - hw, z]);
+    godR.unshift([cx + hw, z]);
+  }
+  drawPolyRiver([...godL, ...godR], 0.32);
+
+  const rapTop: [number, number][] = [];
+  const rapBot: [number, number][] = [];
+  for (let x = -108; x <= 128; x += 6) {
+    const cz = getRaptiRiverCenterZ(x);
+    const hw = getRaptiRiverHalfWidth(x);
+    rapTop.push([x, cz - hw]);
+    rapBot.unshift([x, cz + hw]);
+  }
+  drawPolyRiver([...rapTop, ...rapBot], 0.38);
+
+  // Roads
+  for (const r of AREA_ROADS) {
+    ctx.fillStyle =
+      r.surface === 'jungle' ? '#4a3a2b' : r.surface === 'hill' ? '#3f4b5e' : '#334155';
+    ctx.strokeStyle =
+      r.surface === 'jungle' ? '#d97706' : r.surface === 'hill' ? '#cbd5e1' : '#eab308';
+    ctx.lineWidth = 0.32;
+    ctx.setLineDash([2.4, 1.8]);
+    if (r.axis === 'x') {
+      ctx.fillRect(r.start, r.centerCoord - r.width / 2, r.end - r.start, r.width);
+      ctx.beginPath();
+      ctx.moveTo(r.start, r.centerCoord);
+      ctx.lineTo(r.end, r.centerCoord);
+      ctx.stroke();
+    } else {
+      ctx.fillRect(r.centerCoord - r.width / 2, r.start, r.width, r.end - r.start);
+      ctx.beginPath();
+      ctx.moveTo(r.centerCoord, r.start);
+      ctx.lineTo(r.centerCoord, r.end);
+      ctx.stroke();
+    }
+  }
+  ctx.setLineDash([]);
+
+  // Bridges
+  for (const b of AREA_BRIDGES) {
+    const w = b.axis === 'z' ? b.width : b.length;
+    const h = b.axis === 'z' ? b.length : b.width;
+    ctx.fillStyle = b.style === 'concrete' ? '#64748b' : '#78350f';
+    ctx.strokeStyle = b.style === 'concrete' ? '#e2e8f0' : '#f59e0b';
+    ctx.lineWidth = 0.42;
+    ctx.fillRect(b.centerX - w / 2, b.centerZ - h / 2, w, h);
+    ctx.strokeRect(b.centerX - w / 2, b.centerZ - h / 2, w, h);
+  }
+
+  // Hero Home & Opposite Shops
+  ctx.fillStyle = '#d97706';
+  ctx.fillRect(-4.0, 0.65, 8.0, 8.0);
+  ctx.strokeStyle = '#fef08a';
+  ctx.lineWidth = 0.35;
+  ctx.strokeRect(-4.0, 0.65, 8.0, 8.0);
+  ctx.fillStyle = '#7c2d12';
+  ctx.fillRect(-15.0, 0.65, 9.3, 2.35);
+  ctx.fillRect(5.7, 0.65, 9.3, 2.35);
+  ctx.fillStyle = '#64331d';
+  for (const bx of [-8.9, -3.9, 4.1, 9.1]) {
+    ctx.fillRect(bx - 2.1, -13.2, 4.2, 2.5);
+  }
+
+  // City Buildings
+  ctx.strokeStyle = 'rgba(203, 213, 225, 0.45)';
+  ctx.lineWidth = 0.24;
+  for (const b of AREA_BUILDINGS) {
+    ctx.fillStyle = b.brickHex;
+    ctx.fillRect(b.x - b.w / 2, b.z - b.d / 2, b.w, b.d);
+    ctx.strokeRect(b.x - b.w / 2, b.z - b.d / 2, b.w, b.d);
+  }
+
+  // Banks
+  for (const bank of AREA_BANKS) {
+    ctx.save();
+    ctx.translate(bank.centerX, bank.centerZ);
+    ctx.rotate(-bank.rotY);
+    ctx.fillStyle = '#065f46';
+    ctx.fillRect(-4.4, -3.1, 8.8, 6.2);
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 0.4;
+    ctx.strokeRect(-4.4, -3.1, 8.8, 6.2);
+    ctx.fillStyle = '#047857';
+    ctx.fillRect(-3.6, 3.1, 7.2, 0.75);
+    ctx.restore();
+  }
+
+  // Weapon Shops
+  for (const shop of AREA_WEAPON_SHOPS) {
+    ctx.save();
+    ctx.translate(shop.centerX, shop.centerZ);
+    ctx.rotate(-shop.rotY);
+    ctx.fillStyle = '#991b1b';
+    ctx.fillRect(-4.0, -2.6, 8.0, 5.2);
+    ctx.strokeStyle = '#fb923c';
+    ctx.lineWidth = 0.4;
+    ctx.strokeRect(-4.0, -2.6, 8.0, 5.2);
+    ctx.fillStyle = '#ea580c';
+    ctx.fillRect(-3.2, 2.6, 6.4, 0.65);
+    ctx.restore();
+  }
+
+  // Landmarks
+  for (const lm of AREA_LANDMARKS) {
+    ctx.save();
+    ctx.fillStyle = lm.color;
+    ctx.globalAlpha = 0.28;
+    ctx.beginPath();
+    ctx.arc(lm.x, lm.z, 1.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = lm.color;
+    ctx.lineWidth = 0.42;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.restore();
+  cachedStaticMinimapCanvas = canvas;
+  return canvas;
+}
+
+const RadarMiniCanvas = memo(function RadarMiniCanvas({
+  hud,
+  compact,
+}: {
+  hud: StreetHudSnapshot;
+  compact: boolean;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const wCss = compact ? 46 : 136;
+  const hCss = compact ? 34 : 116;
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const targetW = Math.round(wCss * dpr);
+    const targetH = Math.round(hCss * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const { heroX, heroZ, heroRotY, vehicles, npcs, remotePlayers, policeChopper } = hud.radar;
+    const radarSpan =
+      hud.drivingVehicle === 'plane' || hud.drivingVehicle === 'helicopter' ? 145 : 58;
+    const aspect = wCss / hCss;
+    const spanX = aspect >= 1 ? radarSpan * aspect : radarSpan;
+    const spanZ = aspect >= 1 ? radarSpan : radarSpan / aspect;
+    const viewMinX = heroX - spanX * 0.5;
+    const viewMinZ = heroZ - spanZ * 0.5;
+    const scaleX = targetW / spanX;
+    const scaleY = targetH / spanZ;
+
+    ctx.fillStyle = '#0b111c';
+    ctx.fillRect(0, 0, targetW, targetH);
+
+    const staticCanvas = getStaticMinimapCanvas();
+    if (staticCanvas) {
+      const sx = (viewMinX - MINIMAP_ORIGIN_X) * MINIMAP_CACHE_SCALE;
+      const sy = (viewMinZ - MINIMAP_ORIGIN_Z) * MINIMAP_CACHE_SCALE;
+      const sw = spanX * MINIMAP_CACHE_SCALE;
+      const sh = spanZ * MINIMAP_CACHE_SCALE;
+      ctx.drawImage(staticCanvas, sx, sy, sw, sh, 0, 0, targetW, targetH);
+    }
+
+    ctx.save();
+    ctx.scale(scaleX, scaleY);
+    ctx.translate(-viewMinX, -viewMinZ);
+
+    const cullHalfX = spanX * 0.6;
+    const cullHalfZ = spanZ * 0.6;
+
+    // Nearby NPCs & Police
+    for (let i = 0; i < npcs.length; i++) {
+      const n = npcs[i];
+      if (Math.abs(n.x - heroX) > cullHalfX || Math.abs(n.z - heroZ) > cullHalfZ) continue;
+      if (n.isPolice) {
+        ctx.fillStyle = 'rgba(37, 99, 235, 0.34)';
+        ctx.beginPath();
+        ctx.arc(n.x, n.z, 1.65, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#1d4ed8';
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 0.45;
+        ctx.beginPath();
+        ctx.arc(n.x, n.z, 1.08, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = n.angry ? '#f43f5e' : '#fcd34d';
+        ctx.strokeStyle = '#090d16';
+        ctx.lineWidth = 0.28;
+        ctx.beginPath();
+        ctx.arc(n.x, n.z, n.angry ? 1.05 : 0.72, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
+    // Nearby Vehicles
+    for (let i = 0; i < vehicles.length; i++) {
+      const v = vehicles[i];
+      if (Math.abs(v.x - heroX) > cullHalfX || Math.abs(v.z - heroZ) > cullHalfZ) continue;
+      ctx.fillStyle = VEHICLE_COLOR[v.kind];
+      ctx.strokeStyle = v.isPlayer ? '#ffffff' : '#090d16';
+      ctx.lineWidth = 0.36;
+      if (v.kind === 'car' || v.kind === 'police_car' || v.kind === 'sajha_bus') {
+        const w = v.kind === 'sajha_bus' ? 3.0 : 2.3;
+        const h = v.kind === 'sajha_bus' ? 1.7 : 1.3;
+        ctx.fillRect(v.x - w * 0.5, v.z - h * 0.5, w, h);
+        ctx.strokeRect(v.x - w * 0.5, v.z - h * 0.5, w, h);
+      } else {
+        ctx.beginPath();
+        ctx.arc(v.x, v.z, v.kind === 'plane' || v.kind === 'helicopter' ? 1.65 : 0.95, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
+    // Police Chopper
+    if (
+      policeChopper &&
+      Math.abs(policeChopper.x - heroX) <= cullHalfX &&
+      Math.abs(policeChopper.z - heroZ) <= cullHalfZ
+    ) {
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.22)';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 0.42;
+      ctx.beginPath();
+      ctx.arc(policeChopper.x, policeChopper.z, 3.0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#1d4ed8';
+      ctx.beginPath();
+      ctx.arc(policeChopper.x, policeChopper.z, 1.0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Online Multiplayer Players
+    if (remotePlayers && remotePlayers.length > 0) {
+      for (let i = 0; i < remotePlayers.length; i++) {
+        const rp = remotePlayers[i];
+        if (Math.abs(rp.x - heroX) > cullHalfX || Math.abs(rp.z - heroZ) > cullHalfZ) continue;
+        ctx.fillStyle = rp.color || '#22d3ee';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 0.5;
+        ctx.beginPath();
+        ctx.arc(rp.x, rp.z, 1.45, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
+    // Hero Position & Heading Chevron
+    ctx.save();
+    ctx.translate(heroX, heroZ);
+    ctx.rotate(Math.PI - heroRotY);
+    ctx.fillStyle = 'rgba(236, 72, 153, 0.28)';
+    ctx.beginPath();
+    ctx.arc(0, 0, 2.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#f472b6';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 0.46;
+    ctx.beginPath();
+    ctx.moveTo(0, -2.35);
+    ctx.lineTo(-1.55, 1.65);
+    ctx.lineTo(0, 0.75);
+    ctx.lineTo(1.55, 1.65);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.restore();
+  }, [hud, wCss, hCss]);
+
+  return <canvas ref={canvasRef} className="w-full h-full block" aria-hidden="true" />;
+});
 
 const StaticWorldLayers = memo(function StaticWorldLayers({
   detailedLabels,
@@ -416,7 +857,7 @@ function DynamicWorldMarkers({
   hud: StreetHudSnapshot;
   detailedLabels: boolean;
 }) {
-  const { heroX, heroZ, heroRotY, vehicles, npcs, policeChopper } = hud.radar;
+  const { heroX, heroZ, heroRotY, vehicles, npcs, remotePlayers, policeChopper } = hud.radar;
   const heroDeg = 180 - (heroRotY * 180) / Math.PI;
   const markerScale = detailedLabels ? 2.4 : 1;
 
@@ -544,6 +985,30 @@ function DynamicWorldMarkers({
         </g>
       )}
 
+      {/* Online Multiplayer Players */}
+      {remotePlayers &&
+        remotePlayers.map((rp) => (
+          <g key={`rp_${rp.id}`} transform={`translate(${rp.x} ${rp.z}) scale(${markerScale})`}>
+            <circle r={2.2} fill={rp.color || '#22d3ee'} fillOpacity={0.28} />
+            <circle r={1.25} fill={rp.color || '#22d3ee'} stroke="#ffffff" strokeWidth={0.42} />
+            {detailedLabels && (
+              <text
+                x={0}
+                y={-2.3}
+                textAnchor="middle"
+                fill="#e0f2fe"
+                fontSize={3.2}
+                fontWeight="800"
+                paintOrder="stroke"
+                stroke="#050811"
+                strokeWidth={0.9}
+              >
+                {rp.name.slice(0, 14)}
+              </text>
+            )}
+          </g>
+        ))}
+
       {/* Hero Position & Heading Chevron */}
       <g transform={`translate(${heroX} ${heroZ}) rotate(${heroDeg}) scale(${detailedLabels ? 2.8 : 1})`}>
         <circle r={2.6} fill="#ec4899" fillOpacity={0.26} />
@@ -559,7 +1024,7 @@ function DynamicWorldMarkers({
   );
 }
 
-export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
+export const StreetAreaMap = memo(function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
   const [isCompactMobile, setIsCompactMobile] = useState<boolean>(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true;
     return window.matchMedia(
@@ -581,12 +1046,6 @@ export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
     mq.addListener(sync);
     return () => mq.removeListener(sync);
   }, []);
-
-  const { heroX, heroZ } = hud.radar;
-  const radarSize =
-    hud.drivingVehicle === 'plane' || hud.drivingVehicle === 'helicopter' ? 145 : 58;
-  const viewBoxMinX = heroX - radarSize / 2;
-  const viewBoxMinZ = heroZ - radarSize / 2;
 
   return (
     <>
@@ -646,14 +1105,7 @@ export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
                 : 'relative w-[136px] h-[116px]'
             }
           >
-            <svg
-              viewBox={`${viewBoxMinX} ${viewBoxMinZ} ${radarSize} ${radarSize}`}
-              className="w-full h-full block"
-              aria-hidden="true"
-            >
-              <StaticWorldLayers detailedLabels={false} />
-              <DynamicWorldMarkers hud={hud} detailedLabels={false} />
-            </svg>
+            <RadarMiniCanvas hud={hud} compact={isCompactMobile} />
             <div
               className={`pointer-events-none absolute top-0.5 left-1/2 -translate-x-1/2 px-0.5 rounded bg-[#090d16]/80 font-extrabold text-cyan-300 leading-tight ${
                 isCompactMobile ? 'text-[6px]' : 'text-[8px]'
@@ -718,6 +1170,10 @@ export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
                   Hero
                 </span>
                 <span className="flex items-center gap-1">
+                  <span className="inline-block w-2.5 h-2.5 rounded-full bg-cyan-400 border border-white" />
+                  Online Player
+                </span>
+                <span className="flex items-center gap-1">
                   <span className="inline-block w-3 h-2 rounded-sm bg-sky-100 border border-sky-400" />
                   Plane
                 </span>
@@ -775,5 +1231,5 @@ export function StreetAreaMap({ hud, open, onToggleOpen }: StreetAreaMapProps) {
       )}
     </>
   );
-}
+});
 

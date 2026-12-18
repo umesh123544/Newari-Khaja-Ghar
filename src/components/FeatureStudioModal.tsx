@@ -38,7 +38,7 @@ export function FeatureStudioModal({
         }
       }}
     >
-      <div className="w-full max-w-6xl max-h-[94dvh] flex flex-col rounded-2xl bg-slate-950 border border-slate-700 text-slate-100 shadow-2xl overflow-hidden">
+      <div className="w-full max-w-6xl max-h-[94%] flex flex-col rounded-2xl bg-slate-950 border border-slate-700 text-slate-100 shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-slate-800 bg-slate-900 shrink-0">
           <div>

@@ -2,9 +2,12 @@ import { useRef, useState } from 'react';
 import {
   Gamepad2,
   Gauge,
+  KeyRound,
   Move,
   RotateCcw,
+  ShieldCheck,
   Sliders,
+  Sparkles,
   X,
 } from 'lucide-react';
 import {
@@ -27,9 +30,11 @@ import {
   type TouchControlSlotId,
   type TouchVisibilityMode,
 } from '../game/settings';
+import { GTA_CHEAT_CODES } from '../three/NewariKhaja3DEngine';
 import { nepaliAudio } from '../audio/nepaliAudio';
+import { PWAInstallButton } from './PWAInstallButton';
 
-type SettingsTab = 'general' | 'graphics' | 'controls';
+type SettingsTab = 'general' | 'graphics' | 'controls' | 'cheats';
 
 interface SettingsModalProps {
   settings: GameSettings;
@@ -37,6 +42,8 @@ interface SettingsModalProps {
   onChange: (next: GameSettings) => void;
   onResetProgress: () => void;
   onClose: () => void;
+  onActivateCheat?: (code: string) => void;
+  onOpenPrivacy?: () => void;
 }
 
 interface ToggleRowProps {
@@ -215,12 +222,18 @@ function HudLayoutEditor({
     if (!stage) return;
     const rect = stage.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
-    const xPct = Math.round(
-      Math.max(6, Math.min(94, ((clientX - rect.left) / rect.width) * 100))
-    );
-    const yPct = Math.round(
-      Math.max(7, Math.min(82, ((rect.bottom - clientY) / rect.height) * 100))
-    );
+    const isCssRotated =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(max-width: 900px) and (orientation: portrait)').matches;
+    const rawX = isCssRotated
+      ? ((clientY - rect.top) / rect.height) * 100
+      : ((clientX - rect.left) / rect.width) * 100;
+    const rawY = isCssRotated
+      ? ((clientX - rect.left) / rect.width) * 100
+      : ((rect.bottom - clientY) / rect.height) * 100;
+    const xPct = Math.round(Math.max(6, Math.min(94, rawX)));
+    const yPct = Math.round(Math.max(7, Math.min(82, rawY)));
     onUpdatePosition(slot, { xPct, yPct });
   };
 
@@ -275,7 +288,11 @@ function HudLayoutEditor({
               onPointerDown={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
-                e.currentTarget.setPointerCapture(e.pointerId);
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // ignore pointer capture issues on mobile browsers
+                }
                 draggingSlotRef.current = slot.id;
                 setActiveDrag(slot.id);
               }}
@@ -287,8 +304,12 @@ function HudLayoutEditor({
                 if (draggingSlotRef.current !== slot.id) return;
                 draggingSlotRef.current = null;
                 setActiveDrag(null);
-                if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-                  e.currentTarget.releasePointerCapture(e.pointerId);
+                try {
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
+                } catch {
+                  // ignore pointer capture release issues
                 }
               }}
               onPointerCancel={() => {
@@ -322,9 +343,13 @@ export function SettingsModal({
   onChange,
   onResetProgress,
   onClose,
+  onActivateCheat,
+  onOpenPrivacy,
 }: SettingsModalProps) {
   const [activeTab, setActiveTab] = useState<SettingsTab>('graphics');
   const [confirmReset, setConfirmReset] = useState(false);
+  const [cheatCodeInput, setCheatCodeInput] = useState('');
+  const [lastTriggeredCheat, setLastTriggeredCheat] = useState<string | null>(null);
 
   const update = <K extends keyof GameSettings>(key: K, value: GameSettings[K]) => {
     onChange({ ...settings, [key]: value });
@@ -403,8 +428,8 @@ export function SettingsModal({
           </button>
         </div>
 
-        {/* 3 Clean Category Tabs */}
-        <div className="grid grid-cols-3 gap-1.5 px-3 sm:px-5 py-2 bg-[#efe2c8] border-b border-[#dfd0b4] shrink-0">
+        {/* 4 Clean Category Tabs */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 px-3 sm:px-5 py-2 bg-[#efe2c8] border-b border-[#dfd0b4] shrink-0">
           <button
             type="button"
             onClick={() => setActiveTab('graphics')}
@@ -442,6 +467,19 @@ export function SettingsModal({
           >
             <Sliders className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate">सामान्य · General</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('cheats')}
+            className={`min-h-[38px] flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-xl text-xs font-extrabold border transition-all cursor-pointer ${
+              activeTab === 'cheats'
+                ? 'bg-amber-500 text-[#1c1008] border-amber-700/40 shadow-xs'
+                : 'bg-[#fbf6ee] hover:bg-[#fffdf8] text-[#5c3a21] border-[#d5ba91]'
+            }`}
+          >
+            <KeyRound className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">चिट · Cheats</span>
           </button>
         </div>
 
@@ -724,6 +762,20 @@ export function SettingsModal({
                 }}
               />
 
+              {/* Install PWA Option (auto-hides once installed) */}
+              <PWAInstallButton variant="menu" />
+
+              {onOpenPrivacy && (
+                <button
+                  type="button"
+                  onClick={onOpenPrivacy}
+                  className="w-full py-2.5 px-4 rounded-xl bg-[#eef8f2] hover:bg-[#dff2e7] border border-emerald-600/35 text-emerald-900 font-extrabold text-xs sm:text-sm transition-colors cursor-pointer flex items-center justify-center gap-2"
+                >
+                  <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <span>Privacy Policy &amp; Data Safety · गोपनीयता नीति</span>
+                </button>
+              )}
+
               {/* Reset & Defaults Footer Actions */}
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#e5d5b5]">
                 <button
@@ -774,6 +826,98 @@ export function SettingsModal({
                       </button>
                     </div>
                   ))}
+              </div>
+            </>
+          )}
+
+          {activeTab === 'cheats' && (
+            <>
+              <div className="px-3 py-2.5 rounded-xl bg-[#fffdf8] border border-[#dfc8a2] shadow-xs flex flex-col gap-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs sm:text-sm font-bold text-[#3b200f] leading-tight">
+                      GTA Vice City चिट कोड सूची · Cheat Codes
+                    </p>
+                    <p className="text-[11px] font-medium text-[#6b4426] leading-snug mt-0.5">
+                      खेलिरहेकै बेला किबोर्डमा सिधै टाइप गर्दा वा गेम भित्रै यहाँ थिच्दा चल्छ।
+                    </p>
+                  </div>
+                  {lastTriggeredCheat && (
+                    <span className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-100 border border-emerald-300 text-emerald-800 text-[10px] font-extrabold">
+                      <Sparkles className="w-3 h-3" />
+                      {lastTriggeredCheat}
+                    </span>
+                  )}
+                </div>
+
+                {onActivateCheat && (
+                  <form
+                    onSubmit={(ev) => {
+                      ev.preventDefault();
+                      const trimmed = cheatCodeInput.trim().toUpperCase();
+                      if (!trimmed) return;
+                      onActivateCheat(trimmed);
+                      setLastTriggeredCheat(trimmed);
+                      setCheatCodeInput('');
+                    }}
+                    className="flex items-center gap-2 pt-1"
+                  >
+                    <input
+                      type="text"
+                      value={cheatCodeInput}
+                      onChange={(e) => setCheatCodeInput(e.target.value.toUpperCase())}
+                      placeholder="कोड लेख्नुहोस् (जस्तै ASPIRINE, HESOYAM)..."
+                      className="flex-1 px-2.5 py-1.5 rounded-lg bg-[#fbf6ee] border border-[#d5ba91] focus:border-amber-600 focus:outline-none text-xs font-mono-tabular font-bold text-[#2b1810] select-text touch-auto"
+                    />
+                    <button
+                      type="submit"
+                      className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#1c1008] border border-amber-700/40 text-xs font-extrabold cursor-pointer shrink-0"
+                    >
+                      Activate
+                    </button>
+                  </form>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 @sm:grid-cols-2 gap-2">
+                {GTA_CHEAT_CODES.map((entry) => (
+                  <div
+                    key={entry.code}
+                    className="px-3 py-2 rounded-xl bg-[#fffdf8] border border-[#dfc8a2] shadow-xs flex items-center justify-between gap-2.5"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="text-xl leading-none shrink-0">{entry.icon}</span>
+                      <div className="min-w-0">
+                        <div className="text-xs font-black font-mono-tabular text-[#b45309] tracking-wide truncate">
+                          {entry.code}
+                        </div>
+                        <div className="text-[11px] font-bold text-[#3b200f] truncate">
+                          {entry.label}
+                        </div>
+                        <div className="text-[10px] font-medium text-[#6b4426] truncate">
+                          {entry.nepaliLabel}
+                        </div>
+                      </div>
+                    </div>
+
+                    {onActivateCheat ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onActivateCheat(entry.code);
+                          setLastTriggeredCheat(entry.code);
+                        }}
+                        className="shrink-0 px-2.5 py-1 rounded-lg bg-[#f4e8d2] hover:bg-amber-500 text-[#4a2a14] hover:text-[#1c1008] border border-[#d5ba91] text-[10px] font-extrabold cursor-pointer transition-colors"
+                      >
+                        USE
+                      </button>
+                    ) : (
+                      <span className="shrink-0 px-2 py-0.5 rounded bg-[#f4e8d2] border border-[#dfc8a2] text-[10px] font-bold text-[#6b4426]">
+                        In-Game
+                      </span>
+                    )}
+                  </div>
+                ))}
               </div>
             </>
           )}

@@ -1,3 +1,5 @@
+import { safeParseJsonResponse } from '../utils/safeFetchJson';
+
 export interface NepaliSubtitleEvent {
   id: number;
   speaker: string;
@@ -818,18 +820,14 @@ class GameSoundEngine {
 
         if (!res.ok) {
           let errMsg = `Voice server error (${res.status})`;
-          try {
-            const errJson = (await res.json()) as { error?: string };
-            if (errJson?.error) errMsg = errJson.error;
-          } catch {
-            // ignore
-          }
+          const errJson = await safeParseJsonResponse<{ error?: string }>(res);
+          if (errJson?.error) errMsg = errJson.error;
           this.emitVoiceError(errMsg);
           this.speakWebSpeechFallback(text, roman, gen);
           return;
         }
 
-        const payload = (await res.json()) as { audioBase64?: string };
+        const payload = await safeParseJsonResponse<{ audioBase64?: string }>(res);
         const audioBase64 = payload?.audioBase64;
         if (!audioBase64 || gen !== this.voicePlaybackGen || this.voiceMuted) {
           if (gen === this.voicePlaybackGen) this.isSpeaking = false;
@@ -2168,6 +2166,83 @@ class GameSoundEngine {
     g.connect(this.mixBus);
     osc.start(now);
     osc.stop(now + 0.035);
+  }
+
+  public playCinematicBulletWhoosh(): void {
+    const ctx = this.ensureContext(this.audioUnlocked);
+    if (!ctx || !this.mixBus || this.sfxMuted || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+
+    // Deep sub-bass slow-motion time-dilation drop
+    const sub = ctx.createOscillator();
+    const sg = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(108, now);
+    sub.frequency.exponentialRampToValueAtTime(34, now + 0.68);
+    sg.gain.setValueAtTime(0.001, now);
+    sg.gain.linearRampToValueAtTime(0.46, now + 0.03);
+    sg.gain.exponentialRampToValueAtTime(0.0001, now + 0.78);
+    sub.connect(sg);
+    sg.connect(this.mixBus);
+    sub.start(now);
+    sub.stop(now + 0.8);
+
+    // Filtered aerodynamic bullet flyby whistle
+    if (this.noiseBuffer) {
+      const air = ctx.createBufferSource();
+      air.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(920, now);
+      bp.frequency.exponentialRampToValueAtTime(280, now + 0.72);
+      bp.Q.setValueAtTime(3.2, now);
+      const ag = ctx.createGain();
+      ag.gain.setValueAtTime(0.001, now);
+      ag.gain.linearRampToValueAtTime(0.24, now + 0.08);
+      ag.gain.exponentialRampToValueAtTime(0.0001, now + 0.78);
+      air.connect(bp);
+      bp.connect(ag);
+      ag.connect(this.mixBus);
+      air.start(now, Math.random() * 2.0, 0.8);
+    }
+  }
+
+  public playHeadshotImpact(): void {
+    const ctx = this.ensureContext(this.audioUnlocked);
+    if (!ctx || !this.mixBus || this.sfxMuted || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+
+    // Crisp impact snap + crunch
+    if (this.noiseBuffer) {
+      const crunch = ctx.createBufferSource();
+      crunch.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(2100, now);
+      bp.frequency.exponentialRampToValueAtTime(360, now + 0.14);
+      bp.Q.setValueAtTime(1.1, now);
+      const cg = ctx.createGain();
+      cg.gain.setValueAtTime(0.001, now);
+      cg.gain.linearRampToValueAtTime(0.48, now + 0.004);
+      cg.gain.exponentialRampToValueAtTime(0.0001, now + 0.17);
+      crunch.connect(bp);
+      bp.connect(cg);
+      cg.connect(this.mixBus);
+      crunch.start(now, Math.random() * 2.5, 0.19);
+    }
+
+    // Heavy bass impact punch
+    const thud = ctx.createOscillator();
+    const tg = ctx.createGain();
+    thud.type = 'triangle';
+    thud.frequency.setValueAtTime(148, now);
+    thud.frequency.exponentialRampToValueAtTime(38, now + 0.24);
+    tg.gain.setValueAtTime(0.42, now);
+    tg.gain.exponentialRampToValueAtTime(0.0001, now + 0.26);
+    thud.connect(tg);
+    tg.connect(this.mixBus);
+    thud.start(now);
+    thud.stop(now + 0.28);
   }
 
   public playLevelUp(): void {

@@ -21,10 +21,12 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
+          lang: 'en',
           name: 'Kathmandu City · काठमाडौँ सिटी',
-          short_name: 'Kathmandu City',
+          short_name: 'KTM City',
           description:
             'Explore 3D Kathmandu City from your own 4-room house (Hall, Kitchen, Bedroom, Bathroom). Drive vehicles, fly planes & helicopters, and roam Nepal.',
+          categories: ['games', 'entertainment'],
           theme_color: '#16100d',
           background_color: '#140e0b',
           display: 'fullscreen',
@@ -54,9 +56,12 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          cleanupOutdatedCaches: true,
+          clientsClaim: true,
+          skipWaiting: true,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2}'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          navigateFallbackDenylist: [/^\/api\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/\.well-known\//],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

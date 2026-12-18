@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Ban,
   ChevronLeft,
   ChevronRight,
   Coins,
+  Gamepad2,
+  Globe,
+  MessageSquare,
   RotateCcw,
+  Send,
+  Shield,
   Sparkles,
   X,
   ZoomIn,
@@ -17,6 +23,7 @@ import {
   type TouchControlSlotId,
 } from '../game/settings';
 import {
+  GTA_CHEAT_CODES,
   NewariKhaja3DEngine,
   type ClickAction,
   type HeroWeaponId,
@@ -27,11 +34,24 @@ import { WEAPON_SHOP_CATALOG } from '../three/weaponShopBuilding';
 import { getHomeRoomLabel } from '../three/heroHomeHouse';
 import { nepaliAudio, type NepaliSubtitleEvent } from '../audio/nepaliAudio';
 import { StreetAreaMap } from './StreetAreaMap';
+import {
+  QUICK_NEPALI_EMOTES,
+  type LocalPlayerBroadcastState,
+  type MultiplayerChatEntry,
+  type MultiplayerWeaponId,
+  type RemotePlayerSnapshot,
+} from '../multiplayer/types';
+import type { MultiplayerStatus } from '../multiplayer/useMultiplayer';
 
 export interface ActionToast3D {
   id: number;
   text: string;
   tone: 'gold' | 'green' | 'amber';
+}
+
+export interface MultiplayerEngineBridge {
+  setRemotePlayers: (players: RemotePlayerSnapshot[]) => void;
+  applyRemoteDamage: (damage: number, attackerName: string, headshot: boolean) => void;
 }
 
 interface Khaja3DViewportProps {
@@ -49,11 +69,32 @@ interface Khaja3DViewportProps {
   onStreetRestartGame?: () => void;
   onStreetExitToMenu?: () => void;
   onSceneReadyChange?: (ready: boolean) => void;
+  onCheatWeatherChange?: (weather: WeatherType) => void;
+  cheatRequest?: { id: number; code: string } | null;
+  multiplayerOnline?: boolean;
+  multiplayerStatus?: MultiplayerStatus;
+  multiplayerRoomId?: string;
+  multiplayerPlayerCount?: number;
+  chatMessages?: MultiplayerChatEntry[];
+  unreadChatCount?: number;
+  onClearUnreadChat?: () => void;
+  onSendChat?: (text: string) => void;
+  onPublishLocalState?: (state: LocalPlayerBroadcastState) => void;
+  onRemotePlayerAttack?: (
+    targetId: string,
+    weapon: MultiplayerWeaponId,
+    damage: number,
+    headshot: boolean
+  ) => void;
+  onRegisterMultiplayerBridge?: (bridge: MultiplayerEngineBridge | null) => void;
+  onOpenOnlineHub?: () => void;
 }
 
 const DEFAULT_STREET_HUD: StreetHudSnapshot = {
   hp: 100,
   maxHp: 100,
+  armor: 0,
+  maxArmor: 100,
   wantedStars: 0,
   isDriving: false,
   drivingVehicle: null,
@@ -76,6 +117,9 @@ const DEFAULT_STREET_HUD: StreetHudSnapshot = {
   equippedWeapon: 'fists',
   unlockedWeapons: ['fists'],
   gunAmmo: 0,
+  bulletCamActive: false,
+  headshotTargetReady: false,
+  riotMode: false,
   radar: {
     heroX: -1.9,
     heroZ: 2.3,
@@ -114,6 +158,20 @@ export function Khaja3DViewport({
   onStreetRestartGame,
   onStreetExitToMenu,
   onSceneReadyChange,
+  onCheatWeatherChange,
+  cheatRequest = null,
+  multiplayerOnline = false,
+  multiplayerStatus = 'disconnected',
+  multiplayerRoomId = 'KTM-PUBLIC',
+  multiplayerPlayerCount = 1,
+  chatMessages = [],
+  unreadChatCount = 0,
+  onClearUnreadChat,
+  onSendChat,
+  onPublishLocalState,
+  onRemotePlayerAttack,
+  onRegisterMultiplayerBridge,
+  onOpenOnlineHub,
 }: Khaja3DViewportProps) {
   const mountRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<NewariKhaja3DEngine | null>(null);
@@ -135,9 +193,25 @@ export function Khaja3DViewport({
   const [streetHud, setStreetHud] = useState<StreetHudSnapshot>(DEFAULT_STREET_HUD);
   const [streetMapOpen, setStreetMapOpen] = useState(false);
   const [weaponShopOpen, setWeaponShopOpen] = useState(false);
+  const [cheatsOpen, setCheatsOpen] = useState(false);
+  const [cheatInput, setCheatInput] = useState('');
+  const [cheatBanner, setCheatBanner] = useState<{ id: number; text: string } | null>(null);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatInput, setChatInput] = useState('');
+  const [blockedSenders, setBlockedSenders] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('kathmandu_blocked_chat_v1');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed)
+        ? parsed.filter((v): v is string => typeof v === 'string').slice(0, 50)
+        : [];
+    } catch {
+      return [];
+    }
+  });
   const [bloodFlash, setBloodFlash] = useState(false);
   const [activeSubtitle, setActiveSubtitle] = useState<NepaliSubtitleEvent | null>(null);
-  const [joyKnob, setJoyKnob] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [joyEngagedUi, setJoyEngagedUi] = useState(false);
   const [brakeHeldUi, setBrakeHeldUi] = useState(false);
   const [steerLeftUi, setSteerLeftUi] = useState(false);
@@ -145,12 +219,19 @@ export function Khaja3DViewport({
   const [gasHeldUi, setGasHeldUi] = useState(false);
   const [isTouchOrMobile, setIsTouchOrMobile] = useState<boolean>(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true;
-    return window.matchMedia('(max-width: 767px), (hover: none), (pointer: coarse)').matches;
+    return window.matchMedia(
+      '(max-width: 900px), (max-height: 560px), (hover: none), (pointer: coarse)'
+    ).matches;
   });
   const joyActiveRef = useRef<number | null>(null);
   const joyCenterRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const joyMaxRRef = useRef<number>(28);
+  const joyKnobElRef = useRef<HTMLDivElement>(null);
+  const isCssRotatedRef = useRef<boolean>(false);
+  const isDrivingRef = useRef<boolean>(false);
   const keysDownRef = useRef(new Set<string>());
+  const cheatBufferRef = useRef('');
+  const cheatBannerSeqRef = useRef(0);
   const joyVecRef = useRef({ x: 0, y: 0 });
   const brakeHeldRef = useRef(false);
   const brakePointerRef = useRef<number | null>(null);
@@ -158,28 +239,69 @@ export function Khaja3DViewport({
   const steerRightRef = useRef<number | null>(null);
   const gasRef = useRef<number | null>(null);
 
+  const updateJoyKnobDom = useCallback((x: number, y: number) => {
+    if (joyKnobElRef.current) {
+      joyKnobElRef.current.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+    }
+  }, []);
+
+  const handleToggleStreetMap = useCallback(() => {
+    setStreetMapOpen((prev) => !prev);
+  }, []);
+
   const onTickRef = useRef(onTick);
   const onStreetCashRef = useRef(onStreetCashEarned);
   const onStreetGameOverRef = useRef(onStreetGameOverChange);
   const onSceneReadyRef = useRef(onSceneReadyChange);
+  const onCheatWeatherRef = useRef(onCheatWeatherChange);
+  const onPublishLocalStateRef = useRef(onPublishLocalState);
+  const onRemotePlayerAttackRef = useRef(onRemotePlayerAttack);
+  const onRegisterBridgeRef = useRef(onRegisterMultiplayerBridge);
+  const cashRef = useRef(cash);
   const lastGameOverRef = useRef(false);
   const lastHurtAtRef = useRef(0);
   onTickRef.current = onTick;
   onStreetCashRef.current = onStreetCashEarned;
   onStreetGameOverRef.current = onStreetGameOverChange;
   onSceneReadyRef.current = onSceneReadyChange;
+  onCheatWeatherRef.current = onCheatWeatherChange;
+  onPublishLocalStateRef.current = onPublishLocalState;
+  onRemotePlayerAttackRef.current = onRemotePlayerAttack;
+  onRegisterBridgeRef.current = onRegisterMultiplayerBridge;
+  cashRef.current = cash;
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mq = window.matchMedia('(max-width: 767px), (hover: none), (pointer: coarse)');
+    const mq = window.matchMedia(
+      '(max-width: 900px), (max-height: 560px), (hover: none), (pointer: coarse)'
+    );
+    const rotMq = window.matchMedia('(max-width: 900px) and (orientation: portrait)');
     const sync = () => setIsTouchOrMobile(mq.matches);
+    const syncRot = () => {
+      isCssRotatedRef.current = rotMq.matches;
+    };
     sync();
+    syncRot();
+    window.addEventListener('resize', syncRot);
+    window.addEventListener('orientationchange', syncRot);
     if (typeof mq.addEventListener === 'function') {
       mq.addEventListener('change', sync);
-      return () => mq.removeEventListener('change', sync);
+      rotMq.addEventListener('change', syncRot);
+      return () => {
+        window.removeEventListener('resize', syncRot);
+        window.removeEventListener('orientationchange', syncRot);
+        mq.removeEventListener('change', sync);
+        rotMq.removeEventListener('change', syncRot);
+      };
     }
     mq.addListener(sync);
-    return () => mq.removeListener(sync);
+    rotMq.addListener(syncRot);
+    return () => {
+      window.removeEventListener('resize', syncRot);
+      window.removeEventListener('orientationchange', syncRot);
+      mq.removeListener(sync);
+      rotMq.removeListener(syncRot);
+    };
   }, []);
 
   useEffect(() => {
@@ -212,8 +334,15 @@ export function Khaja3DViewport({
         handleSceneAction,
         (dt) => {
           onTickRef.current(dt);
+          if (engine && onPublishLocalStateRef.current) {
+            const st = engine.getLocalBroadcastState(cashRef.current);
+            if (st) {
+              onPublishLocalStateRef.current(st);
+            }
+          }
         },
         (snap) => {
+          isDrivingRef.current = snap.isDriving;
           setStreetHud(snap);
           if (lastGameOverRef.current !== snap.isGameOver) {
             lastGameOverRef.current = snap.isGameOver;
@@ -235,9 +364,27 @@ export function Khaja3DViewport({
           }
         },
         initialGraphicsRef.current,
-        initialSensitivityRef.current
+        initialSensitivityRef.current,
+        (fatalMsg) => {
+          setWebglError(fatalMsg);
+          setLoadState({
+            progress: 100,
+            label: '',
+            ready: true,
+            dismissed: true,
+          });
+          onSceneReadyRef.current?.(true);
+        }
       );
+      engine.setRemotePlayerAttackHandler((targetId, weapon, damage, headshot) => {
+        onRemotePlayerAttackRef.current?.(targetId, weapon, damage, headshot);
+      });
       engineRef.current = engine;
+      onRegisterBridgeRef.current?.({
+        setRemotePlayers: (players) => engine?.setRemotePlayers(players),
+        applyRemoteDamage: (damage, attackerName, headshot) =>
+          engine?.applyRemotePlayerDamage(damage, attackerName, headshot),
+      });
     } catch (err) {
       console.warn('3D WebGL initialization failed:', err);
       setWebglError(
@@ -253,6 +400,7 @@ export function Khaja3DViewport({
     }
 
     return () => {
+      onRegisterBridgeRef.current?.(null);
       onSceneReadyRef.current?.(false);
       engine?.dispose();
       engineRef.current = null;
@@ -292,17 +440,21 @@ export function Khaja3DViewport({
     brakePointerRef.current = null;
     brakeHeldRef.current = false;
     clearSteerAndGasButtons();
-    setJoyKnob({ x: 0, y: 0 });
+    updateJoyKnobDom(0, 0);
     setJoyEngagedUi(false);
     setBrakeHeldUi(false);
     setStreetMapOpen(false);
     setBloodFlash(false);
+    isDrivingRef.current = false;
     lastHurtAtRef.current = 0;
     lastGameOverRef.current = false;
     engineRef.current?.resetStreetSandbox();
     const snap = engineRef.current?.getStreetSnapshot();
-    if (snap) setStreetHud(snap);
-  }, [resetSignal, clearSteerAndGasButtons]);
+    if (snap) {
+      isDrivingRef.current = snap.isDriving;
+      setStreetHud(snap);
+    }
+  }, [resetSignal, clearSteerAndGasButtons, updateJoyKnobDom]);
 
   useEffect(() => {
     if (!teleportHomeSignal) return;
@@ -336,7 +488,7 @@ export function Khaja3DViewport({
   const pushCombinedStreetInput = useCallback(() => {
     const engine = engineRef.current;
     if (!engine) return;
-    const isDriving = Boolean(engine.getStreetSnapshot()?.isDriving);
+    const isDriving = isDrivingRef.current;
     const keys = keysDownRef.current;
     let kx = 0;
     let ky = 0;
@@ -388,11 +540,11 @@ export function Khaja3DViewport({
     joyActiveRef.current = null;
     joyVecRef.current = { x: 0, y: 0 };
     clearSteerAndGasButtons();
-    setJoyKnob({ x: 0, y: 0 });
+    updateJoyKnobDom(0, 0);
     setJoyEngagedUi(false);
     engineRef.current?.setStreetInput(0, 0, false);
     setWeaponShopOpen(true);
-  }, [clearSteerAndGasButtons]);
+  }, [clearSteerAndGasButtons, updateJoyKnobDom]);
 
   useEffect(() => {
     if (weaponShopOpen && (streetHud.isGameOver || streetHud.isDriving || !streetHud.weaponShopInteract)) {
@@ -412,13 +564,62 @@ export function Khaja3DViewport({
     [cash, onStreetCashSpent]
   );
 
-  // Direct Open-World Keyboard Controls
+  const executeCheatCode = useCallback((rawCode: string): boolean => {
+    const engine = engineRef.current;
+    if (!engine) return false;
+    nepaliAudio.unlock();
+    const res = engine.applyCheatCode(rawCode);
+    if (!res.applied) {
+      const id = ++cheatBannerSeqRef.current;
+      setCheatBanner({ id, text: `❌ ${res.message}` });
+      return false;
+    }
+    if (res.weatherChange) {
+      onCheatWeatherRef.current?.(res.weatherChange);
+    }
+    const id = ++cheatBannerSeqRef.current;
+    setCheatBanner({ id, text: `CHEAT ACTIVATED · ${res.message}` });
+    return true;
+  }, []);
+
+  useEffect(() => {
+    if (!cheatBanner) return;
+    const t = window.setTimeout(() => setCheatBanner(null), 3200);
+    return () => window.clearTimeout(t);
+  }, [cheatBanner]);
+
+  useEffect(() => {
+    if (!cheatRequest) return;
+    executeCheatCode(cheatRequest.code);
+  }, [cheatRequest, executeCheatCode]);
+
+  const openCheatsModal = useCallback(() => {
+    keysDownRef.current.clear();
+    joyActiveRef.current = null;
+    joyVecRef.current = { x: 0, y: 0 };
+    clearSteerAndGasButtons();
+    updateJoyKnobDom(0, 0);
+    setJoyEngagedUi(false);
+    engineRef.current?.setStreetInput(0, 0, false);
+    setCheatsOpen(true);
+  }, [clearSteerAndGasButtons, updateJoyKnobDom]);
+
+  // Direct Open-World Keyboard Controls (plus classic GTA Vice City direct A-Z cheat typing!)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
       nepaliAudio.unlock();
       if (streetHud.isGameOver) return;
+
+      if (cheatsOpen) {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          setCheatsOpen(false);
+        }
+        return;
+      }
 
       if (weaponShopOpen) {
         if (e.code === 'Escape' || e.code === 'KeyR' || e.key === 'r' || e.key === 'R') {
@@ -427,6 +628,24 @@ export function Khaja3DViewport({
           setWeaponShopOpen(false);
         }
         return;
+      }
+
+      // Classic GTA Vice City rolling A-Z cheat detector during gameplay
+      if (
+        !e.repeat &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        e.key.length === 1 &&
+        /^[a-zA-Z]$/.test(e.key)
+      ) {
+        const nextBuf = (cheatBufferRef.current + e.key.toUpperCase()).slice(-28);
+        cheatBufferRef.current = nextBuf;
+        const matched = GTA_CHEAT_CODES.find((c) => nextBuf.endsWith(c.code));
+        if (matched) {
+          cheatBufferRef.current = '';
+          executeCheatCode(matched.code);
+        }
       }
 
       if (
@@ -546,7 +765,7 @@ export function Khaja3DViewport({
       brakePointerRef.current = null;
       brakeHeldRef.current = false;
       clearSteerAndGasButtons();
-      setJoyKnob({ x: 0, y: 0 });
+      updateJoyKnobDom(0, 0);
       setJoyEngagedUi(false);
       setBrakeHeldUi(false);
       engineRef.current?.setStreetInput(0, 0, false);
@@ -560,7 +779,7 @@ export function Khaja3DViewport({
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('blur', handleBlur);
     };
-  }, [streetHud.isGameOver, streetMapOpen, weaponShopOpen, openWeaponShop, pushCombinedStreetInput, clearSteerAndGasButtons]);
+  }, [streetHud.isGameOver, streetMapOpen, weaponShopOpen, cheatsOpen, openWeaponShop, executeCheatCode, pushCombinedStreetInput, clearSteerAndGasButtons, updateJoyKnobDom]);
 
   const showTouchHud =
     touchControls.visibility === 'always' ||
@@ -596,7 +815,7 @@ export function Khaja3DViewport({
       {actionToast && (
         <div
           key={actionToast.id}
-          className={`pointer-events-none fixed left-1/2 -translate-x-1/2 top-12 sm:top-14 z-30 px-3 py-1 rounded-full text-xs font-extrabold border shadow-lg whitespace-nowrap flex items-center gap-1.5 animate-bounce ${
+          className={`pointer-events-none fixed left-1/2 -translate-x-1/2 top-12 sm:top-14 z-30 px-3 py-1 rounded-full text-xs font-extrabold border shadow-lg whitespace-nowrap flex items-center gap-1.5 ${
             actionToast.tone === 'green'
               ? 'bg-emerald-600 text-white border-emerald-200'
               : actionToast.tone === 'gold'
@@ -613,7 +832,7 @@ export function Khaja3DViewport({
       {activeSubtitle && !streetHud.isGameOver && (
         <div
           key={activeSubtitle.id}
-          className="pointer-events-none fixed left-1/2 -translate-x-1/2 bottom-16 sm:bottom-6 z-30 max-w-[90vw] sm:max-w-lg px-3.5 py-2 rounded-xl bg-[#0b101b]/90 border border-amber-400/75 text-center shadow-[0_8px_24px_rgba(0,0,0,0.65)]"
+          className="pointer-events-none fixed left-1/2 -translate-x-1/2 bottom-16 sm:bottom-6 z-30 max-w-[92%] sm:max-w-lg px-3.5 py-2 rounded-xl bg-[#0b101b]/90 border border-amber-400/75 text-center shadow-[0_8px_24px_rgba(0,0,0,0.65)]"
         >
           <div className="text-[10px] font-extrabold uppercase tracking-wider text-amber-300">
             🗣️ {activeSubtitle.speaker}
@@ -625,6 +844,18 @@ export function Khaja3DViewport({
             {activeSubtitle.roman}
           </div>
         </div>
+      )}
+
+      {/* Cinematic Widescreen Letterbox Bars during Slow-Motion Headshot Bullet Cam */}
+      {streetHud.bulletCamActive && !streetHud.isGameOver && (
+        <>
+          <div className="pointer-events-none fixed inset-x-0 top-0 h-10 sm:h-14 z-30 bg-black border-b border-amber-500/40 flex items-center justify-center">
+            <span className="text-[10px] sm:text-xs font-extrabold tracking-[0.28em] uppercase text-amber-300">
+              🎯 HEADSHOT CAM · SLOW-MOTION
+            </span>
+          </div>
+          <div className="pointer-events-none fixed inset-x-0 bottom-0 h-10 sm:h-14 z-30 bg-black border-t border-amber-500/40" />
+        </>
       )}
 
       {/* Crimson Blood Damage Screen Vignette Flash & Low-HP Warning */}
@@ -641,15 +872,25 @@ export function Khaja3DViewport({
         />
       )}
 
+      {/* GTA VICE CITY STYLE CHEAT ACTIVATED BANNER */}
+      {cheatBanner && !streetHud.isGameOver && (
+        <div
+          key={cheatBanner.id}
+          className="pointer-events-none fixed left-1/2 -translate-x-1/2 top-24 sm:top-24 z-40 px-4 py-1.5 rounded-xl bg-[#0b101d] border-2 border-fuchsia-400 text-fuchsia-200 text-xs sm:text-sm font-black tracking-wide shadow-[0_8px_28px_rgba(217,70,239,0.45)] whitespace-nowrap"
+        >
+          {cheatBanner.text}
+        </div>
+      )}
+
       {!streetHud.isGameOver ? (
         <>
           <StreetAreaMap
             hud={streetHud}
             open={streetMapOpen}
-            onToggleOpen={() => setStreetMapOpen((prev) => !prev)}
+            onToggleOpen={handleToggleStreetMap}
           />
 
-          {/* Top-Right Kathmandu City HP, Wanted Stars & Camera Cluster */}
+          {/* Top-Right Kathmandu City HP, Armor, Wanted Stars & Camera Cluster */}
           <div className="pointer-events-none fixed top-12 sm:top-14 right-2 sm:right-3 z-20 flex flex-col items-end gap-1.5">
             <div className="px-3 py-1.5 rounded-xl bg-[#090d16]/88 border border-cyan-400/70 shadow-[0_0_18px_rgba(34,211,238,0.28)] flex flex-col items-end gap-1">
               <div className="flex items-center gap-2 text-xs font-extrabold font-mono-tabular">
@@ -663,7 +904,30 @@ export function Khaja3DViewport({
                 <span className="text-white">{streetHud.hp}</span>
               </div>
 
+              {streetHud.armor > 0 && (
+                <div className="flex items-center gap-2 text-xs font-extrabold font-mono-tabular">
+                  <span className="inline-flex items-center gap-0.5 text-sky-400">
+                    <Shield className="w-3 h-3" />
+                    ARM
+                  </span>
+                  <div className="w-24 h-2 rounded-full bg-slate-800 overflow-hidden border border-sky-400/50">
+                    <div
+                      className="h-full bg-gradient-to-r from-sky-500 to-cyan-300 transition-all duration-150"
+                      style={{
+                        width: `${Math.round((streetHud.armor / Math.max(1, streetHud.maxArmor)) * 100)}%`,
+                      }}
+                    />
+                  </div>
+                  <span className="text-sky-200">{streetHud.armor}</span>
+                </div>
+              )}
+
               <div className="flex items-center gap-1 text-sm leading-none">
+                {streetHud.riotMode && (
+                  <span className="mr-1.5 px-1.5 py-0.5 rounded bg-rose-600/35 border border-rose-400/70 text-rose-200 text-[9px] font-black tracking-wider">
+                    🥊 RIOT
+                  </span>
+                )}
                 {Array.from({ length: 5 }).map((_, i) => (
                   <span
                     key={i}
@@ -696,6 +960,58 @@ export function Khaja3DViewport({
             )}
 
             <div className="pointer-events-auto flex items-center gap-1 px-1.5 py-1 rounded-lg bg-[#090d16]/88 border border-slate-700/80 shadow-lg">
+              {onOpenOnlineHub && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    keysDownRef.current.clear();
+                    engineRef.current?.setStreetInput(0, 0, false);
+                    onOpenOnlineHub();
+                  }}
+                  title={`Online Hub (${multiplayerRoomId})`}
+                  className={`flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-extrabold cursor-pointer ${
+                    multiplayerOnline && multiplayerStatus === 'connected'
+                      ? 'bg-emerald-950/90 hover:bg-emerald-900 border-emerald-400/75 text-emerald-200'
+                      : multiplayerOnline
+                        ? 'bg-amber-950/90 hover:bg-amber-900 border-amber-400/75 text-amber-200'
+                        : 'bg-slate-800/95 hover:bg-slate-700 border-cyan-500/50 text-cyan-200'
+                  }`}
+                >
+                  <Globe className="w-3.5 h-3.5 shrink-0" />
+                  <span>{multiplayerOnline ? `${multiplayerPlayerCount}` : 'Online'}</span>
+                </button>
+              )}
+              {multiplayerOnline && onSendChat && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChatOpen((prev) => {
+                      const next = !prev;
+                      if (next) onClearUnreadChat?.();
+                      return next;
+                    });
+                  }}
+                  title="Live Chat & Nepali Emotes"
+                  className="relative flex items-center gap-1 px-2 py-1 rounded bg-cyan-950/90 hover:bg-cyan-900 border border-cyan-400/65 text-cyan-200 text-[11px] font-extrabold cursor-pointer"
+                >
+                  <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">Chat</span>
+                  {unreadChatCount > 0 && !chatOpen && (
+                    <span className="ml-0.5 px-1 rounded-full bg-rose-500 text-white text-[9px] font-black leading-tight">
+                      {unreadChatCount}
+                    </span>
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={openCheatsModal}
+                title="GTA Vice City Cheat Codes"
+                className="flex items-center gap-1 px-2 py-1 rounded bg-fuchsia-950/90 hover:bg-fuchsia-900 border border-fuchsia-400/65 text-fuchsia-200 text-[11px] font-extrabold cursor-pointer"
+              >
+                <Gamepad2 className="w-3.5 h-3.5 shrink-0" />
+                <span>Cheats</span>
+              </button>
               <button
                 type="button"
                 onClick={() => engineRef.current?.zoomCamera(0.85)}
@@ -721,6 +1037,16 @@ export function Khaja3DViewport({
                 <RotateCcw className="w-3.5 h-3.5" />
               </button>
             </div>
+
+            {/* Desktop/General Headshot Aim Indicator when Pistol is aligned */}
+            {!streetHud.isDriving &&
+              !streetHud.bulletCamActive &&
+              streetHud.equippedWeapon === 'gun' &&
+              streetHud.headshotTargetReady && (
+                <div className="px-2.5 py-0.5 rounded-lg bg-red-600/95 text-white text-[11px] font-extrabold border border-yellow-200 shadow-lg">
+                  🎯 HEADSHOT LOCKED · [SPACE]
+                </div>
+              )}
 
             {/* GTA Vice City Style Weapon Inventory Bar (Fists -> Police Drops: Tools, Khukuri, Pistol) */}
             {!streetHud.isDriving && (
@@ -770,7 +1096,7 @@ export function Khaja3DViewport({
                 <div
                   className={`px-3 py-1 rounded-xl border shadow-lg flex items-center gap-2 text-[11px] font-extrabold font-mono-tabular ${
                     streetHud.drivingVehicleStage === 'burning'
-                      ? 'bg-red-950/92 border-orange-400 text-orange-200 animate-pulse'
+                      ? 'bg-red-950/92 border-orange-400 text-orange-200 ring-2 ring-orange-400/75'
                       : 'bg-[#090d16]/90 border-amber-400/75 text-amber-200'
                   }`}
                 >
@@ -826,7 +1152,7 @@ export function Khaja3DViewport({
             <button
               type="button"
               onClick={() => engineRef.current?.triggerHomeInteraction()}
-              className="pointer-events-auto fixed bottom-6 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white border-2 border-emerald-200 text-xs sm:text-sm font-extrabold shadow-xl cursor-pointer animate-bounce"
+              className="pointer-events-auto fixed bottom-6 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white border-2 border-emerald-200 text-xs sm:text-sm font-extrabold shadow-xl cursor-pointer"
             >
               {streetHud.homeInteractKind === 'rest'
                 ? '[R] 🛏️ सुत्नुहोस् · Rest (100 HP & Clear Stars)'
@@ -842,7 +1168,7 @@ export function Khaja3DViewport({
                 onClick={() => engineRef.current?.triggerBankLoot()}
                 className={`pointer-events-auto fixed bottom-6 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-xl border-2 text-xs sm:text-sm font-extrabold shadow-xl cursor-pointer ${
                   streetHud.bankInteract.ready
-                    ? 'bg-gradient-to-r from-amber-500 to-yellow-400 hover:brightness-110 text-[#261404] border-white animate-bounce'
+                    ? 'bg-gradient-to-r from-amber-500 to-yellow-400 hover:brightness-110 text-[#261404] border-white ring-2 ring-amber-300/80'
                     : 'bg-[#161f30]/95 text-slate-300 border-slate-500/80'
                 }`}
               >
@@ -867,7 +1193,7 @@ export function Khaja3DViewport({
               <button
                 type="button"
                 onClick={openWeaponShop}
-                className="pointer-events-auto fixed bottom-6 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-xl border-2 border-orange-200 bg-gradient-to-r from-orange-600 to-red-600 hover:brightness-110 text-white text-xs sm:text-sm font-extrabold shadow-xl cursor-pointer animate-bounce"
+                className="pointer-events-auto fixed bottom-6 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-xl border-2 border-orange-200 bg-gradient-to-r from-orange-600 to-red-600 hover:brightness-110 text-white text-xs sm:text-sm font-extrabold shadow-xl cursor-pointer ring-2 ring-orange-300/75"
               >
                 [R] 🔫 {streetHud.weaponShopInteract.nepaliName} · हतियार किन्नुहोस्
               </button>
@@ -889,7 +1215,11 @@ export function Khaja3DViewport({
                       onPointerDown={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
-                        e.currentTarget.setPointerCapture(e.pointerId);
+                        try {
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                        } catch {
+                          // ignore pointer capture issues on older mobile browsers
+                        }
                         steerLeftRef.current = e.pointerId;
                         setSteerLeftUi(true);
                         pushCombinedStreetInput();
@@ -926,7 +1256,11 @@ export function Khaja3DViewport({
                       onPointerDown={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
-                        e.currentTarget.setPointerCapture(e.pointerId);
+                        try {
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                        } catch {
+                          // ignore pointer capture issues on older mobile browsers
+                        }
                         gasRef.current = e.pointerId;
                         setGasHeldUi(true);
                         pushCombinedStreetInput();
@@ -964,7 +1298,11 @@ export function Khaja3DViewport({
                       onPointerDown={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
-                        e.currentTarget.setPointerCapture(e.pointerId);
+                        try {
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                        } catch {
+                          // ignore pointer capture issues on older mobile browsers
+                        }
                         steerRightRef.current = e.pointerId;
                         setSteerRightUi(true);
                         pushCombinedStreetInput();
@@ -1019,10 +1357,7 @@ export function Khaja3DViewport({
 
                       const dsx = e.clientX - joyCenterRef.current.x;
                       const dsy = e.clientY - joyCenterRef.current.y;
-                      const isCssRotated =
-                        typeof window !== 'undefined' &&
-                        typeof window.matchMedia === 'function' &&
-                        window.matchMedia('(max-width: 900px) and (orientation: portrait)').matches;
+                      const isCssRotated = isCssRotatedRef.current;
                       const dx = isCssRotated ? dsy : dsx;
                       const dy = isCssRotated ? -dsx : dsy;
                       const maxR = joyMaxRRef.current;
@@ -1032,7 +1367,7 @@ export function Khaja3DViewport({
                         const nx = (dx / dist) * (clamped / maxR);
                         const ny = -(dy / dist) * (clamped / maxR);
                         joyVecRef.current = { x: nx, y: ny };
-                        setJoyKnob({ x: nx * 28, y: -ny * 28 });
+                        updateJoyKnobDom(nx * 28, -ny * 28);
                         pushCombinedStreetInput();
                       }
                     }}
@@ -1042,10 +1377,7 @@ export function Khaja3DViewport({
                       e.stopPropagation();
                       const dsx = e.clientX - joyCenterRef.current.x;
                       const dsy = e.clientY - joyCenterRef.current.y;
-                      const isCssRotated =
-                        typeof window !== 'undefined' &&
-                        typeof window.matchMedia === 'function' &&
-                        window.matchMedia('(max-width: 900px) and (orientation: portrait)').matches;
+                      const isCssRotated = isCssRotatedRef.current;
                       const dx = isCssRotated ? dsy : dsx;
                       const dy = isCssRotated ? -dsx : dsy;
                       const maxR = joyMaxRRef.current;
@@ -1054,7 +1386,7 @@ export function Khaja3DViewport({
                       const nx = dist > 2 ? (dx / dist) * (clamped / maxR) : 0;
                       const ny = dist > 2 ? -(dy / dist) * (clamped / maxR) : 0;
                       joyVecRef.current = { x: nx, y: ny };
-                      setJoyKnob({ x: nx * 28, y: -ny * 28 });
+                      updateJoyKnobDom(nx * 28, -ny * 28);
                       pushCombinedStreetInput();
                     }}
                     onPointerUp={(e) => {
@@ -1062,7 +1394,7 @@ export function Khaja3DViewport({
                       e.preventDefault();
                       joyActiveRef.current = null;
                       joyVecRef.current = { x: 0, y: 0 };
-                      setJoyKnob({ x: 0, y: 0 });
+                      updateJoyKnobDom(0, 0);
                       setJoyEngagedUi(false);
                       pushCombinedStreetInput();
                     }}
@@ -1070,14 +1402,14 @@ export function Khaja3DViewport({
                       if (joyActiveRef.current !== null && joyActiveRef.current !== e.pointerId) return;
                       joyActiveRef.current = null;
                       joyVecRef.current = { x: 0, y: 0 };
-                      setJoyKnob({ x: 0, y: 0 });
+                      updateJoyKnobDom(0, 0);
                       setJoyEngagedUi(false);
                       pushCombinedStreetInput();
                     }}
                     onLostPointerCapture={() => {
                       joyActiveRef.current = null;
                       joyVecRef.current = { x: 0, y: 0 };
-                      setJoyKnob({ x: 0, y: 0 });
+                      updateJoyKnobDom(0, 0);
                       setJoyEngagedUi(false);
                       pushCombinedStreetInput();
                     }}
@@ -1088,10 +1420,10 @@ export function Khaja3DViewport({
                     }`}
                   >
                     <div
-                      className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-gradient-to-br from-cyan-400 to-pink-500 border-2 border-white shadow-lg pointer-events-none ${
+                      ref={joyKnobElRef}
+                      className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-gradient-to-br from-cyan-400 to-pink-500 border-2 border-white shadow-lg pointer-events-none will-change-transform ${
                         joyEngagedUi ? 'scale-105' : ''
                       }`}
-                      style={{ transform: `translate(${joyKnob.x}px, ${joyKnob.y}px)` }}
                     />
                   </div>
                 )}
@@ -1122,7 +1454,9 @@ export function Khaja3DViewport({
                   className={`active:scale-95 border-2 font-extrabold shadow-xl cursor-pointer whitespace-nowrap ${
                     streetHud.isDriving
                       ? 'min-h-[44px] px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#140e0b] border-amber-100 text-xs sm:text-sm'
-                      : 'min-h-[44px] px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 hover:brightness-110 text-white border-pink-200 text-xs sm:text-sm'
+                      : streetHud.equippedWeapon === 'gun' && streetHud.headshotTargetReady
+                        ? 'min-h-[44px] px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-red-600 to-amber-500 hover:brightness-110 text-white border-yellow-200 ring-2 ring-red-400 text-xs sm:text-sm'
+                        : 'min-h-[44px] px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 hover:brightness-110 text-white border-pink-200 text-xs sm:text-sm'
                   }`}
                 >
                   {streetHud.isDriving
@@ -1130,7 +1464,9 @@ export function Khaja3DViewport({
                       ? '🚨 Siren'
                       : '📢 Horn'
                     : streetHud.equippedWeapon === 'gun'
-                      ? `🔫 Shoot (${streetHud.gunAmmo})`
+                      ? streetHud.headshotTargetReady
+                        ? `🎯 Headshot (${streetHud.gunAmmo})`
+                        : `🔫 Shoot (${streetHud.gunAmmo})`
                       : streetHud.equippedWeapon === 'khukuri'
                         ? '🗡️ Slash'
                         : streetHud.equippedWeapon === 'tools'
@@ -1149,7 +1485,7 @@ export function Khaja3DViewport({
                   streetHud.isDriving
                     ? 'bg-gradient-to-r from-cyan-500 to-blue-600 hover:brightness-110 border-cyan-100'
                     : streetHud.nearbyVehicle
-                      ? 'bg-gradient-to-r from-cyan-500 to-blue-600 hover:brightness-110 border-cyan-100 animate-pulse'
+                      ? 'bg-gradient-to-r from-cyan-500 to-blue-600 hover:brightness-110 border-cyan-100 ring-2 ring-cyan-300/80'
                       : 'bg-[#0f172a]/92 hover:bg-slate-800 border-cyan-500/50 text-cyan-200'
                 }`}
               >
@@ -1186,7 +1522,7 @@ export function Khaja3DViewport({
                   type="button"
                   onClick={() => engineRef.current?.triggerHomeInteraction()}
                   style={getTouchSlotStyle('homeAction', touchControls.buttonSize)}
-                  className="pointer-events-auto fixed z-20 min-h-[42px] px-3 py-1.5 rounded-lg text-xs font-extrabold border shadow-lg cursor-pointer whitespace-nowrap touch-none select-none bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-200 ring-2 ring-emerald-300 animate-bounce"
+                  className="pointer-events-auto fixed z-20 min-h-[42px] px-3 py-1.5 rounded-lg text-xs font-extrabold border shadow-lg cursor-pointer whitespace-nowrap touch-none select-none bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-200 ring-2 ring-emerald-300"
                 >
                   {streetHud.homeInteractKind === 'rest'
                     ? '🛏️ Rest · 100 HP'
@@ -1202,7 +1538,7 @@ export function Khaja3DViewport({
                     style={getTouchSlotStyle('homeAction', touchControls.buttonSize)}
                     className={`pointer-events-auto fixed z-20 min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-extrabold border-2 shadow-xl cursor-pointer whitespace-nowrap touch-none select-none ${
                       streetHud.bankInteract.ready
-                        ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-[#261404] border-white ring-2 ring-amber-300 animate-bounce'
+                        ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-[#261404] border-white ring-2 ring-amber-300'
                         : 'bg-[#161f30]/95 text-slate-300 border-slate-500'
                     }`}
                   >
@@ -1227,7 +1563,7 @@ export function Khaja3DViewport({
                     type="button"
                     onClick={openWeaponShop}
                     style={getTouchSlotStyle('homeAction', touchControls.buttonSize)}
-                    className="pointer-events-auto fixed z-20 min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-extrabold border-2 shadow-xl cursor-pointer whitespace-nowrap touch-none select-none bg-gradient-to-r from-orange-600 to-red-600 text-white border-orange-200 ring-2 ring-orange-400 animate-bounce"
+                    className="pointer-events-auto fixed z-20 min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-extrabold border-2 shadow-xl cursor-pointer whitespace-nowrap touch-none select-none bg-gradient-to-r from-orange-600 to-red-600 text-white border-orange-200 ring-2 ring-orange-400"
                   >
                     🔫 Weapon Shop
                   </button>
@@ -1242,7 +1578,11 @@ export function Khaja3DViewport({
                   onPointerDown={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    e.currentTarget.setPointerCapture(e.pointerId);
+                    try {
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                    } catch {
+                      // ignore pointer capture issues on older mobile browsers
+                    }
                     brakePointerRef.current = e.pointerId;
                     brakeHeldRef.current = true;
                     setBrakeHeldUi(true);
@@ -1288,7 +1628,7 @@ export function Khaja3DViewport({
               onClick={() => setWeaponShopOpen(false)}
             >
               <div
-                className="w-full max-w-xl rounded-2xl bg-[#0b111e] border-2 border-orange-500/85 shadow-[0_24px_60px_rgba(0,0,0,0.85)] overflow-hidden flex flex-col max-h-[90vh]"
+                className="w-full max-w-xl rounded-2xl bg-[#0b111e] border-2 border-orange-500/85 shadow-[0_24px_60px_rgba(0,0,0,0.85)] overflow-hidden flex flex-col max-h-[92%]"
                 onClick={(e) => e.stopPropagation()}
               >
                 <div className="px-4 py-3 bg-[#151c2c] border-b border-orange-500/35 flex items-center justify-between gap-3">
@@ -1316,7 +1656,7 @@ export function Khaja3DViewport({
                   </div>
                 </div>
 
-                <div className="p-3 sm:p-4 grid grid-cols-1 sm:grid-cols-2 gap-2.5 overflow-y-auto">
+                <div className="p-3 sm:p-4 grid grid-cols-1 sm:grid-cols-2 gap-2.5 overflow-y-auto overscroll-contain touch-auto">
                   {WEAPON_SHOP_CATALOG.map((item) => {
                     const weaponId: HeroWeaponId | null =
                       item.id === 'ammo' ? null : item.id;
@@ -1407,6 +1747,243 @@ export function Khaja3DViewport({
                   <button
                     type="button"
                     onClick={() => setWeaponShopOpen(false)}
+                    className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold border border-slate-600 cursor-pointer"
+                  >
+                    Done
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* COLLAPSIBLE MULTIPLAYER LIVE CHAT & NEPALI EMOTES PANEL */}
+          {multiplayerOnline && chatOpen && onSendChat && (
+            <div className="pointer-events-auto fixed left-2 sm:left-3 bottom-16 sm:bottom-4 z-40 w-[min(92vw,340px)] max-h-[58%] rounded-2xl border-2 border-cyan-400/75 bg-[#090f1d]/95 shadow-[0_16px_42px_rgba(0,0,0,0.88)] flex flex-col overflow-hidden text-slate-100">
+              <div className="px-3 py-2 bg-[#111b30] border-b border-cyan-500/35 flex items-center justify-between gap-2 shrink-0">
+                <div className="text-xs font-black text-cyan-200 truncate">
+                  💬 {multiplayerRoomId} · Live Chat ({multiplayerPlayerCount})
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {blockedSenders.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBlockedSenders([]);
+                        try {
+                          localStorage.removeItem('kathmandu_blocked_chat_v1');
+                        } catch {
+                          // ignore
+                        }
+                      }}
+                      title="Clear muted players"
+                      className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[10px] font-bold text-amber-200 cursor-pointer"
+                    >
+                      Unmute ({blockedSenders.length})
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setChatOpen(false)}
+                    aria-label="Close chat"
+                    className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-2.5 space-y-1.5 overflow-y-auto overscroll-contain touch-auto flex-1 min-h-[110px] max-h-44 text-[11px]">
+                {chatMessages.filter(
+                  (m) => m.kind !== 'chat' || !blockedSenders.includes(m.senderName)
+                ).length === 0 ? (
+                  <div className="text-center text-slate-400 py-4">
+                    साथीहरूलाई नमस्ते पठाउनुहोस्!
+                  </div>
+                ) : (
+                  chatMessages
+                    .filter((m) => m.kind !== 'chat' || !blockedSenders.includes(m.senderName))
+                    .slice(-30)
+                    .map((m) => (
+                      <div
+                        key={m.id}
+                        className={`rounded-lg px-2 py-1 leading-snug break-words flex items-start justify-between gap-1.5 ${
+                          m.kind === 'kill'
+                            ? 'bg-rose-950/60 border border-rose-500/40 text-rose-200 font-bold'
+                            : m.kind === 'system'
+                              ? 'bg-cyan-950/45 text-cyan-200/90 italic'
+                              : 'bg-slate-800/70 text-slate-100'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          {m.kind === 'chat' && (
+                            <span className="font-black mr-1.5" style={{ color: m.avatarColor }}>
+                              {m.senderName}:
+                            </span>
+                          )}
+                          <span>{m.text}</span>
+                        </div>
+                        {m.kind === 'chat' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBlockedSenders((prev) => {
+                                if (prev.includes(m.senderName)) return prev;
+                                const next = [...prev, m.senderName].slice(-50);
+                                try {
+                                  localStorage.setItem(
+                                    'kathmandu_blocked_chat_v1',
+                                    JSON.stringify(next)
+                                  );
+                                } catch {
+                                  // ignore
+                                }
+                                return next;
+                              });
+                            }}
+                            title={`Mute / Block ${m.senderName}`}
+                            aria-label={`Block ${m.senderName}`}
+                            className="p-0.5 rounded text-slate-400 hover:text-rose-300 hover:bg-rose-950/60 cursor-pointer shrink-0"
+                          >
+                            <Ban className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    ))
+                )}
+              </div>
+
+              {/* Quick Nepali Emotes */}
+              <div className="px-2 py-1.5 bg-[#0d1527] border-t border-slate-800 flex items-center gap-1 overflow-x-auto touch-auto shrink-0">
+                {QUICK_NEPALI_EMOTES.map((em) => (
+                  <button
+                    key={em.label}
+                    type="button"
+                    onClick={() => onSendChat(em.text)}
+                    className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-cyan-500/40 text-[10px] font-bold text-cyan-100 whitespace-nowrap cursor-pointer shrink-0"
+                  >
+                    {em.label}
+                  </button>
+                ))}
+              </div>
+
+              <form
+                onSubmit={(ev) => {
+                  ev.preventDefault();
+                  if (!chatInput.trim()) return;
+                  onSendChat(chatInput);
+                  setChatInput('');
+                }}
+                className="p-2 bg-[#0b1120] border-t border-slate-800 flex items-center gap-1.5 shrink-0"
+              >
+                <input
+                  type="text"
+                  maxLength={160}
+                  value={chatInput}
+                  onChange={(e) => setChatInput(e.target.value)}
+                  placeholder="मेसेज लेख्नुहोस्..."
+                  className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#050912] border border-cyan-500/45 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400 select-text touch-auto"
+                />
+                <button
+                  type="submit"
+                  aria-label="Send chat message"
+                  className="p-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white cursor-pointer shrink-0"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                </button>
+              </form>
+            </div>
+          )}
+
+          {/* GTA VICE CITY STYLE CHEAT CODES CONSOLE MODAL */}
+          {cheatsOpen && (
+            <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-black/65 p-3 sm:p-4">
+              <div className="w-full max-w-2xl max-h-[90%] rounded-2xl border-2 border-fuchsia-400/80 bg-[#0b101d] shadow-[0_24px_60px_rgba(0,0,0,0.9)] flex flex-col overflow-hidden text-slate-100">
+                <div className="px-4 py-3 bg-[#14192d] border-b border-fuchsia-500/35 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="text-2xl leading-none">🎮</span>
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-extrabold uppercase tracking-[0.22em] text-fuchsia-300">
+                        KATHMANDU VICE · CHEAT TERMINAL
+                      </div>
+                      <h3 className="text-sm sm:text-base font-black text-white truncate">
+                        GTA Vice City Cheat Codes · चिट कोडहरू
+                      </h3>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setCheatsOpen(false)}
+                    aria-label="Close cheat console"
+                    className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* Manual Code Input Form */}
+                <form
+                  onSubmit={(ev) => {
+                    ev.preventDefault();
+                    if (!cheatInput.trim()) return;
+                    const ok = executeCheatCode(cheatInput);
+                    if (ok) {
+                      setCheatInput('');
+                    }
+                  }}
+                  className="px-4 py-3 bg-[#0f1526] border-b border-slate-800 flex items-center gap-2"
+                >
+                  <input
+                    type="text"
+                    value={cheatInput}
+                    onChange={(e) => setCheatInput(e.target.value.toUpperCase())}
+                    placeholder="Type code (ASPIRINE, LEAVEMEALONE, HESOYAM, PANZER)..."
+                    className="flex-1 px-3 py-2 rounded-lg bg-[#070b14] border border-fuchsia-500/50 text-xs sm:text-sm font-mono-tabular font-bold text-cyan-200 placeholder:text-slate-500 focus:outline-none focus:border-fuchsia-400 select-text touch-auto"
+                  />
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-lg bg-gradient-to-r from-fuchsia-600 to-cyan-600 hover:brightness-110 text-white text-xs sm:text-sm font-black border border-fuchsia-200/70 cursor-pointer shrink-0"
+                  >
+                    Activate
+                  </button>
+                </form>
+
+                {/* Quick-Tap Cheat List */}
+                <div className="p-3 sm:p-4 grid grid-cols-1 sm:grid-cols-2 gap-2 overflow-y-auto overscroll-contain touch-auto">
+                  {GTA_CHEAT_CODES.map((entry) => (
+                    <button
+                      key={entry.code}
+                      type="button"
+                      onClick={() => {
+                        executeCheatCode(entry.code);
+                      }}
+                      className="text-left rounded-xl border border-slate-700/85 bg-[#12192b] hover:bg-[#1a2238] hover:border-fuchsia-400/75 p-2.5 flex items-center justify-between gap-2.5 transition-colors cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="text-xl leading-none shrink-0">{entry.icon}</span>
+                        <div className="min-w-0">
+                          <div className="text-xs font-black font-mono-tabular text-fuchsia-300 tracking-wide truncate">
+                            {entry.code}
+                          </div>
+                          <div className="text-[11px] font-bold text-white truncate">
+                            {entry.label}
+                          </div>
+                          <div className="text-[10px] text-slate-400 truncate">
+                            {entry.nepaliLabel}
+                          </div>
+                        </div>
+                      </div>
+                      <span className="px-2 py-0.5 rounded bg-fuchsia-950/80 border border-fuchsia-500/50 text-[10px] font-extrabold text-fuchsia-200 shrink-0">
+                        USE
+                      </span>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="px-4 py-2 bg-[#14192d] border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-300">
+                  <span>💡 Tip: खेलिरहेकै बेला सिधै किबोर्डमा कोड टाइप गर्दा पनि चल्छ!</span>
+                  <button
+                    type="button"
+                    onClick={() => setCheatsOpen(false)}
                     className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold border border-slate-600 cursor-pointer"
                   >
                     Done

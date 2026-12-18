@@ -56,14 +56,14 @@ export const GRAPHICS_PRESET_VALUES: Record<
   Omit<GraphicsSettings, 'preset'>
 > = {
   low: {
-    resolutionScale: 0.75,
+    resolutionScale: 0.68,
     fpsLimit: 30,
     shadowsEnabled: false,
     drawDistance: 'near',
     crowdDensity: 'low',
   },
   medium: {
-    resolutionScale: 0.95,
+    resolutionScale: 0.85,
     fpsLimit: 60,
     shadowsEnabled: false,
     drawDistance: 'medium',
@@ -78,6 +78,13 @@ export const GRAPHICS_PRESET_VALUES: Record<
   },
 };
 
+export function isMobileOrCompactDevice(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return window.matchMedia('(max-width: 900px), (hover: none), (pointer: coarse)').matches;
+}
+
 export function detectAutoGraphicsTier(): Exclude<GraphicsPreset, 'auto'> {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') {
     return 'medium';
@@ -85,15 +92,13 @@ export function detectAutoGraphicsTier(): Exclude<GraphicsPreset, 'auto'> {
   const nav = navigator as Navigator & { deviceMemory?: number };
   const cores = typeof nav.hardwareConcurrency === 'number' ? nav.hardwareConcurrency : 4;
   const mem = typeof nav.deviceMemory === 'number' ? nav.deviceMemory : 4;
-  const isMobile =
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(max-width: 900px), (hover: none), (pointer: coarse)').matches;
+  const isMobile = isMobileOrCompactDevice();
   const dpr = window.devicePixelRatio || 1;
 
-  if (mem <= 2 || cores <= 4 || (isMobile && (mem <= 3 || dpr <= 1.5))) {
+  if (mem <= 2 || cores <= 4 || (isMobile && (mem <= 4 || cores <= 6 || dpr <= 1.5))) {
     return 'low';
   }
-  if (isMobile || mem <= 8 || cores <= 8) {
+  if (isMobile || mem <= 12 || cores <= 10) {
     return 'medium';
   }
   return 'high';
@@ -113,6 +118,16 @@ export function resolveEffectiveGraphics(
 ): ResolvedGraphicsSettings {
   if (graphics.preset === 'auto') {
     const tier = detectAutoGraphicsTier();
+    if (tier === 'medium' && isMobileOrCompactDevice()) {
+      return {
+        tier: 'medium',
+        resolutionScale: 0.76,
+        fpsLimit: 45,
+        shadowsEnabled: false,
+        drawDistance: 'near',
+        crowdDensity: 'low',
+      };
+    }
     return {
       tier,
       ...GRAPHICS_PRESET_VALUES[tier],

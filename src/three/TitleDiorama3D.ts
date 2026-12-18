@@ -30,6 +30,7 @@ import {
 } from './heroHomeHouse';
 import {
   DEFAULT_GRAPHICS_SETTINGS,
+  isMobileOrCompactDevice,
   resolveEffectiveGraphics,
   type FpsLimit,
   type GraphicsSettings,
@@ -75,26 +76,43 @@ export class TitleDiorama3D {
   private targetFps: FpsLimit = 60;
   private resolutionScale = 1.0;
   private lastLoopRenderAt = 0;
+  private isCompactDevice = false;
 
   constructor(container: HTMLElement, initialGraphics?: GraphicsSettings) {
     this.container = container;
+    this.isCompactDevice = isMobileOrCompactDevice();
+    const initialResolved = resolveEffectiveGraphics(
+      initialGraphics ?? DEFAULT_GRAPHICS_SETTINGS
+    );
 
-    const { renderer, isSoftwareGl } = createSafeWebGLRenderer();
+    const { renderer, isSoftwareGl } = createSafeWebGLRenderer(
+      !this.isCompactDevice && initialResolved.tier !== 'low'
+    );
     this.isSoftwareGl = isSoftwareGl;
     this.renderer = renderer;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.16;
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5)
+      this.isSoftwareGl
+        ? 1
+        : Math.min(window.devicePixelRatio || 1, this.isCompactDevice ? 0.95 : 1.3)
     );
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    const lowResource =
+      this.isSoftwareGl || this.isCompactDevice || initialResolved.tier === 'low';
+    this.renderer.shadowMap.enabled = !lowResource && initialResolved.shadowsEnabled;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.style.display = 'block';
     this.renderer.setSize(
       Math.max(1, container.clientWidth),
-      Math.max(1, container.clientHeight)
+      Math.max(1, container.clientHeight),
+      false
     );
-    this.maxAniso = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+    this.maxAniso = lowResource
+      ? 1
+      : Math.min(2, this.renderer.capabilities.getMaxAnisotropy());
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
@@ -105,7 +123,11 @@ export class TitleDiorama3D {
     const skyTex = makeSkyDomeTexture();
     this.disposableTextures.push(skyTex);
     this.skyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(1, 32, 18),
+      new THREE.SphereGeometry(
+        1,
+        this.isCompactDevice ? 18 : 32,
+        this.isCompactDevice ? 12 : 18
+      ),
       new THREE.MeshBasicMaterial({
         map: skyTex,
         color: 0xd9a074,
@@ -117,12 +139,14 @@ export class TitleDiorama3D {
     this.skyDome.rotation.y = Math.PI / 2;
     this.scene.add(this.skyDome);
 
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const roomEnv = new RoomEnvironment();
-    this.envRenderTarget = pmrem.fromScene(roomEnv, 0.04);
-    this.scene.environment = this.envRenderTarget.texture;
-    roomEnv.dispose();
-    pmrem.dispose();
+    if (!this.isSoftwareGl && initialResolved.tier === 'high') {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      const roomEnv = new RoomEnvironment();
+      this.envRenderTarget = pmrem.fromScene(roomEnv, 0.04);
+      this.scene.environment = this.envRenderTarget.texture;
+      roomEnv.dispose();
+      pmrem.dispose();
+    }
 
     this.camera = new THREE.PerspectiveCamera(
       48,
@@ -133,14 +157,14 @@ export class TitleDiorama3D {
     this.applyResponsiveCamera(container.clientWidth, container.clientHeight);
 
     this.setupLighting();
-    this.buildStage();
-    this.distantLandscape = buildDistantNepalLandscape(this.maxAniso, this.isSoftwareGl);
+    this.buildStage(lowResource);
+    this.distantLandscape = buildDistantNepalLandscape(this.maxAniso, lowResource);
     this.scene.add(this.distantLandscape.group);
     this.buildStreetLife();
     this.buildEmbers();
     sanitizeSceneCanvasTextures(this.scene);
 
-    if (!this.isSoftwareGl) {
+    if (!this.isSoftwareGl && !this.isCompactDevice) {
       const asyncCompiler = (
         this.renderer as unknown as {
           compileAsync?: (scene: THREE.Scene, camera: THREE.Camera) => Promise<unknown>;
@@ -158,7 +182,8 @@ export class TitleDiorama3D {
 
   private getEffectivePixelRatio(): number {
     if (this.isSoftwareGl) return Math.max(0.6, Math.min(1, this.resolutionScale));
-    return Math.max(0.55, Math.min(window.devicePixelRatio || 1, 1.35) * this.resolutionScale);
+    const cap = this.isCompactDevice ? 0.92 : 1.3;
+    return Math.max(0.55, Math.min(window.devicePixelRatio || 1, cap) * this.resolutionScale);
   }
 
   public applyGraphics(graphics: GraphicsSettings) {
@@ -223,7 +248,7 @@ export class TitleDiorama3D {
 
     const sun = new THREE.DirectionalLight(0xffcf96, 1.72);
     sun.position.set(-7.5, 9.5, -8.5);
-    sun.castShadow = !this.isSoftwareGl;
+    sun.castShadow = !this.isSoftwareGl && !this.isCompactDevice;
     if (sun.castShadow) {
       sun.shadow.mapSize.set(512, 512);
       sun.shadow.camera.left = -10;
@@ -244,11 +269,11 @@ export class TitleDiorama3D {
     this.scene.add(porchGlow);
   }
 
-  private buildStage() {
+  private buildStage(lowResource = false) {
     // Ground pavement, Kathmandu Durbar Marg asphalt road, and Hero's 4-room house
-    this.heroHouse = createHeroHomeHouse(this.maxAniso, this.isSoftwareGl);
+    this.heroHouse = createHeroHomeHouse(this.maxAniso, lowResource);
     this.scene.add(this.heroHouse.group);
-    this.sideShops = createSideHeritageShops(this.maxAniso, this.isSoftwareGl);
+    this.sideShops = createSideHeritageShops(this.maxAniso, lowResource);
     this.scene.add(this.sideShops.group);
 
     const pavementTex = makeStonePavementTexture(this.maxAniso);
@@ -410,7 +435,7 @@ export class TitleDiorama3D {
       const h = Math.max(1, this.container.clientHeight);
       this.renderer.setPixelRatio(this.getEffectivePixelRatio());
       this.applyResponsiveCamera(w, h);
-      this.renderer.setSize(w, h, true);
+      this.renderer.setSize(w, h, false);
     };
 
     const ro =

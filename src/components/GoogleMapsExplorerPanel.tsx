@@ -23,6 +23,7 @@ import {
   Sparkles,
   Star,
 } from 'lucide-react';
+import { safeParseJsonResponse } from '../utils/safeFetchJson';
 
 interface RegionPreset {
   id: string;
@@ -462,17 +463,19 @@ export function GoogleMapsExplorerPanel() {
             longitude: biasPoint.lng,
           }),
         });
-        const data = (await res.json()) as {
+        const data = await safeParseJsonResponse<{
           text?: string;
           places?: GroundedPlace[];
           error?: string;
-        };
+        }>(res);
 
-        if (!res.ok) {
-          if (res.status === 429 || (data.error && isQuotaErrorText(data.error))) {
+        if (!res.ok || !data) {
+          if (res.status === 429 || (data?.error && isQuotaErrorText(data.error))) {
             window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
           }
-          setGroundingError(data.error || 'Could not fetch grounded Maps answer.');
+          setGroundingError(
+            data?.error || 'AI Maps backend is unavailable on this host. Try the interactive map tab.'
+          );
           return;
         }
 

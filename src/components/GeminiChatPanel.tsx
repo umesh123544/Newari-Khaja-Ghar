@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Bot, Loader2, RotateCcw, Send, Sparkles, User } from 'lucide-react';
+import { safeParseJsonResponse } from '../utils/safeFetchJson';
 
 interface ChatMessage {
   id: string;
@@ -91,9 +92,14 @@ export function GeminiChatPanel() {
         }),
       });
 
-      const data = (await res.json()) as { text?: string; model?: string; error?: string };
-      if (!res.ok) {
-        setError(data.error || 'Could not get a response from Gemini.');
+      const data = await safeParseJsonResponse<{ text?: string; model?: string; error?: string }>(
+        res
+      );
+      if (!res.ok || !data) {
+        setError(
+          data?.error ||
+            'AI chat backend is unavailable on this host. Full 3D Kathmandu City gameplay works normally.'
+        );
         return;
       }
 
